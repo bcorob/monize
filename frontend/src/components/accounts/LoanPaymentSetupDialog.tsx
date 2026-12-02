@@ -34,11 +34,14 @@ import { Category } from '@/types/category';
 import { accountsApi } from '@/lib/accounts';
 import { categoriesApi } from '@/lib/categories';
 import { payeesApi } from '@/lib/payees';
-import { getCategorySelectOptions } from '@/lib/categoryUtils';
+import { getCategorySelectOptionsFor } from '@/lib/categoryUtils';
 import { getCurrencySymbol } from '@/lib/format';
 import { buildAccountDropdownOptions } from '@/lib/account-utils';
 import { createLogger } from '@/lib/logger';
 import toast from 'react-hot-toast';
+import { withCategoryIcons } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 const logger = createLogger('LoanPaymentSetupDialog');
 
@@ -169,11 +172,14 @@ export function LoanPaymentSetupDialog({
   const effectiveAutoPost = paymentMatchingEnabled ? false : autoPost;
   const sourceAccountName = accounts.find((a) => a.id === sourceAccountId)?.name;
 
-  const categoryOptions = getCategorySelectOptions(categories);
+  // A loan's interest category goes on the payment's category line: Income or
+  // Expense only (INV-CATEGORY-001).
+  const categoryOptions = withCategoryIcons(getCategorySelectOptionsFor(categories, 'category'), categories);
 
   const payeeOptions = payees.map((p) => ({
     value: p.id,
     label: p.name,
+    icon: payeeOptionIcon(p),
   }));
 
   const hasDetectedSplit =
@@ -584,7 +590,7 @@ export function LoanPaymentSetupDialog({
 
               {/* Source Account */}
               <div>
-                <Select
+                <AccountSelect
                   label={t('loanPaymentSetup.paymentFromAccount')}
                   value={sourceAccountId}
                   onChange={(e) => setSourceAccountId(e.target.value)}

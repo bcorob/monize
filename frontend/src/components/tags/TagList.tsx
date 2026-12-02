@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useCallback, memo } from 'react';
 import { useTranslations } from 'next-intl';
+import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { Tag } from '@/types/tag';
 import { getIconComponent } from '@/components/ui/IconPicker';
 import { useTableDensity, type DensityLevel } from '@/hooks/useTableDensity';
@@ -70,6 +71,7 @@ const TagRow = memo(function TagRow({
   getRowHandlers,
 }: TagRowProps) {
   const tc = useTranslations('common');
+  const { formatNumber } = useNumberFormat();
 
   const handleTagClick = useCallback(() => {
     onTagClick?.(tag);
@@ -82,7 +84,7 @@ const TagRow = memo(function TagRow({
 
   return (
     <tr
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
+      className={`ui-list-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
       {...getRowHandlers(tag)}
     >
       <td className={`${cellPadding} whitespace-nowrap`}>
@@ -120,7 +122,7 @@ const TagRow = memo(function TagRow({
           say beyond its name (the icon is decoration), and a one-figure column
           fits beside the name where the four-cell card it replaced did not. */}
       <td className={`${cellPadding} whitespace-nowrap text-right text-sm text-gray-500 dark:text-gray-400`}>
-        {transactionCount}
+        {formatNumber(transactionCount, 0)}
       </td>
       <td className={`${cellPadding} whitespace-nowrap text-right text-sm font-medium hidden min-[480px]:table-cell sticky right-0 ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} group-hover:bg-gray-100 dark:group-hover:bg-gray-800`}>
         <RowActions actions={actions} density={density} />
@@ -237,7 +239,7 @@ export function TagList({
       {/* Density toggle */}
       <DensityToggleBar view="tags" />
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className="ui-table ui-list-ledger ui-list-tags min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           <thead className="bg-gray-50 dark:bg-gray-800">
             <tr>
               <SortableTh {...sortProps} field="name" className={headerPadding}>
@@ -245,7 +247,7 @@ export function TagList({
               </SortableTh>
               <Th className={`${headerPadding} hidden sm:table-cell`}>{t('list.header.icon')}</Th>
               <SortableTh {...sortProps} field="count" align="right" className={headerPadding}>
-                {t('list.header.transactions')}
+                {t('list.header.count')}
               </SortableTh>
               <Th align="right" className={`${headerPadding} hidden min-[480px]:table-cell sticky right-0 bg-gray-50 dark:bg-gray-800`}>
                 {t('list.header.actions')}

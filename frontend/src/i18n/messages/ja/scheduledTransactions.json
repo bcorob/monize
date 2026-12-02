@@ -25,6 +25,10 @@
     "modifiedDateTitle": "この回の予定日を変更済み",
     "splitBadge": "分割 ({count})",
     "autoPostBadge": "オン",
+    "autoPostNextOnBadge": "次回は自動",
+    "autoPostNextOffBadge": "次回は手動",
+    "autoPostNextOnTitle": "{date} の回は自動で記帳されます（この請求は通常は手動で記帳）。「発生を編集」で変更できます。",
+    "autoPostNextOffTitle": "{date} の回はご自身で記帳します（この請求は通常は自動で記帳）。「発生を編集」で変更できます。",
     "inactiveSuffix": " — 非アクティブ",
     "actionTitles": {
       "post": "取引を投稿",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "{account}で{security}の{action}を投稿します。この発生が異なる場合は以下で数量/価格/合計を調整してください。",
     "descriptionTransfer": "振替「{name}」を{sourceAccount}から{targetAccount}へ投稿します。",
     "descriptionRegular": "「{name}」を{account}へ投稿します。この投稿のみ必要に応じて値を変更してください。",
+    "paymentWebsite": "支払いウェブサイト：<link>{site}</link>",
     "transactionDateLabel": "取引日",
     "todayButton": "今日",
     "quantityLabel": "数量（株数）",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "合計金額は必須です"
     },
     "estimatedHint": "この金額はこの回の見積もりです。そのままにしておくと、新しい支払いが入るたびにこの回は見積もりに従い続けます。{detail}",
-    "keepEstimate": "新しい支払いで見積もりが変わっても、この金額を保持する"
+    "keepEstimate": "新しい支払いで見積もりが変わっても、この金額を保持する",
+    "autoPostLabel": "期日に自動投稿",
+    "autoPostNeedsAmount": "この回を自動で記帳するには、この回の金額を入力してください。見積もりに従っている間は、ご自身で記帳して確定します。"
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "振替先口座を選択...",
     "transferAmountLabel": "振替金額",
     "transferCategoryLabel": "カテゴリ（任意）",
-    "transferCategoryNote": "任意: この振替を分類すると（例: 定期的な投資拠出）、月別カテゴリ内訳に表示されます。収入や支出としては計上されません。",
+    "transferCategoryNote": "任意：この振替を分類します（例：定期的な投資の積立）。振替カテゴリを選ぶと、月別カテゴリ内訳のそのカテゴリの下に表示されます。収入にも支出にもカウントされません。",
     "actionLabel": "アクション",
     "securityLabel": "証券",
     "securityPlaceholder": "証券を選択...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "期日に自動投稿",
     "tagsLabel": "タグ",
     "tagsPlaceholder": "タグを選択...",
+    "paymentWebsiteLabel": "支払いウェブサイト",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "新しいタグを作成...",
     "newTagTitle": "新しいタグ",
     "noPriceHistory": "この証券の価格履歴がまだありません。価格を手動で入力してください。",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "名前は必須です",
-    "dueDateRequired": "期日は必須です"
+    "dueDateRequired": "期日は必須です",
+    "paymentWebsiteInvalid": "ウェブアドレスを入力してください（例: example.com）"
   },
   "estimate": {
     "thePayee": "この支払先",

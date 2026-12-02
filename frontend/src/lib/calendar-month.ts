@@ -234,3 +234,60 @@ export function classifyCalendarDay(date: string, today: string): CalendarDayPos
   if (date > today) return 'future';
   return 'today';
 }
+
+/** The first and last days of `month`, as a date range a register filter takes. */
+export function monthDateRange(month: string): { startDate: string; endDate: string } {
+  const [year, monthNumber] = requireMonth(month, 'month');
+  return {
+    startDate: formatYmd(year, monthNumber, 1),
+    endDate: formatYmd(year, monthNumber, daysInMonth(year, monthNumber)),
+  };
+}
+
+/**
+ * The month a calendar opens on for a register's date range: today's month,
+ * moved into the range when it falls outside it.
+ *
+ * So a range of one month opens on that month, a range that runs up to today
+ * (Last 30 Days, Year to Date) opens on today's, and a range wholly in the past
+ * or the future opens on the month nearest today. An empty or malformed bound
+ * is no bound, which is what the register makes of it too: no range at all
+ * opens on today's month.
+ */
+export function monthForDateRange(startDate: string, endDate: string, today: string): string {
+  let month = monthOf(today);
+  if (isCalendarDate(endDate) && monthOf(endDate) < month) month = monthOf(endDate);
+  if (isCalendarDate(startDate) && monthOf(startDate) > month) month = monthOf(startDate);
+  return month;
+}
+
+/**
+ * The days of `month` a register's date range lets through, or `null` when the
+ * range excludes the whole month. An empty or malformed bound is no bound, as
+ * in `monthForDateRange`.
+ */
+export function monthWithinDateRange(
+  month: string,
+  startDate: string,
+  endDate: string,
+): { startDate: string; endDate: string } | null {
+  const whole = monthDateRange(month);
+  const start = isCalendarDate(startDate) && startDate > whole.startDate ? startDate : whole.startDate;
+  const end = isCalendarDate(endDate) && endDate < whole.endDate ? endDate : whole.endDate;
+  return start <= end ? { startDate: start, endDate: end } : null;
+}
+
+/**
+ * The earliest month any of `dates` falls in, or `null` when none is a
+ * calendar date: the month a calendar opens on for a register page, so a page
+ * that spans two months opens on the older one whichever way it is sorted.
+ */
+export function earliestMonthOf(dates: readonly string[]): string | null {
+  let earliest: string | null = null;
+  for (const date of dates) {
+    if (!isCalendarDate(date)) continue;
+    const month = monthOf(date);
+    if (earliest === null || month < earliest) earliest = month;
+  }
+  return earliest;
+}

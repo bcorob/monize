@@ -180,7 +180,8 @@
       "saved": "偏好设置已保存",
       "saveFailed": "保存偏好设置失败",
       "themeSaveFailed": "保存主题失败",
-      "colorThemeSaveFailed": "保存颜色主题失败"
+      "colorThemeSaveFailed": "保存颜色主题失败",
+      "uiStyleSaveFailed": "保存界面风格失败"
     },
     "browserLocale": "使用浏览器语言（自动检测）",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "浅色",
       "dark": "深色"
     },
+    "uiStyleLabel": "界面风格",
+    "uiStyleHint": "更改字体、形状和表格样式。适用于任何颜色主题。",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "标准",
+        "description": "熟悉的 Monize 外观。"
+      },
+      "folio": {
+        "name": "对开本",
+        "description": "账本风格：衬线标题、带线条的表格、方形边角。"
+      },
+      "pebble": {
+        "name": "卵石",
+        "description": "粗体字、圆角色块和胶囊形控件。"
+      }
+    },
     "colorThemeLabel": "颜色主题",
     "colorThemeHint": "预览使用您当前的浅色或深色模式。",
+    "colorThemeStyleHint": "正在显示为{style}风格设计的颜色主题。",
     "colorThemeOptions": {
       "default": "默认",
       "latte": "拿铁",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "账簿",
+      "studio": "工作室",
       "midnight": "午夜",
       "highcontrast": "高对比度",
       "colorblind": "色盲友好"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "为手机或平板底部的标签栏选择最多三个标签。添加按钮和“更多”始终显示。",
       "slotLabel": "标签 {number}",
-      "none": "无"
+      "none": "无",
+      "addOpensLabel": "+ 按钮打开",
+      "addOpensOptions": {
+        "quickAdd": "快速添加",
+        "fullForm": "新建交易表单"
+      },
+      "addOpensHelp": "适用于 + 按钮开始新建交易的位置：交易页面，以及没有自己可添加内容的页面。快速添加提供“完整表单”按钮，用于处理其余情况。"
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "自定义报表、标签和导入映射",
         "actionHistory": "操作历史记录（撤销/重做）",
         "rules": "所有交易规则",
-        "institutions": "金融机构"
+        "institutions": "金融机构",
+        "deletedTransactions": "已删除交易的记录"
       },
       "optionalHeading": "可选择同时删除：",
       "accountsOption": "账户",
+      "accountsOptionDetail": "同时删除指定了账户的投资报表和蒙特卡洛情景。",
       "categoriesOption": "分类",
       "payeesOption": "收款人",
       "currencyPreferencesOption": "货币偏好",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "从未"
+    }
+  },
+  "connectedApps": {
+    "heading": "已连接的应用",
+    "description": "您通过授权页面允许访问 Monize 账户的应用，例如通过 MCP 连接的 AI 助手。应用的名称由其自行决定，因此每一行都以该应用的授权发送目标开头。请撤销任何您不认识的应用。",
+    "emptyTitle": "没有已连接的应用",
+    "emptyDescription": "当您在 Monize 的授权页面允许某个应用后，它会显示在这里。",
+    "loadError": "无法加载已连接的应用，因此此列表可能不完整。",
+    "retryButton": "重试",
+    "callsItself": "自称“{name}”",
+    "destinationUnknown": "目标未知",
+    "registrationExpired": "注册已过期；应用重新连接时会再次注册",
+    "scopes": {
+      "read": "读取",
+      "write": "写入"
+    },
+    "connectedOn": "连接于 {date}",
+    "lastUsed": "上次使用 {time}",
+    "notUsedYet": "尚未使用",
+    "expiresOn": "访问权限于 {date} 结束",
+    "separator": " · ",
+    "revokeButton": "撤销",
+    "revokeAriaLabel": "撤销 {name}",
+    "revokeModal": {
+      "title": "撤销此应用？",
+      "message": "“{name}”将立即失去对您 Monize 账户的访问权限。若要再次使用，请从该应用重新连接。",
+      "confirmLabel": "撤销",
+      "revoking": "正在撤销..."
+    },
+    "toasts": {
+      "loadFailed": "无法加载已连接的应用",
+      "revoked": "应用已撤销",
+      "revokeFailed": "无法撤销该应用"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "共同支出的个人记账",
         "sharedLedgerLinks": "已关联的个人交易",
         "budgetBuckets": "预算资金桶",
-        "budgetPeriodBuckets": "预算期间资金桶"
+        "budgetPeriodBuckets": "预算期间资金桶",
+        "investmentTransactionCharges": "投资费用和税费",
+        "deletedTransactions": "已删除的交易"
+      },
+      "delegationRowsLost": "无法恢复的共享访问条目：{count} 个。它们是其他用户在您某个账户上设置的授权、收藏或净资产排除。该账户不在备份中，或共享已被移除。请重新与该用户共享此账户。",
+      "delegationRowsKept": "已保留的共享访问条目：{count} 个。与您共享账户的人在已恢复的账户上保留其访问权限、收藏和净资产排除。",
+      "severedReferences": "有些行指向备份中不存在的数据。它们已在没有该链接的情况下恢复：",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "失去配对交易的跨用户转账：{count} 笔。对方用户一侧不在您的备份中。",
+        "accounts_institution_id": "失去所属机构的账户：{count} 个。备份中不包含该机构。请在账户上重新选择机构。",
+        "budget_categories_bucket_id": "失去分组的预算类别：{count} 个。它们按未分配计算。",
+        "other": "失去链接的行（{name}）：{count} 行。"
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "共享访问",
     "emergencyAccess": "紧急访问",
     "apiAccess": "API 访问",
+    "connectedApps": "已连接的应用",
     "aiSettings": "AI 设置",
     "emailReceipts": "邮件收据",
     "backupRestore": "备份与恢复",

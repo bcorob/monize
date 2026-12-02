@@ -19,10 +19,10 @@ import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { budgetsApi } from '@/lib/budgets';
-import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { getErrorMessage } from '@/lib/errors';
 import { STRATEGY_LABELS } from '@/components/budgets/utils/budget-labels';
+import { figuresUnknown } from '@/components/budgets/utils/line-completeness';
 import type {
   Budget,
   BudgetSummary,
@@ -30,7 +30,7 @@ import type {
   BudgetPeriod,
   BudgetTrendPoint,
 } from '@/types/budget';
-import type { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 export default function BudgetDetailPage() {
   return (
@@ -40,9 +40,12 @@ export default function BudgetDetailPage() {
   );
 }
 
-function computeHealthScore(summary: BudgetSummary): number {
+// `null` while spending is partial: a score over a converted part would read as
+// a measurement (read as `=== false`; absent is no information).
+function computeHealthScore(summary: BudgetSummary): number | null {
   let score = 100;
   const expenseCategories = summary.categoryBreakdown.filter((c) => !c.isIncome);
+  if (expenseCategories.some(figuresUnknown)) return null;
 
   for (const cat of expenseCategories) {
     if (cat.percentUsed > 100) {
@@ -55,7 +58,7 @@ function computeHealthScore(summary: BudgetSummary): number {
     }
   }
 
-  if (summary.percentUsed > 100) {
+  if (summary.percentUsed !== null && summary.percentUsed > 100) {
     score -= (summary.percentUsed - 100) * 0.8;
   }
 
@@ -73,9 +76,6 @@ function BudgetDetailContent() {
   const [summary, setSummary] = useState<BudgetSummary | null>(null);
   const [velocity, setVelocity] = useState<BudgetVelocity | null>(null);
   const [periods, setPeriods] = useState<BudgetPeriod[]>([]);
-  const [scheduledTransactions, setScheduledTransactions] = useState<
-    ScheduledTransaction[]
-  >([]);
   const [dailySpending, setDailySpending] = useState<
     Array<{ date: string; amount: number }>
   >([]);
@@ -105,49 +105,62 @@ function BudgetDetailContent() {
     setError(null);
   }
 
+  // The newest page load; a slower, older one (the budget the switcher left,
+  // or an earlier reload) must not land over it.
+  const loadRequest = useRef(0);
+
   // The mount / budget-switch load: the state already says loading.
   const fetchData = useCallback(() => {
+    const load = ++loadRequest.current;
+    const isCurrentLoad = () => loadRequest.current === load;
     // Writes live in `run` so they land after the request, not during the effect.
     const run = async () => {
       try {
-        const [summaryData, velocityData, periodsData, stData, dailyData, trend] =
+        const summaryRequest = budgetsApi.getSummary(budgetId);
+        // Only a Bucket budget has a bucket status. It needs only the summary,
+        // so it starts as soon as the summary answers rather than after the
+        // slowest of the page's reads, and never fails the page: its own card
+        // says the request failed.
+        void summaryRequest
+          .then((summaryData) => {
+            if (!isCurrentLoad() || summaryData.budget.strategy !== 'BUCKET') return;
+            const request = ++bucketStatusRequest.current;
+            const isCurrent = () => bucketStatusRequest.current === request;
+            setBucketStatus({ state: 'loading' });
+            budgetsApi
+              .getBucketStatus(budgetId)
+              .then((data) => {
+                if (isCurrent()) setBucketStatus({ state: 'ready', data });
+              })
+              .catch(() => {
+                if (isCurrent()) setBucketStatus({ state: 'error' });
+              });
+          })
+          // The summary's own failure is reported by the page load below.
+          .catch(() => undefined);
+
+        const [summaryData, velocityData, periodsData, dailyData, trend] =
           await Promise.all([
-            budgetsApi.getSummary(budgetId),
+            summaryRequest,
             budgetsApi.getVelocity(budgetId),
             budgetsApi.getPeriods(budgetId),
-            scheduledTransactionsApi.getAll(),
             budgetsApi.getDailySpending(budgetId).catch(() => []),
             budgetsApi.getTrend(budgetId).catch(() => []),
           ]);
+        if (!isCurrentLoad()) return;
 
         setSummary(summaryData);
         setVelocity(velocityData);
         setPeriods(periodsData);
-        setScheduledTransactions(stData);
         setDailySpending(dailyData);
         setTrendData(trend);
-
-        // Only a Bucket budget has a bucket status. It loads beside the rest
-        // but never fails the page: its own card says the request failed.
-        if (summaryData.budget.strategy === 'BUCKET') {
-          const request = ++bucketStatusRequest.current;
-          const isCurrent = () => bucketStatusRequest.current === request;
-          setBucketStatus({ state: 'loading' });
-          budgetsApi
-            .getBucketStatus(budgetId)
-            .then((data) => {
-              if (isCurrent()) setBucketStatus({ state: 'ready', data });
-            })
-            .catch(() => {
-              if (isCurrent()) setBucketStatus({ state: 'error' });
-            });
-        }
       } catch (err) {
+        if (!isCurrentLoad()) return;
         const message = getErrorMessage(err, t('pages.detail.toasts.loadFailed'));
         setError(message);
         toast.error(message);
       } finally {
-        setIsLoading(false);
+        if (isCurrentLoad()) setIsLoading(false);
       }
     };
     return run();
@@ -233,18 +246,10 @@ function BudgetDetailContent() {
         (c) => c.budgetCategoryId === budgetCategoryId,
       );
       if (!cat?.categoryId) return;
-      const periodEndVal = summary.budget.periodEnd
-        ?? new Date(
-          new Date(summary.budget.periodStart + 'T00:00:00').getFullYear(),
-          new Date(summary.budget.periodStart + 'T00:00:00').getMonth() + 1,
-          0,
-        )
-          .toISOString()
-          .split('T')[0];
       localStorage.setItem('transactions.filter.accountStatus', JSON.stringify('active'));
       const params = new URLSearchParams({
-        startDate: summary.budget.periodStart,
-        endDate: periodEndVal,
+        startDate: summary.periodStart,
+        endDate: summary.periodEnd,
         categoryIds: cat.categoryId,
       });
       router.push(`/transactions?${params.toString()}`);
@@ -266,7 +271,7 @@ function BudgetDetailContent() {
     return (
       <PageLayout>
         <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-          <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-12 text-center">
+          <div className={`${CARD_CLASS} p-12 text-center`}>
             <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-2">
               {error || t('pages.detail.notFound')}
             </h3>
@@ -331,7 +336,6 @@ function BudgetDetailContent() {
           <BudgetDashboard
             summary={summary}
             velocity={velocity}
-            scheduledTransactions={scheduledTransactions}
             dailySpending={dailySpending}
             trendData={trendData}
             healthScore={healthScore}

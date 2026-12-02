@@ -1,5 +1,6 @@
 'use client';
 
+import { amountWithShare, reportBreakdownShare } from '@/lib/report-breakdown-share';
 import { useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import {
@@ -22,7 +23,10 @@ import { PartialTotal } from '@/components/ui/PartialTotal';
 import { reportTotal } from '@/lib/currency-total';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { resolveRangePreset } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { CHART_COLOURS_INCOME } from '@/lib/chart-colours';
+import { chartColors } from '@/lib/chart-colors';
+import { sumMoney } from '@/lib/format';
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ChartViewToggle } from '@/components/ui/ChartViewToggle';
@@ -40,11 +44,20 @@ interface IncomeBySourceWidgetProps {
   isLoading: boolean;
 }
 
+/** Sources that keep a slice of their own before the rest become Other. */
+const MAX_SLICES = 15;
+
 interface IncomeSlice {
   id: string;
   name: string;
   value: number;
   colour: string;
+  /**
+   * The server's share of the income, divided from the unrounded figures
+   * (rule 8); the merged slice's is the sum of its sources'. Absent from an
+   * older backend, which still gets the readings' ratio.
+   */
+  percentage?: number | null;
 }
 
 export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
@@ -55,9 +68,11 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
     INCOME_BY_SOURCE_DEFAULT,
   );
 
+  const today = useFinancialToday();
+
   const { start, end } = useMemo(
-    () => resolveRangePreset(config.range),
-    [config.range],
+    () => resolveRangePreset(config.range, { today }),
+    [config.range, today],
   );
 
   const { data: response, isLoading: dataLoading } = useReportData(
@@ -72,7 +87,7 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
   const chartData = useMemo<IncomeSlice[]>(() => {
     if (!response) return [];
     let colourIndex = 0;
-    return response.data.map((item: IncomeSourceItem) => {
+    const slices = response.data.map((item: IncomeSourceItem) => {
       let colour = item.color || '';
       if (!colour) {
         colour = CHART_COLOURS_INCOME[colourIndex % CHART_COLOURS_INCOME.length];
@@ -83,9 +98,26 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
         name: item.categoryName,
         value: item.total,
         colour,
+        percentage: item.percentage,
       };
     });
-  }, [response]);
+    // The server returns every source; the chart keeps the largest and merges
+    // the rest, so the slices still add up to the total.
+    if (slices.length <= MAX_SLICES || slices.some((item) => item.percentage === null)) return slices;
+    const rest = slices.slice(MAX_SLICES);
+    return [
+      ...slices.slice(0, MAX_SLICES),
+      {
+        id: '',
+        name: t('expensesPieChart.other'),
+        value: sumMoney(rest.map((item) => item.value)),
+        colour: chartColors.neutral,
+        percentage: rest.every((item) => item.percentage !== undefined)
+          ? rest.reduce((sum, item) => sum + (item.percentage as number), 0)
+          : undefined,
+      },
+    ];
+  }, [response, t]);
 
   // `totalIncome` is withheld when a row could not be converted; what is shown
   // is the part that did, marked as a subtotal, and shares are of what is shown.
@@ -93,16 +125,21 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
   const totalIncome = incomeTotal.value;
   const reportingCurrency = response?.currency ?? defaultCurrency;
 
+  const canDrawPie = chartData.every((item) => item.percentage !== null);
+  const chartType = canDrawPie ? config.chartType : 'bar';
+
   const renderTooltip = (active: boolean | undefined, rawPayload: unknown) => {
     const payload = rawPayload as Array<{ payload: IncomeSlice }> | undefined;
     if (!active || !payload?.length) return null;
     const d = payload[0].payload;
-    const pct = totalIncome > 0 ? (d.value / totalIncome) * 100 : 0;
+    // The server's share, never the slice's reading over the income's: two
+    // equal sources of 1.2474 read 1.25 over 2.49, 50.2%, and are each half.
+    const pct = reportBreakdownShare(d, totalIncome);
     return (
       <ChartTooltipPanel>
         <p className="font-medium text-gray-900 dark:text-gray-100">{d.name}</p>
         <p className="text-gray-600 dark:text-gray-400">
-          {formatCurrency(d.value)} ({formatPercent(pct, 1)})
+          {amountWithShare(formatCurrency(d.value), pct, formatPercent)}
         </p>
       </ChartTooltipPanel>
     );
@@ -120,9 +157,9 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
       </WidgetConfigRow>
       <WidgetConfigRow label={t('widgets.chartType')}>
         <ChartViewToggle
-          value={config.chartType}
+          value={chartType}
           onChange={(v) => updateConfig({ chartType: v as 'pie' | 'bar' })}
-          options={['pie', 'bar']}
+          options={canDrawPie ? ['pie', 'bar'] : ['bar']}
         />
       </WidgetConfigRow>
     </>
@@ -149,9 +186,9 @@ export function IncomeBySourceWidget({ isLoading }: IncomeBySourceWidgetProps) {
         <WidgetMessage>{t('incomeBySource.empty')}</WidgetMessage>
       ) : (
         <>
-          <div className="flex-1 min-h-[260px]">
-            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-              {config.chartType === 'bar' ? (
+          <div className={canDrawPie ? 'flex-1 min-h-[260px]' : 'flex-1 min-h-[260px] max-h-[260px] overflow-y-auto'}>
+            <ResponsiveContainer width="100%" height={canDrawPie ? '100%' : Math.max(260, chartData.length * 26)} minWidth={0}>
+              {chartType === 'bar' ? (
                 <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 10 }}>
                   <CartesianGrid {...CHART_GRID_PROPS_HORIZONTAL_BARS} />
                   <XAxis type="number" tickFormatter={formatCurrencyAxis} tick={{ fontSize: 11 }} />

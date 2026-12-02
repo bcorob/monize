@@ -19,10 +19,10 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });
 
 const mockDateRangeOptions = vi.fn();
-vi.mock('@/hooks/useDateRange', () => {
+vi.mock('@/hooks/useReportPeriod', () => {
   const resolvedRange = { start: '2026-09-01', end: '2026-09-30' };
   return {
-    useDateRange: (options: unknown) => (mockDateRangeOptions(options), {
+    useReportPeriod: (options: unknown) => (mockDateRangeOptions(options), {
       dateRange: 'mtd',
       setDateRange: vi.fn(),
       startDate: '',
@@ -89,6 +89,12 @@ vi.mock('@/components/ui/ExportDropdown', () => ({
 vi.mock('recharts', async () => {
   const { rechartsMock } = await import('@/test/recharts-mock');
   const base = rechartsMock();
+  const { createContext, useContext } = await import('react');
+  const FirstNode = createContext<unknown>(null);
+  function NodeTooltip({ content }: { content: (props: unknown) => React.ReactNode }) {
+    const payload = useContext(FirstNode);
+    return content(asRecharts({ active: true, payload: [{ payload }] }));
+  }
   // The entry shape recharts 3 builds for a Sankey (combineTooltipPayload over
   // sankeyPayloadSearcher): the hovered item's data is one level deeper than
   // in the other charts, under `payload.payload`.
@@ -105,12 +111,13 @@ vi.mock('recharts', async () => {
     // The base stub, plus the margin the diagram was laid out with.
     Sankey: ({ margin, ...props }: { margin?: object } & Parameters<typeof base.Sankey>[0]) => (
       <div data-testid="sankey-margin" data-margin={JSON.stringify(margin ?? null)}>
-        {base.Sankey(props)}
+        <FirstNode.Provider value={props.data?.nodes[0]}>{base.Sankey(props)}</FirstNode.Provider>
       </div>
     ),
     Tooltip: ({ content }: { content?: (props: unknown) => React.ReactNode }) =>
       typeof content === 'function' ? (
         <div data-testid="tooltip">
+          <NodeTooltip content={content} />
           {content(asRecharts({
             active: true,
             payload: [
@@ -503,6 +510,26 @@ describe('CashFlowSankeyReport', () => {
     expect(screen.getByRole('img').getAttribute('aria-label')).toContain('expenses Unknown');
   });
 
+  it('notes the estimated amounts the transfer flows include, and the figures stay', async () => {
+    await renderReport({ ...example(), provisionalCount: 1 });
+
+    expect(screen.getByTestId('provisional-data-notice')).toHaveTextContent(
+      '1 amount in these figures is an estimate',
+    );
+    expect(screen.getByTestId('sankey-card-income')).toHaveTextContent('$5,000.00');
+  });
+
+  it('notes nothing at a provisional count of 0 or without one', async () => {
+    await renderReport({ ...example(), provisionalCount: 0 });
+    expect(screen.queryByTestId('provisional-data-notice')).not.toBeInTheDocument();
+  });
+
+  it('shows the partial and the provisional notes together', async () => {
+    await renderReport({ ...withoutRate(), provisionalCount: 1 });
+    expect(screen.getByTestId('incomplete-data-details')).toBeInTheDocument();
+    expect(screen.getByTestId('provisional-data-notice')).toBeInTheDocument();
+  });
+
   it('formats the tooltip through the number hook and lists what Other holds', async () => {
     await renderReport();
 
@@ -543,6 +570,43 @@ describe('CashFlowSankeyReport', () => {
     // Every node but the hub, from the response rather than the drawing.
     expect(options.tableData?.rows).toHaveLength(example().nodes.length - 1);
     expect(options.tableData?.rows[0]).toEqual(['Salary', 'Money in', '$5,000.00']);
+  });
+
+  it.each([50, 0])('shows an expense refund netting to %i in the table and exports', async (net) => {
+    const id = net ? 'income:groceries' : 'expense:groceries';
+    const label = net ? 'Groceries (expense refund)' : 'Groceries';
+    const direction = net ? 'Money in' : 'Money out';
+    const response: CashFlowSankeyResponse = {
+      ...example(),
+      nodes: [
+        node(id, 'Groceries', net, { categoryId: 'groceries', expenseRefund: net > 0 }),
+        node('hub', 'Income', net),
+        ...(net ? [node('residual:unspent', 'Unspent', net)] : []),
+      ],
+      links: net ? [
+        { source: id, target: 'hub', amount: net, knownAmount: net },
+        { source: 'hub', target: 'residual:unspent', amount: net, knownAmount: net },
+      ] : [],
+      totals: { income: net, inflows: 0, expenses: 0, outflows: 0, unspent: net, deficit: 0 },
+      knownTotals: { income: net, inflows: 0, expenses: 0, outflows: 0 },
+    };
+    await renderReport(response);
+    if (net) {
+      expect(screen.getByTestId('tooltip')).toHaveTextContent(label);
+      expect(screen.getByTestId('tooltip')).toHaveTextContent('Amount: $50.00');
+    } else {
+      expect(screen.queryByTestId('sankey')?.dataset.nodes ?? '[]').not.toContain('Groceries');
+    }
+    fireEvent.click(screen.getByTitle('Table'));
+    const row = screen.getByTestId(`sankey-row-${id}`);
+    expect(row).toHaveTextContent(label);
+    expect(row).toHaveTextContent(`$${net}.00`);
+    fireEvent.click(screen.getByTestId('export-csv'));
+    expect(mockExportCsvSections.mock.calls[0][1][0].rows).toContainEqual([label, direction, net, net]);
+    const { exportToPdf } = await import('@/lib/pdf-export');
+    await act(async () => { fireEvent.click(screen.getByTestId('export-pdf')); });
+    expect(vi.mocked(exportToPdf).mock.calls[0][0].tableData?.rows)
+      .toContainEqual([label, direction, `$${net}.00`]);
   });
 
   it('marks a partial figure in the PDF cards rather than printing it as a total', async () => {
@@ -601,6 +665,23 @@ describe('CashFlowSankeyReport', () => {
     await renderReport();
     expect(screen.getByText(/Leave a savings account out of the account filter/)).toBeInTheDocument();
     expect(screen.getByText(/A credit card payment is never a debt payment/)).toBeInTheDocument();
+  });
+
+  it('says beside the nodes, in both views, that a category can read a cent off Spending by Category or Income by Source (issue #2410)', async () => {
+    await renderReport();
+    const note = /can therefore differ by one cent, or the smallest unit of your currency, from the same category in Spending by Category or Income by Source/;
+    expect(screen.getByTestId('sankey-rounding-note')).toHaveTextContent(note);
+
+    await act(async () => {
+      fireEvent.click(screen.getByTitle('Table'));
+    });
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByTestId('sankey-rounding-note')).toHaveTextContent(note);
+  });
+
+  it('says nothing about rounding over an empty period', async () => {
+    await renderReport({ ...example(), nodes: [], links: [] });
+    expect(screen.queryByTestId('sankey-rounding-note')).not.toBeInTheDocument();
   });
 });
 

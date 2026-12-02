@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import apiClient from './api';
 import { transactionsApi } from './transactions';
+import { invalidateBalanceCaches } from './apiCache';
 
 vi.mock('./api', () => ({
   default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
+}));
+vi.mock('./apiCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./apiCache')>()),
+  invalidateBalanceCaches: vi.fn(),
 }));
 
 describe('transactionsApi', () => {
@@ -178,6 +183,15 @@ describe('transactionsApi', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/transactions/tx-1/unreconcile');
   });
 
+  it('confirmAmount posts to /transactions/:id/confirm-amount and returns the confirmed row', async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({ data: { id: 'tx-1', amountIsProvisional: false } });
+    const result = await transactionsApi.confirmAmount('tx-1');
+    expect(apiClient.post).toHaveBeenCalledWith('/transactions/tx-1/confirm-amount');
+    expect(result.amountIsProvisional).toBe(false);
+    // Every balance surface's provisional count moves, so the cached reads go.
+    expect(invalidateBalanceCaches).toHaveBeenCalledTimes(1);
+  });
+
   it('updateStatus patches /transactions/:id/status', async () => {
     vi.mocked(apiClient.patch).mockResolvedValue({ data: { id: 'tx-1' } });
     await transactionsApi.updateStatus('tx-1', 'cleared' as any);
@@ -191,6 +205,14 @@ describe('transactionsApi', () => {
     expect(params.accountIds).toBe('a1');
     expect(params.categoryIds).toBe('c1');
     expect(params.payeeIds).toBe('p1');
+  });
+
+  it('getFirstTransactionDate reads the unfiltered summary once and keeps it', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { firstTransactionDate: '2014-03-02' } });
+    expect(await transactionsApi.getFirstTransactionDate()).toBe('2014-03-02');
+    expect(await transactionsApi.getFirstTransactionDate()).toBe('2014-03-02');
+    expect(vi.mocked(apiClient.get).mock.calls.filter(([url]) => url === '/transactions/summary')).toHaveLength(1);
+    expect(vi.mocked(apiClient.get).mock.calls[0][1]).toEqual({ timeout: 60000 });
   });
 
   it('getSummary uses singular ids as fallback', async () => {
@@ -351,12 +373,22 @@ describe('transactionsApi', () => {
     expect(params.tagIds).toBe('t1');
   });
 
+  it.each(['update', 'delete'] as const)('previews a bulk %s without dropping cached balances', async (action) => {
+    const selection = { mode: 'ids' as const, transactionIds: ['tx-1'] };
+    const preview = { count: 1, digest: 'reviewed', partial: [] };
+    vi.mocked(apiClient.post).mockResolvedValue({ data: preview });
+    expect(await transactionsApi.previewReportBulk(action, selection)).toEqual(preview);
+    expect(apiClient.post).toHaveBeenCalledWith(`/transactions/bulk-${action}/preview`, selection);
+    expect(invalidateBalanceCaches).not.toHaveBeenCalled();
+  });
+
   it('bulkUpdate posts to /transactions/bulk-update', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ data: { updated: 5 } });
     await transactionsApi.bulkUpdate({ transactionIds: ['tx-1'] } as any);
     expect(apiClient.post).toHaveBeenCalledWith('/transactions/bulk-update', {
       transactionIds: ['tx-1'],
     });
+    expect(invalidateBalanceCaches).toHaveBeenCalledTimes(1);
   });
 
   it('bulkDelete posts to /transactions/bulk-delete', async () => {
@@ -365,5 +397,6 @@ describe('transactionsApi', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/transactions/bulk-delete', {
       transactionIds: ['tx-1', 'tx-2', 'tx-3'],
     });
+    expect(invalidateBalanceCaches).toHaveBeenCalledTimes(1);
   });
 });

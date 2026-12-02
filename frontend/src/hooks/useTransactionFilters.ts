@@ -19,6 +19,10 @@ import { Payee } from '@/types/payee';
 import { Tag } from '@/types/tag';
 import { TransactionStatus } from '@/types/transaction';
 import { isUuid } from '@/lib/uuid';
+import type { IncomeExpenseSide } from '@/lib/transactions';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { withCategoryIcons } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
 
 type AccountStatusFilter = 'active' | 'closed' | '';
 
@@ -169,6 +173,11 @@ function getStoredValue<T>(key: string, defaultValue: T): T {
   }
 }
 
+function reportSideFromLink(params: Pick<URLSearchParams, 'get'>): IncomeExpenseSide | undefined {
+  const side = params.get('reportSide');
+  return side === 'income' || side === 'expense' ? side : undefined;
+}
+
 interface UseTransactionFiltersOptions {
   accounts: Account[];
   categories: Category[];
@@ -212,6 +221,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     const query = params.toString();
     router.replace(query ? `/transactions?${query}` : '/transactions', { scroll: false });
   }, [router]);
+  const [reportSide, setReportSide] = useState<IncomeExpenseSide | undefined>(() => reportSideFromLink(searchParams));
   const [rawFilterCategoryIds, setFilterCategoryIds] = useState<string[]>([]);
   // What the user ticked, with any whole type collapsed to its pseudo-id. Every
   // reader (the requests, the URL, localStorage, the chips, the picker) sees
@@ -284,6 +294,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     hasAttachments: HasAttachmentsFilter;
   }, push: boolean = false) => {
     const params = new URLSearchParams();
+    if (reportSide) params.set('reportSide', reportSide);
     if (page > 1) params.set('page', page.toString());
     if (linkedAccountStatus.current !== null) {
       params.set('accountStatus', linkedAccountStatus.current || 'all');
@@ -323,7 +334,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     } else {
       router.replace(newUrl, { scroll: false });
     }
-  }, [router]);
+  }, [router, reportSide]);
 
   // Get display info for selected filters
   const categoryFilterLabels = useCategoryFilterLabels();
@@ -360,8 +371,9 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
   }, [accounts]);
 
   // Memoize filter option arrays
+  const accountIcon = useAccountPickerIcon();
   const categoryFilterOptions = useMemo(
-    () => buildCategoryFilterOptions(categories, categoryFilterLabels),
+    () => withCategoryIcons(buildCategoryFilterOptions(categories, categoryFilterLabels), categories),
     [categories, categoryFilterLabels],
   );
 
@@ -375,14 +387,14 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     // from), and Array.prototype.sort reorders in place.
     return [...filteredAccounts]
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map(account => ({ value: account.id, label: account.name }));
-  }, [filteredAccounts]);
+      .map(account => ({ value: account.id, label: account.name, icon: accountIcon(account) }));
+  }, [filteredAccounts, accountIcon]);
 
   const payeeFilterOptions = useMemo(() => {
     return payees
       .filter(payee => payee.isActive)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
-      .map(payee => ({ value: payee.id, label: payee.name }));
+      .map(payee => ({ value: payee.id, label: payee.name, icon: payeeOptionIcon(payee) }));
   }, [payees]);
 
   const tagFilterOptions = useMemo(() => {
@@ -433,7 +445,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
 
   // Calculate active filter count
   const activeFilterCount = useMemo(() => {
-    let count = 0;
+    let count = reportSide ? 1 : 0;
     count += filterAccountIds.length;
     count += filterCategoryIds.length;
     count += filterPayeeIds.length;
@@ -448,7 +460,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     if (filterTagKey) count++;
     if (filterHasAttachments) count++;
     return count;
-  }, [filterAccountIds, filterCategoryIds, filterPayeeIds, filterTagIds, filterStatuses, filterOriginalCurrencyCodes, filterStartDate, filterEndDate, filterSearch, filterAmountFrom, filterAmountTo, filterTagKey, filterHasAttachments]);
+  }, [reportSide, filterAccountIds, filterCategoryIds, filterPayeeIds, filterTagIds, filterStatuses, filterOriginalCurrencyCodes, filterStartDate, filterEndDate, filterSearch, filterAmountFrom, filterAmountTo, filterTagKey, filterHasAttachments]);
 
   // Auto-collapse filters when there are active filters, expand when none
   useEffect(() => {
@@ -465,6 +477,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       searchParams.has('accountStatus') ||
       searchParams.has('categoryId') ||
       searchParams.has('categoryIds') ||
+      searchParams.has('reportSide') ||
       searchParams.has('categoryType') ||
       searchParams.has('payeeId') ||
       searchParams.has('payeeIds') ||
@@ -579,6 +592,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     // eslint-disable-next-line react-hooks/set-state-in-effect -- apply deep link from URL
     if (targetAccountStatus !== null) applyLinkedAccountStatus(targetAccountStatus);
     setFilterAccountIds([]);
+    setReportSide(undefined);
     setFilterCategoryIds([]);
     setFilterPayeeIds([]);
     setFilterTagIds([]);
@@ -644,6 +658,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     if (!isSpecialCategory && !isUuid(entity.id)) return;
 
     setFilterAccountIds(entity.kind === 'account' ? [entity.id] : []);
+    setReportSide(undefined);
     setFilterCategoryIds(entity.kind === 'category' ? [entity.id] : []);
     setFilterPayeeIds(entity.kind === 'payee' ? [entity.id] : []);
     // Deep links to accounts carry `accountStatus` (e.g. `all`) so a closed
@@ -742,6 +757,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
       isFilterChange.current = true;
       setFilterAccountIds([]);
       setFilterAccountStatus('');
+      setReportSide(undefined);
       setFilterCategoryIds([]);
       setFilterPayeeIds([]);
       setFilterTagIds([]);
@@ -770,6 +786,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     const handlePopstate = () => {
       const params = new URLSearchParams(window.location.search);
       syncingFromPopstateRef.current = true;
+      setReportSide(reportSideFromLink(params));
 
       setFilterAccountIds(params.get('accountIds')?.split(',').filter(Boolean) || []);
       setFilterCategoryIds(params.get('categoryIds')?.split(',').filter(Boolean) || []);
@@ -844,6 +861,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
   const clearFilters = useCallback(() => {
     setCurrentPage(1);
     setFilterAccountIds([]);
+    setReportSide(undefined);
     setFilterCategoryIds([]);
     setFilterPayeeIds([]);
     setFilterTagIds([]);
@@ -892,6 +910,7 @@ export function useTransactionFilters({ accounts, categories, payees, tags, week
     currentPage, setCurrentPage,
 
     // Filter state
+    reportSide, setReportSide,
     filterAccountIds, setFilterAccountIds,
     filterAccountStatus, setFilterAccountStatus,
     filterCategoryIds, setFilterCategoryIds,

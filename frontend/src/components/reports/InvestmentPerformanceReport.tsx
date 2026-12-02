@@ -23,9 +23,9 @@ import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMult
 import { SecurityComparisonChart, SecurityComparisonChartHandle } from '@/components/reports/SecurityComparisonChart';
 import { PortfolioReturnChart } from '@/components/reports/PortfolioReturnChart';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
-import { useDateRange } from '@/hooks/useDateRange';
-import { usePortfolioRangeWindow } from '@/hooks/usePortfolioRangeWindow';
-import { PORTFOLIO_CHART_RANGES } from '@/components/investments/portfolio-range-window';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
+import { REPORT_RANGES_MARKET } from '@/lib/report-period';
+import { useReportPeriodPortfolioWindow } from '@/hooks/usePortfolioRangeWindow';
 import { previousCalendarDay } from '@/components/investments/portfolio-change-baseline';
 import { withheldPeriodCause } from '@/components/investments/portfolio-period-result';
 import { usePortfolioPeriodResult } from '@/hooks/usePortfolioPeriodResult';
@@ -40,7 +40,10 @@ import { aggregateHoldingsBySecurity } from '@/lib/aggregate-holdings';
 import { useTranslations } from 'next-intl';
 import { useMainAccountName } from '@/hooks/useMainAccountName';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { UnknownAmount } from '@/components/ui/UnknownAmount';
+import { summaryFigure } from '@/lib/portfolio-headline';
 import { usePartialTotalNote } from '@/hooks/usePartialTotalNote';
+import { useWithheldReason } from '@/hooks/useWithheldReason';
 import {
   partialTotalFor,
   portfolioPartialTotal,
@@ -61,6 +64,7 @@ import {
 } from '@/components/reports/investment-performance-rows';
 import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
 import { TWR_SERIES_MAX_ACCOUNTS } from '@/lib/constants';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const ACCOUNTS_STORAGE_KEY = 'monize-reports-investment-performance-accounts';
 
@@ -123,21 +127,40 @@ export function InvestmentPerformanceReport() {
   const [chartMode, setChartMode] = useState<PerformanceChartMode>('portfolio');
   // The report's window, persisted like the other report ranges. It governs
   // the chart, the Gain/Loss and Return cards and the table's period columns,
-  // so it is shown in both views. The ranges and the days each one opens on
-  // are the Investments page's (`usePortfolioRangeWindow`), so the same
-  // caption names the same window on both screens
-  // (`docs/specs/investment-performance-report-period.md`).
-  const { dateRange: perfRange, setDateRange: setPerfRange, resolvedRange: perfResolvedRange } =
-    useDateRange({
-      defaultRange: '1y',
-      storageKey: 'reports.investment-performance.range',
-    });
-  const perfWindow = usePortfolioRangeWindow({ range: perfRange, base: perfResolvedRange });
+  // so it is shown in both views. It is a calendar period the chevrons step
+  // (`docs/specs/report-period-navigation.md`), unlike the Investments page's
+  // rolling windows (`docs/specs/investment-performance-report-period.md`).
+  const {
+    dateRange: perfRange,
+    setDateRange: setPerfRange,
+    resolvedRange: perfResolvedRange,
+    startDate: perfCustomStart,
+    setStartDate: setPerfCustomStart,
+    endDate: perfCustomEnd,
+    setEndDate: setPerfCustomEnd,
+    offset: perfOffset,
+    periodNav: perfPeriodNav,
+    isValid: perfDatesEntered,
+  } = useReportPeriod({
+    defaultRange: '1y',
+    storageKey: 'reports.investment-performance.range',
+  });
+  // A Custom window with a date missing or its dates reversed is not a window:
+  // nothing is asked until the reader corrects it (Portfolio Value's rule).
+  const perfWindowValid =
+    perfRange !== 'custom' || (perfDatesEntered && perfCustomStart <= perfCustomEnd);
+  // A calendar period, measured from the close before it opens; asked as a
+  // dated window except 1D on today and All (`reportPeriodPortfolioWindow`).
+  const { range: perfRequestRange, window: perfWindow } = useReportPeriodPortfolioWindow({
+    range: perfRange,
+    offset: perfOffset,
+    period: perfResolvedRange,
+  });
   // The window's figures are a day's move for 1D, from the prior close; the
   // series a value chart falls back to is widened to a week, which a return
   // line would rebase a week earlier than the column beside it. The chart is
   // drawn over the same two closes instead.
-  const chartStart = perfRange === '1d' ? previousCalendarDay(perfWindow.end) : perfWindow.start;
+  const chartStart = perfRequestRange === '1d' ? previousCalendarDay(perfWindow.end) : perfWindow.start;
   const isSingleAccount = selectedAccountIds.length === 1;
   const { sortField, sortDirection, handleSort } = useSortableTable<HoldingsSortField>(
     'reports.investment-performance.holdings.sort',
@@ -205,14 +228,14 @@ export function InvestmentPerformanceReport() {
   // asked until the accounts are known, or a single account's request would
   // first go out in the wrong currency.
   const periodRequest = {
-    range: perfRange,
+    range: perfRequestRange,
     startDate: perfWindow.start,
     periodStartDate: perfWindow.periodStart,
     endDate: perfWindow.end,
     accountIds: selectedAccountIds.length > 0 ? selectedAccountIds.join(',') : undefined,
     displayCurrency: selectedAccount?.currencyCode,
     reloadKey,
-    skip: response === null,
+    skip: response === null || !perfWindowValid,
   };
   // The cards: the Investments page's own figure for the window.
   const { periodResult, failed: periodFailed } = usePortfolioPeriodResult({
@@ -248,31 +271,43 @@ export function InvestmentPerformanceReport() {
         missingRatePairs: [...new Set(portfolio.holdingsByAccount.flatMap((a) => a.missingRatePairs ?? []))],
         unpricedHoldingsCount,
       };
-      return { totalPortfolioValue, totalCostBasis, completeness };
+      return {
+        totalPortfolioValue,
+        totalCostBasis,
+        valueTotal: portfolioPartialTotal(totalPortfolioValue, completeness),
+        costTotal: partialTotalFor(totalCostBasis, completeness.fxComplete, completeness.missingRatePairs),
+      };
     }
     // All accounts: use the backend-converted totals (already in default currency)
+    // A withheld total (null) prints as its known subtotal, each marked partial
+    // from ITS OWN total: the value from the value aggregate, the cost from the
+    // cost aggregate. Unknown outright is null, never 0.
+    const valueTotal = summaryFigure(portfolio, 'portfolioValue');
+    // An older backend sends no subtotals; the cost is then short only of a
+    // cost with no rate, which is `fxComplete` alone.
+    const costTotal =
+      portfolio.knownCostBasisSubtotal === undefined
+        ? portfolio.totalCostBasis === null
+          ? null
+          : partialTotalFor(portfolio.totalCostBasis, portfolio.fxComplete, portfolio.missingRatePairs)
+        : summaryFigure(portfolio, 'costBasis');
     return {
-      totalPortfolioValue: portfolio.totalPortfolioValue,
-      totalCostBasis: portfolio.totalCostBasis,
-      completeness: portfolio as PortfolioCompleteness,
+      totalPortfolioValue: valueTotal?.value ?? null,
+      totalCostBasis: costTotal?.value ?? null,
+      valueTotal,
+      costTotal,
     };
   }, [portfolio, isSingleAccount]);
 
   const { noteFor } = usePartialTotalNote();
+  const withheldReason = useWithheldReason();
   // The value leaves out what could not be priced or converted; the cost basis
   // counts every holding and is short only of a cost with no rate.
-  const valuePartial = summaryValues
-    ? portfolioPartialTotal(summaryValues.totalPortfolioValue, summaryValues.completeness)
-    : null;
-  const costPartial = summaryValues
-    ? partialTotalFor(
-        summaryValues.totalCostBasis,
-        summaryValues.completeness.fxComplete,
-        summaryValues.completeness.missingRatePairs,
-      )
-    : null;
+  const valuePartial = summaryValues?.valueTotal ?? null;
+  const costPartial = summaryValues?.costTotal ?? null;
 
-  const fmtSummary = (value: number) => {
+  const fmtSummary = (value: number | null) => {
+    if (value === null) return t('investmentPerformance.na');
     if (isForeignSummary) {
       return `${formatCurrencyFull(value, summaryCurrency)} ${summaryCurrency}`;
     }
@@ -457,24 +492,14 @@ export function InvestmentPerformanceReport() {
     });
   };
 
-  if (error) {
-    return <ReportError onRetry={reload} />;
-  }
-
-  if (isLoading && response === null) {
+  // The load and the error are drawn inside the one tree below, so the
+  // controls (and a Custom date being typed) survive a reload; only a loaded
+  // portfolio with nothing in it replaces the report.
+  const ready = !error && !(isLoading && response === null);
+  const hasHoldings = !!portfolio && !!summaryValues && portfolio.holdings.length > 0;
+  if (ready && !hasHoldings) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
-        <div className="space-y-4">
-          <Skeleton className="h-8 w-1/3" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      </div>
-    );
-  }
-
-  if (!portfolio || !summaryValues || portfolio.holdings.length === 0) {
-    return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <EmptyState title={t('investmentPerformance.noHoldings')} />
       </div>
     );
@@ -482,25 +507,39 @@ export function InvestmentPerformanceReport() {
 
   return (
     <div className="space-y-6">
+      {ready && summaryValues && (
+        <>
       {/* Portfolio Summary */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentPerformance.totalValue')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            <PartialTotal total={valuePartial!} displayCurrency={summaryCurrency}>
-              {fmtSummary(summaryValues.totalPortfolioValue)}
-            </PartialTotal>
+            {valuePartial === null ? (
+              <UnknownAmount
+                reasonText={portfolio ? withheldReason(portfolio, 'portfolioValue') : t('investmentPerformance.na')}
+              />
+            ) : (
+              <PartialTotal total={valuePartial} displayCurrency={summaryCurrency}>
+                {fmtSummary(summaryValues.totalPortfolioValue)}
+              </PartialTotal>
+            )}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentPerformance.costBasis')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            <PartialTotal total={costPartial!} displayCurrency={summaryCurrency}>
-              {fmtSummary(summaryValues.totalCostBasis)}
-            </PartialTotal>
+            {costPartial === null ? (
+              <UnknownAmount
+                reasonText={portfolio ? withheldReason(portfolio, 'costBasis') : t('investmentPerformance.na')}
+              />
+            ) : (
+              <PartialTotal total={costPartial} displayCurrency={summaryCurrency}>
+                {fmtSummary(summaryValues.totalCostBasis)}
+              </PartialTotal>
+            )}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4" data-testid="period-gain-card">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`} data-testid="period-gain-card">
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentPerformance.periodGainLoss')}</div>
           <div className={`text-xl font-bold ${periodPnl === null ? 'text-gray-500 dark:text-gray-400' : gainLossColor(periodPnl)}`}>
             {periodResult === null && !periodFailed ? (
@@ -517,7 +556,7 @@ export function InvestmentPerformanceReport() {
             </div>
           )}
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4" data-testid="period-return-card">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`} data-testid="period-return-card">
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('investmentPerformance.return')}</div>
           <div className={`text-xl font-bold ${periodReturn === null ? 'text-gray-500 dark:text-gray-400' : gainLossColor(periodReturn)}`}>
             {periodResult === null && !periodFailed ? (
@@ -535,9 +574,11 @@ export function InvestmentPerformanceReport() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-4 items-center justify-between">
           <div className="flex flex-wrap gap-2">
             <ReportAccountMultiSelect
@@ -586,12 +627,18 @@ export function InvestmentPerformanceReport() {
             allocation view has hidden the window. */}
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <DateRangeSelector
-            ranges={PORTFOLIO_CHART_RANGES}
+            ranges={REPORT_RANGES_MARKET}
             // Only `all` needs translating; the rest are locale-neutral
             // abbreviations `formatLabel` handles.
             labels={{ all: t('investmentPerformance.rangeAll') }}
             value={perfRange}
             onChange={setPerfRange}
+            periodNav={perfPeriodNav}
+            showCustom
+            customStartDate={perfCustomStart}
+            onCustomStartDateChange={setPerfCustomStart}
+            customEndDate={perfCustomEnd}
+            onCustomEndDateChange={setPerfCustomEnd}
             activeColour="bg-blue-600"
             size="sm"
           />
@@ -604,6 +651,17 @@ export function InvestmentPerformanceReport() {
         </div>
       </div>
 
+      {error ? (
+        <ReportError onRetry={reload} />
+      ) : !ready ? (
+        <div className={`${CARD_CLASS} p-6`}>
+          <div className="space-y-4">
+            <Skeleton className="h-8 w-1/3" />
+            <Skeleton className="h-64 w-full" />
+          </div>
+        </div>
+      ) : (
+        <>
       <div ref={chartRef}>
       {viewType === 'performance' ? (
         <>
@@ -632,16 +690,18 @@ export function InvestmentPerformanceReport() {
           </div>
           {chartMode === 'security' ? (
             <>
-              <SecurityComparisonChart
-                securityIds={performanceSecurityIds}
-                indexCodes={activeIndexCodes}
-                startDate={chartStart}
-                endDate={perfWindow.end}
-                subtitle={t('investmentPerformance.chartSubtitle')}
-                reloadKey={reloadKey}
-                exportRef={comparisonExportRef}
-                onExportableChange={setComparisonExportable}
-              />
+              {perfWindowValid && (
+                <SecurityComparisonChart
+                  securityIds={performanceSecurityIds}
+                  indexCodes={activeIndexCodes}
+                  startDate={chartStart}
+                  endDate={perfWindow.end}
+                  subtitle={t('investmentPerformance.chartSubtitle')}
+                  reloadKey={reloadKey}
+                  exportRef={comparisonExportRef}
+                  onExportableChange={setComparisonExportable}
+                />
+              )}
               {isPerformanceChartCapped && (
                 <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
                   {t('investmentPerformance.chartLimitedNote', {
@@ -655,7 +715,7 @@ export function InvestmentPerformanceReport() {
             <>
               <PortfolioReturnChart
                 groupBy={chartMode}
-                range={perfRange}
+                range={perfRequestRange}
                 startDate={perfWindow.start}
                 periodStartDate={perfWindow.periodStart}
                 endDate={perfWindow.end}
@@ -698,7 +758,7 @@ export function InvestmentPerformanceReport() {
         </>
       ) : (
         /* Asset Allocation View */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+        <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('investmentPerformance.assetAllocation')}
           </h3>
@@ -768,6 +828,8 @@ export function InvestmentPerformanceReport() {
         </div>
       )}
       </div>
+        </>
+      )}
     </div>
   );
 }

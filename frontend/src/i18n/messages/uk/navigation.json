@@ -35,12 +35,6 @@
   "more": "Більше",
   "loggedOut": "Ви успішно вийшли",
   "logoutNotConfirmed": "Вихід виконано лише на цьому пристрої — сервер цього не підтвердив. Див. повідомлення на екрані входу.",
-  "search": {
-    "placeholder": "Пошук транзакцій...",
-    "label": "Пошук транзакцій",
-    "open": "Відкрити пошук",
-    "submit": "Пошук"
-  },
   "backups": "Резервні копії",
   "sharedExpenses": "Спільні витрати",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Усі транзакції для {name}",
     "searchTransactions": "Шукати транзакції за запитом «{query}»",
     "searchHelp": "Пошук у довідці",
-    "keyboardShortcuts": "Комбінації клавіш"
-  }
+    "keyboardShortcuts": "Комбінації клавіш",
+    "quickAdd": {
+      "amount": "Швидке додавання: {amount}",
+      "payee": "Швидке додавання: {amount} {payee}",
+      "category": "Швидке додавання: {amount} {category}",
+      "payeeCategory": "Швидке додавання: {amount} {payee}, {category}",
+      "transfer": "Швидке додавання: {amount} з рахунку {from} на рахунок {to}"
+    },
+    "trigger": "Пошук або перехід"
+  },
+  "quickAdd": "Швидке додавання",
+  "accountButton": "{name}, налаштування"
 }

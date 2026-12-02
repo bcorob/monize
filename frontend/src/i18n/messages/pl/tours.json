@@ -684,5 +684,71 @@
         }
       }
     }
+  },
+  "deletedTransactions": {
+    "basics": {
+      "title": "Usunięte transakcje",
+      "steps": {
+        "welcome": {
+          "title": "Lista tego, co usuwasz",
+          "body": "Monize zapisuje każdą transakcję, którą usuniesz. Lista jest tylko do odczytu. Pokazuje, co usunięto, kiedy, kto to zrobił i jak."
+        },
+        "link": {
+          "title": "Otwórz listę",
+          "body": "Lista znajduje się na dole panelu **Historia akcji**, który otwiera przycisk z zegarem w nagłówku. Wybierz **Usunięte transakcje**, aby ją otworzyć."
+        },
+        "filters": {
+          "title": "Znajdź usuniętą transakcję",
+          "body": "Szukaj wg odbiorcy, kategorii lub opisu. Możesz też filtrować wg konta i daty usunięcia."
+        },
+        "replaced": {
+          "title": "Edycje są domyślnie ukryte",
+          "body": "Edycja może zastąpić transakcję nową. Stara jest ukryta. Włącz **Pokaż wiersze zastąpione edycją**, aby zobaczyć te wiersze."
+        },
+        "table": {
+          "title": "Odczytaj każdy wiersz",
+          "body": "Każdy wiersz pokazuje transakcję, kiedy ją usunięto, kto ją usunął (Ty, pełnomocnik lub inny użytkownik) i jak (aplikacja, API, import i inne). **Przywrócono** oznacza, że transakcja wróciła po użyciu Cofnij."
+        },
+        "done": {
+          "title": "Czego nie zapisujemy",
+          "body": "Dwie rzeczy nie są zapisywane: reset **Usuń dane** i przywrócenie kopii zapasowej. Nie możesz jeszcze przywrócić transakcji z tej listy. Aby cofnąć świeże usunięcie, użyj **Cofnij**."
+        }
+      }
+    }
+  },
+  "quickAdd": {
+    "basics": {
+      "title": "Szybkie dodawanie",
+      "steps": {
+        "welcome": {
+          "title": "Zapisz transakcję w jednym wierszu",
+          "body": "Szybkie dodawanie zamienia wiersz taki jak **84.37 Loblaws zakupy** w transakcję. Wpisz, co wydałeś, otrzymałeś lub przeniosłeś, sprawdź, co zostało odczytane, i zapisz."
+        },
+        "open": {
+          "title": "Otwórz szybkie dodawanie",
+          "body": "Wybierz **Szybkie dodawanie**. Na telefonie lub tablecie dotknij zamiast tego przycisku **+**."
+        },
+        "type": {
+          "title": "Wpisz wiersz",
+          "body": "Wpisz kwotę i tyle innych informacji, ile chcesz, w dowolnej kolejności: odbiorcę, kategorię, konto lub datę, np. **wczoraj**. Wypróbuj **12.50 kawa wczoraj** albo **500 bieżące na oszczędnościowe** dla przelewu."
+        },
+        "chips": {
+          "title": "Sprawdź, co zostało odczytane",
+          "body": "Każdy chip to jedna część wpisu. Pełny chip to to, co wpisałeś, chip z obramowaniem i bursztynową kropką to przypuszczenie na podstawie historii, a chip z przerywaną ramką to wartość domyślna, np. dzisiejsza data. Chip z bursztynową ramką wymaga Twojego wyboru. Wybierz dowolny chip, aby go zmienić."
+        },
+        "save": {
+          "title": "Zapisz lub dokończ w pełnym formularzu",
+          "body": "Karta pokazuje saldo konta teraz i po zapisaniu. **Zapisz** (lub Enter) zapisuje wpis, a **Zapisz i dodaj nowy** (Shift+Enter) czyści wiersz dla następnego. Po zakończeniu przewodnika **Pełny formularz** otwiera formularz nowej transakcji ze wszystkim wypełnionym, np. dla podziału lub kwoty w innej walucie. Zapisz wpis albo wybierz **Anuluj**, jeśli tylko próbowałeś, a przewodnik przejdzie dalej."
+        },
+        "plusButton": {
+          "title": "Wybierz, co otwiera przycisk +",
+          "body": "Na telefonie lub tablecie przycisk **+** na stronie Transakcje otwiera szybkie dodawanie lub formularz nowej transakcji. Wybierz tutaj, które z nich. Domyślnie jest to szybkie dodawanie, a wybór jest zapisywany od razu."
+        },
+        "done": {
+          "title": "Szybkie dodawanie z dowolnego miejsca",
+          "body": "Możesz też wpisać wiersz z kwotą w palecie poleceń i wybrać **Szybkie dodawanie**. Monize otworzy stronę Transakcje, a szybkie dodawanie odczyta Twój wiersz."
+        }
+      }
+    }
   }
 }

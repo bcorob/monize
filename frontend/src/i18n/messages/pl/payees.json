@@ -37,7 +37,8 @@
       "withoutCategory": "Bez kategorii"
     },
     "applyDefaultCategories": "Przypisz domyślne kategorie",
-    "lookupSettings": "Ustawienia wyszukiwania odbiorców"
+    "lookupSettings": "Ustawienia wyszukiwania odbiorców",
+    "eyebrow": "Indeks odbiorców"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "Usunięto odbiorcę",
       "deleteFailed": "Nie udało się usunąć odbiorcy"
+    },
+    "inUse": {
+      "mergeHint": "Aby zachować te elementy, scal tego odbiorcę z innym. Scalenie przenosi wszystkie elementy do wybranego odbiorcy.",
+      "mergeInstead": "Scal zamiast tego"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "Dodaj \"{name}\" jako alias odbiorcy docelowego",
     "willLabel": "Spowoduje to:",
     "willMoveTransactions": "Przenieś wszystkie transakcje z \"{source}\" do \"{target}\"",
+    "willRepointRules": "{count, plural, one {Zamień \"{source}\" na \"{target}\" w # regule} few {Zamień \"{source}\" na \"{target}\" w # regułach} many {Zamień \"{source}\" na \"{target}\" w # regułach} other {Zamień \"{source}\" na \"{target}\" w # regułach}}",
+    "willRepointReports": "{count, plural, one {Zamień \"{source}\" na \"{target}\" w # raporcie niestandardowym} few {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych} many {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych} other {Zamień \"{source}\" na \"{target}\" w # raportach niestandardowych}}",
     "willAddAlias": "Dodaj \"{source}\" jako alias, aby przyszłe importy dopasowywały się automatycznie",
     "willDelete": "Usuń odbiorcę \"{source}\"",
     "merging": "Scalanie...",

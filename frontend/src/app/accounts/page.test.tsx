@@ -703,6 +703,26 @@ describe('AccountsPage', () => {
       expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('partial total');
     });
 
+    it('marks a total that includes an estimated amount, beside its partial marker', async () => {
+      mockGetAll.mockResolvedValue([
+        { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 20000, isClosed: false, canDelete: true, provisionalCount: 1 },
+        { id: 'acc-2', name: 'Visa', accountType: 'CREDIT_CARD', accountSubType: null, currencyCode: 'USD', currentBalance: -500, isClosed: false, canDelete: true, provisionalCount: 0 },
+        { id: 'acc-5', name: 'Brokerage', accountType: 'INVESTMENT', accountSubType: 'INVESTMENT_BROKERAGE', currencyCode: 'USD', currentBalance: 0, isClosed: false, canDelete: false },
+      ]);
+      mockGetPortfolioSummary.mockRejectedValue(new Error('API error'));
+      render(<AccountsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$20000.00');
+      });
+      // Assets is both partial (the unknown brokerage) and provisional.
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('partial total');
+      expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('includes estimated amounts');
+      expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('includes estimated amounts');
+      // The liability side holds no estimate (a count of 0), so no mark.
+      expect(screen.getByTestId('summary-Total Liabilities')).not.toHaveTextContent('includes estimated amounts');
+    });
+
     // valuationComplete covers a missing rate with every price present, which
     // unpricedHoldingsCount (zero here) cannot see.
     it('marks the totals partial when a brokerage is FX-incomplete with every price present', async () => {
@@ -815,6 +835,26 @@ describe('AccountsPage', () => {
         expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$20110.00');
       });
       expect(screen.getByTestId('summary-Total Assets')).not.toHaveTextContent('partial total');
+    });
+
+    // Each side was read at four places and then shown at two: assets of
+    // 0.12495 read 0.1250 and printed $0.13, and the net of the two readings
+    // printed $0.13 too, where the assets are $0.12 and the net, 0.12491, is
+    // $0.12 (issue #2413).
+    it('nets the two sides before rounding, once at the places shown', async () => {
+      mockRates = { USD: 1, EUR: 0.5, GBP: 0.4 };
+      mockGetAll.mockResolvedValue([
+        { id: 'acc-1', name: 'Checking', accountType: 'CHECKING', accountSubType: null, currencyCode: 'USD', currentBalance: 0.1249, isClosed: false, canDelete: true },
+        { id: 'acc-eur', name: 'Euro', accountType: 'SAVINGS', accountSubType: null, currencyCode: 'EUR', currentBalance: 0.0001, isClosed: false, canDelete: true },
+        { id: 'acc-gbp', name: 'Sterling card', accountType: 'CREDIT_CARD', accountSubType: null, currencyCode: 'GBP', currentBalance: -0.0001, isClosed: false, canDelete: true },
+      ]);
+      render(<AccountsPage />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('summary-Total Assets')).toHaveTextContent('$0.12');
+      });
+      expect(screen.getByTestId('summary-Total Liabilities')).toHaveTextContent('$0.00');
+      expect(screen.getByTestId('summary-Net Worth')).toHaveTextContent('$0.12');
     });
 
     // Net worth is assets minus liabilities, so a hole in the liability side

@@ -1,12 +1,14 @@
 'use client';
 
+import { isIncomeCategory as isIncomeCategoryType } from '@/lib/category-type';
 import { useTranslations } from 'next-intl';
-import { gainLossColor, roundMoney, sumMoney } from '@/lib/format';
+import { gainLossColor, MONEY_SCALE, roundMoney, sumMoney } from '@/lib/format';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { BudgetProgressBar } from './BudgetProgressBar';
 import { budgetLineName } from './utils/budget-line-name';
-import { Card } from '@/components/ui/Card';
+import { BudgetFundingFigures } from './BudgetFundingFigures';
+import { Card, CARD_CLASS } from '@/components/ui/Card';
 import { TABLE_CLASS, TABLE_BODY_CLASS, Th, Td } from '@/components/ui/Table';
 import type { BudgetPeriod, BudgetPeriodCategory } from '@/types/budget';
 
@@ -30,8 +32,17 @@ function getCategoryName(
 
 function isIncomeCategory(pc: BudgetPeriodCategory): boolean {
   if (pc.budgetCategory?.isIncome) return true;
-  if (pc.category?.isIncome) return true;
+  if (pc.category && isIncomeCategoryType(pc.category)) return true;
   return false;
+}
+
+function usageRatio(spent: number, funding: number): number | null {
+  return funding > 0 ? spent / funding : null;
+}
+
+function usagePercent(spent: number, funding: number): number | null {
+  const ratio = usageRatio(spent, funding);
+  return ratio === null ? null : Math.round(ratio * 10000) / 100;
 }
 
 export function BudgetPeriodDetail({
@@ -47,13 +58,13 @@ export function BudgetPeriodDetail({
   const expenseCategories = categories.filter((pc) => !isIncomeCategory(pc));
   const incomeCategories = categories.filter((pc) => isIncomeCategory(pc));
 
-  const totalBudgeted = expenseCategories.reduce(
-    (sum, pc) => sum + Number(pc.effectiveBudget),
-    0,
+  const totalBudgeted = sumMoney(
+    expenseCategories.map((pc) => Number(pc.effectiveBudget)),
+    MONEY_SCALE,
   );
-  const totalSpent = expenseCategories.reduce(
-    (sum, pc) => sum + Number(pc.actualAmount),
-    0,
+  const totalSpent = sumMoney(
+    expenseCategories.map((pc) => Number(pc.actualAmount)),
+    MONEY_SCALE,
   );
   const lineIncome = sumMoney(
     incomeCategories.map((pc) => Number(pc.actualAmount)),
@@ -68,10 +79,19 @@ export function BudgetPeriodDetail({
   const outsideTransferIncome = isClosed
     ? Math.max(0, roundMoney(totalIncome - lineIncome))
     : 0;
+  // The close froze the Transfer Funding part beside the total since transfer
+  // categories (docs/specs/transfer-categories.md section 6.6). A period closed
+  // before that has no split: its one figure stays under its own caption.
+  const categoryIncome = isClosed ? (period.categoryIncome ?? null) : null;
+  const transferFunding =
+    categoryIncome !== null && period.transferFunding != null
+      ? Number(period.transferFunding)
+      : null;
   const remaining = totalBudgeted - totalSpent;
-  const percentUsed = totalBudgeted > 0
-    ? Math.round((totalSpent / totalBudgeted) * 10000) / 100
-    : 0;
+  const percentUsed = usagePercent(totalSpent, totalBudgeted);
+  const hasRollover = expenseCategories.some(
+    (pc) => Number(pc.rolloverIn) !== 0 || Number(pc.rolloverOut) !== 0,
+  );
   const totalRolloverIn = expenseCategories.reduce(
     (sum, pc) => sum + Number(pc.rolloverIn),
     0,
@@ -88,7 +108,7 @@ export function BudgetPeriodDetail({
   return (
     <div className="space-y-6">
       {/* Period Header */}
-      <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {periodLabel}
@@ -115,8 +135,8 @@ export function BudgetPeriodDetail({
         <SummaryCard
           label={t('periodDetail.summaryCards.totalSpent')}
           value={formatCurrency(totalSpent)}
-          sublabel={formatPercentTrimmed(percentUsed)}
-          valueColor={percentUsed > 100 ? 'text-red-600 dark:text-red-400' : undefined}
+          sublabel={percentUsed === null ? t('periodDetail.noPositiveFunding') : formatPercentTrimmed(percentUsed)}
+          valueColor={percentUsed !== null && percentUsed > 100 ? 'text-red-600 dark:text-red-400' : undefined}
         />
         <SummaryCard
           label={remaining >= 0 ? t('periodDetail.summaryCards.underBudget') : t('periodDetail.summaryCards.overBudget')}
@@ -134,7 +154,7 @@ export function BudgetPeriodDetail({
       </div>
 
       {/* Rollover Summary */}
-      {(totalRolloverIn > 0 || totalRolloverOut > 0) && (
+      {hasRollover && (
         <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
           <h3 className="text-sm font-medium text-blue-800 dark:text-blue-200 mb-2">
             {t('periodDetail.rolloverSummary.title')}
@@ -157,7 +177,7 @@ export function BudgetPeriodDetail({
       )}
 
       {/* Overall Progress */}
-      <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="flex justify-between items-center mb-2">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
             {t('periodDetail.overallUsage')}
@@ -166,7 +186,7 @@ export function BudgetPeriodDetail({
             {formatCurrency(totalSpent)} / {formatCurrency(totalBudgeted)}
           </span>
         </div>
-        <BudgetProgressBar percentUsed={percentUsed} />
+        {percentUsed !== null && <BudgetProgressBar percentUsed={percentUsed} />}
       </div>
 
       {/* Buckets: the figures frozen when the period closed */}
@@ -226,7 +246,7 @@ export function BudgetPeriodDetail({
 
       {/* Expense Categories */}
       {expenseCategories.length > 0 && (
-        <div className="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-base font-medium text-gray-900 dark:text-gray-100">
               {t('periodDetail.expenseCategories')}
@@ -235,13 +255,12 @@ export function BudgetPeriodDetail({
           <div className="divide-y divide-gray-200 dark:divide-gray-700">
             {[...expenseCategories]
               .sort((a, b) => {
-                const pctA = Number(a.effectiveBudget) > 0
-                  ? Number(a.actualAmount) / Number(a.effectiveBudget)
-                  : 0;
-                const pctB = Number(b.effectiveBudget) > 0
-                  ? Number(b.actualAmount) / Number(b.effectiveBudget)
-                  : 0;
-                return pctB - pctA;
+                const ratioA = usageRatio(Number(a.actualAmount), Number(a.effectiveBudget));
+                const ratioB = usageRatio(Number(b.actualAmount), Number(b.effectiveBudget));
+                if (ratioA === ratioB) return 0;
+                if (ratioA === null) return 1;
+                if (ratioB === null) return -1;
+                return ratioB - ratioA;
               })
               .map((pc) => (
                 <PeriodCategoryRow
@@ -256,7 +275,7 @@ export function BudgetPeriodDetail({
 
       {/* Income Categories */}
       {(incomeCategories.length > 0 || outsideTransferIncome > 0) && (
-        <div className="bg-white dark:bg-gray-800 shadow rounded-lg overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-base font-medium text-gray-900 dark:text-gray-100">
               {t('periodDetail.incomeCategories')}
@@ -282,6 +301,16 @@ export function BudgetPeriodDetail({
               </div>
             )}
           </div>
+          {categoryIncome !== null && transferFunding !== null && (
+            <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700">
+              <BudgetFundingFigures
+                categoryIncome={categoryIncome}
+                transferFunding={transferFunding}
+                totalFunding={totalIncome}
+                formatCurrency={formatCurrency}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -300,7 +329,7 @@ function SummaryCard({
   valueColor?: string;
 }) {
   return (
-    <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-4">
+    <div className={`${CARD_CLASS} p-4`}>
       <p className="text-sm text-gray-500 dark:text-gray-400">{label}</p>
       <p className={`text-xl font-semibold mt-1 ${valueColor ?? 'text-gray-900 dark:text-gray-100'}`}>
         {value}
@@ -334,9 +363,7 @@ function PeriodCategoryRow({
   const rolloverIn = Number(periodCategory.rolloverIn);
   const rolloverOut = Number(periodCategory.rolloverOut);
   const remaining = budgeted - spent;
-  const percentUsed = budgeted > 0
-    ? Math.round((spent / budgeted) * 10000) / 100
-    : 0;
+  const percentUsed = usagePercent(spent, budgeted);
 
   return (
     <div className="px-6 py-4">
@@ -345,7 +372,7 @@ function PeriodCategoryRow({
           <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
             {name}
           </span>
-          {rolloverIn > 0 && (
+          {rolloverIn !== 0 && (
             <span className="text-xs px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300">
               {t('periodDetail.rolloverBadge', { amount: formatCurrency(rolloverIn) })}
             </span>
@@ -355,7 +382,7 @@ function PeriodCategoryRow({
           <span className="text-gray-500 dark:text-gray-400">
             {formatCurrency(spent)} / {formatCurrency(budgeted)}
           </span>
-          {!isIncome && (
+          {!isIncome && percentUsed !== null && (
             <span
               className={`font-medium ${
                 percentUsed > 100
@@ -370,7 +397,9 @@ function PeriodCategoryRow({
           )}
         </div>
       </div>
-      {!isIncome && <BudgetProgressBar percentUsed={percentUsed} />}
+      {!isIncome && (percentUsed === null
+        ? <p className="text-xs text-gray-500 dark:text-gray-400">{t('periodDetail.noPositiveFunding')}</p>
+        : <BudgetProgressBar percentUsed={percentUsed} />)}
       <div className="flex items-center justify-between mt-1">
         <div className="text-xs text-gray-400 dark:text-gray-500">
           {!isIncome && (
@@ -379,7 +408,7 @@ function PeriodCategoryRow({
               : t('periodDetail.overBudgetLabel', { amount: formatCurrency(Math.abs(remaining)) })
           )}
         </div>
-        {rolloverOut > 0 && (
+        {rolloverOut !== 0 && (
           <span className="text-xs text-gray-400 dark:text-gray-500">
             {t('periodDetail.carriedForward', { amount: formatCurrency(rolloverOut) })}
           </span>

@@ -1,5 +1,6 @@
 'use client';
 
+import { ReportStatement, useReportStatement } from '@/components/reports/variants/ReportStatement';
 import { useState, useMemo, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
@@ -22,8 +23,9 @@ import { netWorthApi } from '@/lib/net-worth';
 import { MonthlyNetWorth } from '@/types/net-worth';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
-import { gainLossColor } from '@/lib/format';
-import { useDateRange } from '@/hooks/useDateRange';
+import { gainLossColor, moneyDecimalsForCurrency } from '@/lib/format';
+import { netWorthWindowChange } from '@/lib/net-worth-change';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
@@ -37,6 +39,8 @@ import { useReportData } from '@/hooks/useReportData';
 import { ReportError } from '@/components/reports/ReportError';
 import { PartialDataNotice } from '@/components/reports/PartialDataNotice';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
+import { provisionalCountOf } from '@/lib/provisional-amount';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { isComplete } from '@/lib/currency-total';
 import {
@@ -50,6 +54,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
 import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
 import { ChartAreaGradient } from '@/components/ui/ChartAreaGradient';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('NetWorthReport');
 
@@ -80,7 +85,9 @@ function NetWorthTooltip({ active, payload, formatCurrency }: NetWorthTooltipPro
 
 interface CompositionTooltipProps {
   active?: boolean;
-  payload?: Array<{ payload: { name: string; Assets: number | null; Liabilities: number | null } }>;
+  payload?: Array<{
+    payload: { name: string; Assets: number | null; Liabilities: number | null; NetWorth: number | null };
+  }>;
   formatCurrency: (value: number) => string;
   formatPercent: (value: number, decimals?: number) => string;
   t: ReturnType<typeof useTranslations<'reports'>>;
@@ -90,7 +97,7 @@ function CompositionTooltip({ active, payload, formatCurrency, formatPercent, t 
   if (active && payload && payload.length) {
     const data = payload[0]?.payload;
     // A withheld month has no split to print: a subtotal would read as a total.
-    if (data?.Assets == null || data?.Liabilities == null) {
+    if (data?.Assets == null || data?.Liabilities == null || data?.NetWorth == null) {
       return (
         <div className={CHART_TOOLTIP_CLASS}>
           <p className="font-medium text-gray-900 dark:text-gray-100 mb-1">{data?.name}</p>
@@ -98,6 +105,9 @@ function CompositionTooltip({ active, payload, formatCurrency, formatPercent, t 
         </div>
       );
     }
+    // The server's figures. Net worth is the month's own, one rounding of the
+    // exact difference, never the difference of the two sides printed above it
+    // (docs/specs/report-rounding-and-aggregation.md rule 4).
     const assets = data.Assets;
     const liabilities = data.Liabilities;
     const total = assets + liabilities;
@@ -112,7 +122,7 @@ function CompositionTooltip({ active, payload, formatCurrency, formatPercent, t 
           {t('netWorth.colLiabilities')}: {formatCurrency(liabilities)} ({pct(liabilities)})
         </p>
         <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 pt-1 border-t border-gray-100 dark:border-gray-700">
-          {t('netWorth.seriesNetWorth')}: {formatCurrency(assets - liabilities)}
+          {t('netWorth.seriesNetWorth')}: {formatCurrency(data.NetWorth)}
         </p>
       </div>
     );
@@ -135,7 +145,7 @@ export function NetWorthReport() {
     'accountType',
   );
   const chartRef = useRef<HTMLDivElement>(null);
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } = useDateRange({ defaultRange: '1y', alignment: 'month' });
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } = useReportPeriod({ defaultRange: '1y', alignment: 'month' });
   const { sortField, sortDirection, handleSort } = useSortableTable<NetWorthSortField>(
     'reports.net-worth.table.sort',
     { field: 'name', direction: 'asc' },
@@ -187,13 +197,20 @@ export function NetWorthReport() {
       sortKey: d.month,
       partial,
       // What the table prints: the subtotal, marked, where the chart has a gap.
-      assetsValue: Math.round(d.assets),
-      liabilitiesValue: Math.round(d.liabilities),
-      netWorthValue: Math.round(d.netWorth),
+      // The server's figures as they arrive, at the reporting currency's
+      // places: the table, the tooltip and the CSV read them, so nothing here
+      // is rounded to whole units for the chart.
+      assetsValue: d.assets,
+      liabilitiesValue: d.liabilities,
+      netWorthValue: d.netWorth,
       pairs: d.missingRatePairs ?? [],
-      Assets: partial ? null : Math.round(d.assets),
-      Liabilities: partial ? null : Math.round(d.liabilities),
-      NetWorth: partial ? null : Math.round(d.netWorth),
+      // The estimates inside each figure: a mark beside it, never a gap.
+      assetsProvisional: provisionalCountOf(d.assetsProvisionalCount),
+      liabilitiesProvisional: provisionalCountOf(d.liabilitiesProvisionalCount),
+      netWorthProvisional: provisionalCountOf(d.provisionalCount),
+      Assets: partial ? null : d.assets,
+      Liabilities: partial ? null : d.liabilities,
+      NetWorth: partial ? null : d.netWorth,
     };
     }),
   [monthlyData, formatChartDate]);
@@ -216,28 +233,30 @@ export function NetWorthReport() {
   // being a subtotal makes the change unknown (the other end cannot vouch for
   // it); the current figure is the latest month's, marked when it is partial.
   const summary = useMemo(() => {
-    if (monthlyData.length === 0) {
-      return { current: 0, change: 0, changePercent: 0, currentTotal: partialTotalFor(0, undefined), pairs: [] as string[], currentPairs: [] as string[], anyPartial: false, changeKnown: true };
+    // The server's change from the first month, not a difference of readings.
+    const windowChange = netWorthWindowChange(monthlyData, moneyDecimalsForCurrency(defaultCurrency));
+    if (windowChange === null) {
+      return { current: 0, change: 0, changePercent: 0, currentTotal: partialTotalFor(0, undefined), currentProvisionalCount: 0, provisionalCount: 0, pairs: [] as string[], currentPairs: [] as string[], anyPartial: false, changeKnown: true };
     }
     const last = monthlyData[monthlyData.length - 1];
-    const first = monthlyData[0];
-    const current = Math.round(last.netWorth);
-    const initial = Math.round(first.netWorth);
-    const change = current - initial;
-    const changePercent = initial !== 0 ? (change / Math.abs(initial)) * 100 : 0;
-    const changeKnown = last.fxComplete !== false && first.fxComplete !== false;
+    const current = last.netWorth;
     return {
       current,
-      change,
-      changePercent,
+      change: windowChange.amount,
+      changePercent: windowChange.percent,
       currentTotal: partialTotalFor(current, last.fxComplete, last.missingRatePairs),
       currentPairs: last.missingRatePairs ?? [],
+      currentProvisionalCount: provisionalCountOf(last.provisionalCount),
+      // The window's estimates for the notice: a provisional leg stays in every
+      // month from its date on, so the largest month's count is how many the
+      // window holds, where a sum would count one leg once per month.
+      provisionalCount: Math.max(0, ...monthlyData.map((m) => provisionalCountOf(m.provisionalCount))),
       // Every pair either end month could not convert, for the notice.
       pairs: unionPairs(monthlyData.filter((m) => m.fxComplete === false)),
       anyPartial: monthlyData.some((m) => m.fxComplete === false),
-      changeKnown,
+      changeKnown: windowChange.known,
     };
-  }, [monthlyData]);
+  }, [monthlyData, defaultCurrency]);
 
   const sortedTableData = useMemo(() => {
     const sorted = [...chartData];
@@ -400,6 +419,7 @@ export function NetWorthReport() {
   // with it the date field the user is typing into -- which is what made this
   // report impossible to type a custom range into (issue #1201).
   const dataUnavailable = isLoading || !!error;
+  const asStatement = useReportStatement();
 
   return (
     <div className="space-y-6">
@@ -410,19 +430,51 @@ export function NetWorthReport() {
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-24 w-full" />
         </div>
+      ) : asStatement ? (
+        <ReportStatement
+          ariaLabel={t('page.names.net-worth')}
+          lines={[]}
+          total={{
+            label: t('netWorth.currentNetWorth'),
+            value: (
+              <PartialTotal total={summary.currentTotal} displayCurrency={defaultCurrency} provisionalCount={summary.currentProvisionalCount}>
+                {formatCurrency(summary.current)}
+              </PartialTotal>
+            ),
+            tone: summary.current < 0 ? 'loss' : 'plain',
+          }}
+          memo={
+            summary.changeKnown
+              ? [
+                  {
+                    key: 'change',
+                    label: t('netWorth.change'),
+                    value: `${summary.change >= 0 ? '+' : ''}${formatCurrency(summary.change)}`,
+                    tone: summary.change < 0 ? 'loss' : 'gain',
+                  },
+                  {
+                    key: 'pct',
+                    label: t('netWorth.changePct'),
+                    value: formatSignedPercent(summary.changePercent, 1),
+                    tone: summary.changePercent < 0 ? 'loss' : 'gain',
+                  },
+                ]
+              : undefined
+          }
+        />
       ) : (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} ui-rep-tile p-6`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('netWorth.currentNetWorth')}</div>
           <div className={`text-2xl font-bold ${
             gainLossColor(summary.current)
           }`}>
-            <PartialTotal total={summary.currentTotal} displayCurrency={defaultCurrency}>
+            <PartialTotal total={summary.currentTotal} displayCurrency={defaultCurrency} provisionalCount={summary.currentProvisionalCount}>
               {formatCurrency(summary.current)}
             </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} ui-rep-tile p-6`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('netWorth.change')}</div>
           {summary.changeKnown ? (
             <div className={`text-2xl font-bold ${gainLossColor(summary.change)}`}>
@@ -435,7 +487,7 @@ export function NetWorthReport() {
             </div>
           )}
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} ui-rep-tile p-6`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('netWorth.changePct')}</div>
           {summary.changeKnown ? (
             <div className={`text-2xl font-bold ${gainLossColor(summary.changePercent)}`}>
@@ -456,14 +508,16 @@ export function NetWorthReport() {
           displayCurrency={defaultCurrency}
         />
       )}
+      {!dataUnavailable && <ProvisionalDataNotice count={summary.provisionalCount} />}
 
       {/* Controls -- always rendered so focus inside DateInput survives reloads */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-4 items-center justify-between">
           <DateRangeSelector
             ranges={['1y', '2y', '5y', '10y', 'all']}
             value={dateRange}
             onChange={setDateRange}
+            periodNav={periodNav}
             showCustom
             customStartDate={startDate}
             onCustomStartDateChange={setStartDate}
@@ -512,7 +566,7 @@ export function NetWorthReport() {
       </div>
 
       {/* Chart or Table */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         {error ? (
           <ReportError onRetry={reload} />
         ) : isLoading ? (
@@ -575,17 +629,17 @@ export function NetWorthReport() {
                       {row.name}
                     </td>
                     <td className="px-4 py-3 text-right text-sm text-green-600 dark:text-green-400">
-                      <PartialTotal total={partialTotalFor(row.assetsValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency}>
+                      <PartialTotal total={partialTotalFor(row.assetsValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency} provisionalCount={row.assetsProvisional}>
                         {formatCurrency(row.assetsValue)}
                       </PartialTotal>
                     </td>
                     <td className="px-4 py-3 text-right text-sm text-red-600 dark:text-red-400">
-                      <PartialTotal total={partialTotalFor(row.liabilitiesValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency}>
+                      <PartialTotal total={partialTotalFor(row.liabilitiesValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency} provisionalCount={row.liabilitiesProvisional}>
                         {formatCurrency(row.liabilitiesValue)}
                       </PartialTotal>
                     </td>
                     <td className={`px-4 py-3 text-right text-sm font-medium ${row.netWorthValue >= 0 ? 'text-gray-900 dark:text-gray-100' : 'text-red-600 dark:text-red-400'}`}>
-                      <PartialTotal total={partialTotalFor(row.netWorthValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency}>
+                      <PartialTotal total={partialTotalFor(row.netWorthValue, row.partial ? false : undefined, row.pairs)} displayCurrency={defaultCurrency} provisionalCount={row.netWorthProvisional}>
                         {formatCurrency(row.netWorthValue)}
                       </PartialTotal>
                     </td>

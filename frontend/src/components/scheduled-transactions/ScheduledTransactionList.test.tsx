@@ -359,6 +359,37 @@ describe('ScheduledTransactionList', () => {
     expect(screen.getByText('Entertainment')).toBeInTheDocument();
   });
 
+  it('names the whole "Parent: Child" path when the page supplies the label map', () => {
+    const transactions = [createTransaction({
+      category: { id: 'c1', name: 'Groceries', color: '#ff0000' },
+    })];
+    render(
+      <ScheduledTransactionList
+        transactions={transactions}
+        categoryLabelMap={new Map([['c1', 'Food: Groceries']])}
+      />,
+    );
+    expect(screen.getByText('Food: Groceries')).toBeInTheDocument();
+    expect(screen.queryByText('Groceries')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the category own name when the map has no entry for it', () => {
+    const transactions = [createTransaction({
+      category: { id: 'c1', name: 'Groceries', color: '#ff0000' },
+    })];
+    render(<ScheduledTransactionList transactions={transactions} categoryLabelMap={new Map()} />);
+    expect(screen.getByText('Groceries')).toBeInTheDocument();
+  });
+
+  it('draws the account mark ahead of the account name', () => {
+    const transactions = [createTransaction({
+      account: { id: 'a1', name: 'Main Checking', accountType: 'CHEQUING' } as any,
+    })];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    const name = screen.getByText('Main Checking');
+    expect(name.previousElementSibling?.querySelector('svg')).not.toBeNull();
+  });
+
   it('displays Transfer badge for transfer transactions', () => {
     const transactions = [createTransaction({
       isTransfer: true,
@@ -462,6 +493,61 @@ describe('ScheduledTransactionList', () => {
   });
 
   // --- Auto-post display ---
+  it("marks a manual bill whose next occurrence posts itself, with the date in its help", () => {
+    const transactions = [
+      createTransaction({ autoPost: false, nextOccurrenceAutoPosts: true, nextDueDate: '2026-12-01' }),
+    ];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getByText('Next on')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /The occurrence on 2026-12-01 posts automatically/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('On')).not.toBeInTheDocument();
+  });
+
+  it('marks an auto-posting bill whose next occurrence is left for a person', () => {
+    const transactions = [
+      createTransaction({ autoPost: true, nextOccurrenceAutoPosts: false, nextDueDate: '2026-12-01' }),
+    ];
+    render(<ScheduledTransactionList transactions={transactions} />);
+    expect(screen.getByText('Next off')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /The occurrence on 2026-12-01 is left for you to post/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the plain marker when the next occurrence follows the bill', () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[createTransaction({ autoPost: true, nextOccurrenceAutoPosts: true })]}
+      />,
+    );
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
+  it('shows no auto-post chip for an estimated bill, whatever its legacy flag says', () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[
+          createTransaction({ autoPost: true, amountIsEstimated: true, nextOccurrenceAutoPosts: false }),
+        ]}
+      />,
+    );
+    expect(screen.queryByText('On')).not.toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
+  it("shows an inactive bill's own setting, not a next-occurrence marker", () => {
+    render(
+      <ScheduledTransactionList
+        transactions={[createTransaction({ autoPost: true, isActive: false, nextOccurrenceAutoPosts: false })]}
+      />,
+    );
+    expect(screen.getByText('On')).toBeInTheDocument();
+    expect(screen.queryByText('Next off')).not.toBeInTheDocument();
+  });
+
   it('shows On badge when autoPost is true', () => {
     const transactions = [createTransaction({ autoPost: true })];
     render(<ScheduledTransactionList transactions={transactions} />);
@@ -1419,6 +1505,47 @@ describe('ScheduledTransactionList - foreign currency', () => {
     expect(
       screen.getByRole('button', { name: 'The amount the biller charges, in its own currency' }),
     ).toBeInTheDocument();
+  });
+
+  // Issue #2458: an estimated foreign bill's second line is its month's
+  // biller-currency estimate, never the stored snapshot.
+  it("shows an estimated foreign bill's biller-currency estimate, not the snapshot", () => {
+    const estimated = (months: Record<string, unknown>) =>
+      createTransaction({
+        amount: -140,
+        currencyCode: 'CAD',
+        originalAmount: -100,
+        originalCurrencyCode: 'USD',
+        exchangeRate: 1.4,
+        nextDueDate: '2026-12-15',
+        amountIsEstimated: true,
+        effectiveAmount: -154,
+        amountEstimate: {
+          status: Object.keys(months).length > 0 ? 'estimated' : 'no-history',
+          currencyCode: 'CAD',
+          originalCurrencyCode: 'USD',
+          exchangeRate: 1.4,
+          months,
+          paymentCount: 3,
+          latestPaymentDate: '2026-11-01',
+          growthRate: null,
+          historyMonths: 24,
+          missingPair: null,
+        },
+      } as never);
+    const { unmount } = render(
+      <ScheduledTransactionList
+        transactions={[
+          estimated({ '2026-12': { amount: -154, basis: 'recent', originalAmount: -110 } }),
+        ]}
+      />,
+    );
+    expect(screen.getByText('USD 110.00')).toBeInTheDocument();
+    expect(screen.queryByText('USD 100.00')).not.toBeInTheDocument();
+    unmount();
+
+    render(<ScheduledTransactionList transactions={[estimated({})]} />);
+    expect(screen.queryByText(/USD \d/)).not.toBeInTheDocument();
   });
 
   it('shows no second line for an ordinary schedule', () => {

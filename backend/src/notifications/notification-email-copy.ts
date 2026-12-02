@@ -439,8 +439,16 @@ export function composeLocalizedNotificationCopy(
     }
     case NotificationType.OAUTH_CLIENT_AUTHORIZED: {
       // The client name is attacker-chosen: it is only ever interpolated here and
-      // escaped once by the HTML template.
+      // escaped once by the HTML template. A notice stored before it carried the
+      // destination keeps the copy it was written with.
       if (!strings(data, "clientName")) return null;
+      if (strings(data, "destination")) {
+        return pair(
+          "security.oauthConnectedTitle",
+          "security.oauthConnectedMessage",
+          { clientName: data.clientName, destination: data.destination },
+        );
+      }
       return pair("security.oauthTitle", "security.oauthMessage", {
         clientName: data.clientName,
       });
@@ -669,12 +677,28 @@ export function composeLocalizedNotificationCopy(
         !hasCurrency(data)
       )
         return null;
+      if (data.actualIncome < 0) {
+        return pair("budget.incomeTitle", "budget.netIncomeMessage", {
+          actual: money(data.actualIncome, data.currencyCode),
+          expected: money(data.expectedIncome, data.currencyCode),
+        });
+      }
       return pair("budget.incomeTitle", "budget.incomeMessage", {
         actual: money(data.actualIncome, data.currencyCode),
         expected: money(data.expectedIncome, data.currencyCode),
         ratio: number(data.ratio, 0),
       });
     case NotificationType.POSITIVE_MILESTONE:
+      if (
+        numbers(data, "totalSpent", "totalBudgeted") &&
+        data.totalSpent < 0 &&
+        hasCurrency(data)
+      ) {
+        return pair("budget.netActivityTitle", "budget.netSpendingMessage", {
+          spent: money(data.totalSpent, data.currencyCode),
+          budgeted: money(data.totalBudgeted, data.currencyCode),
+        });
+      }
       if (!numbers(data, "periodProgress", "percentUsed")) return null;
       return pair("budget.milestoneTitle", "budget.milestoneMessage", {
         progress: number(data.periodProgress, 0),

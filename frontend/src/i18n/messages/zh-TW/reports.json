@@ -32,7 +32,7 @@
       "spending-by-category": "依類別分析支出",
       "spending-by-payee": "依收款人分析支出",
       "monthly-spending-trend": "每月支出趨勢",
-      "monthly-category-breakdown": "每月明細",
+      "monthly-category-breakdown": "每月與每年明細",
       "income-vs-expenses": "收支比較",
       "income-by-source": "依來源分析收入",
       "net-worth": "資產淨值歷史",
@@ -82,7 +82,7 @@
       "spending-by-category": "透過一段時間內依類別分析的支出明細，了解您的金錢去向。",
       "spending-by-payee": "追蹤您在各商家或供應商的支出金額。",
       "monthly-spending-trend": "逐月查看您的消費模式以識別趨勢。",
-      "monthly-category-breakdown": "按月查看各類別的支出與收入，包含小計、平均值及偏差標示。",
+      "monthly-category-breakdown": "按月或按年查看各類別的支出與收入，包含小計、平均值及偏差標示。",
       "income-vs-expenses": "比較您的收入與支出，並追蹤儲蓄率的變化。",
       "income-by-source": "分析各收入來源，了解資金從何而來。",
       "net-worth": "追蹤包含所有科目、資產及負債的總資產淨值。",
@@ -157,6 +157,7 @@
     "pdfTitle": "科目結餘",
     "colAccount": "科目",
     "colBalance": "結餘",
+    "colCurrency": "貨幣",
     "scopeLabel": "顯示",
     "scopeAll": "資產與負債",
     "scopeAssets": "僅資產",
@@ -250,6 +251,7 @@
     "finalScore": "最終分數",
     "categoryImpact": "類別影響",
     "noCategories": "無類別可評估。",
+    "nothingBudgeted": "此期間沒有任何預算，因此沒有分數。",
     "colCategory": "類別",
     "colGroup": "群組",
     "colPercentUsed": "使用百分比",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "找不到預算。請建立預算以查看此報表。",
     "noData": "此預算尚無可用的趨勢資料。",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "avgBudgeted": "平均預算",
     "avgActual": "平均實際",
     "avgVariance": "平均差異",
@@ -324,7 +323,7 @@
     "notAvailable": "不適用",
     "monthlyCashFlow": "每月現金流",
     "inflowsByCategory": "依類別流入",
-    "outflowsByCategory": "依類別流出",
+    "outflowsByCategory": "扣除退款後的各類別支出",
     "noIncome": "此期間無收入",
     "noExpenses": "此期間無支出",
     "seriesInflows": "流入",
@@ -354,6 +353,7 @@
     "notIncome": "非收入",
     "noNetTagged": "此期間該值沒有帶標籤的淨流入。",
     "monthlySummaryTitle": "按月結餘（含帶標籤的轉帳）：{value}",
+    "yearlySummaryTitle": "按年結餘（含帶標籤的轉帳）：{value}",
     "fundsExpenses": "支出",
     "fundsPartialNote": "部分金額無法換算（缺少 {currencies} 的匯率），因此結餘為小計，且不顯示結餘 %。",
     "fundsPartialNoteGeneric": "部分金額無法計入，因此結餘為小計，且不顯示結餘 %。",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "找不到預算。請建立預算以查看類別績效。",
     "noData": "尚無可用的類別資料。",
-    "months3": "3 個月",
-    "months6": "6 個月",
-    "months12": "12 個月",
     "colCategory": "類別",
     "colAvgBudget": "平均預算",
     "colAvgActual": "平均實際",
@@ -445,6 +442,9 @@
     "labelEndDate": "結束日期",
     "labelMetric": "指標",
     "labelDirection": "方向",
+    "labelCategoryType": "類別類型",
+    "labelTransferMeasure": "轉帳衡量方式",
+    "transferMeasureBudgetVariance": "轉帳衡量方式不能與預算差異同時使用",
     "checkboxTransfers": "包含轉帳",
     "checkboxFavourites": "加入最愛",
     "sortByPlaceholder": "預設",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "此報表內容的簡短描述"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "扇形區塊的大小表示金額的絕對值。合計時保留各筆金額的正負號。",
     "notFound": "找不到報表",
     "labelTimeframe": "時間範圍",
     "useSavedTimeframe": "使用已儲存的時間範圍",
@@ -468,8 +469,13 @@
       "netAmount": "淨額",
       "netCashMovement": "淨現金變動",
       "unsignedTotal": "類別金額（不計正負）合計",
-      "unsignedAverage": "類別金額（不計正負）平均值"
+      "unsignedAverage": "類別金額（不計正負）平均值",
+      "transfersOutgoing": "轉出",
+      "transfersIncoming": "轉入",
+      "transfersNet": "轉帳淨額"
     },
+    "unknownKnownPart": "未知（已知 {amount}）",
+    "partialRow": "（部分：缺少匯率）",
     "truncatedNotice": "此報表已達到列數上限，僅顯示最早的列，因此數值不完整。請縮小時間範圍或篩選條件以檢視全部。",
     "toasts": {
       "loadFailed": "載入報表失敗",
@@ -704,10 +710,8 @@
     "pdfTitle": "健康分數歷史",
     "noBudgets": "找不到預算。請建立預算以查看健康分數歷史。",
     "noHistory": "尚無可用的健康分數歷史。",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "currentScore": "目前分數",
+    "latestScore": "期間內最新分數",
     "average": "平均",
     "best": "最佳",
     "worst": "最差",
@@ -1203,6 +1207,7 @@
     "category": "類別",
     "total": "總計",
     "avgPerMonth": "月平均",
+    "avgPerYear": "年平均",
     "otherExpenses": "其他支出",
     "otherIncome": "其他收入",
     "income": "收入",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "轉帳總計",
     "transferFrom": "來自",
     "transferTo": "至",
+    "transferCategoryOut": "{name}，轉出",
+    "transferCategoryIn": "{name}，轉入",
     "overallTotal": "整體總計",
     "includeCurrentMonth": "包含當月",
+    "includeCurrentYear": "包含當年",
+    "periodLabel": "欄",
+    "periodMonthly": "按月",
+    "periodYearly": "按年",
+    "rangeAll": "全部",
     "summaryOnly": "僅顯示摘要",
     "csvParentColumn": "上層類別"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "你的投資賺取的金額：證券價值的變化，扣除買進、賣出、存入、提出資金與未投資現金，計入股利與利息。",
     "investmentReturnTooltip": "僅針對證券的按時間加權報酬率。某一天存入或提出的資金不會影響它，未投資現金既不計入結果，也不計入用於衡量它的基準。",
     "incompleteTooltip": "此期間內有些天缺少價格、匯率或現金餘額，因此依賴每一天資料的數字不會顯示。",
+    "pointIncomplete": "此時間點缺少價格或匯率，因此無法計算此數字。圖表下方的「所選期間的資料不完整」會列出缺少的內容。",
     "measuredFromClose": "自 {date} 收盤起",
     "notAvailable": "不適用",
     "intradayUnavailableTitle": "此科目組合無法使用盤中檢視",
@@ -1447,12 +1460,10 @@
     "targetLabel": "目標：",
     "targetPrefix": "目標 {rate}%",
     "currentRate": "目前利率",
+    "latestRate": "期間內最新比率",
     "averageRate": "平均利率",
     "targetRate": "目標利率",
     "totalSaved": "總儲蓄",
-    "months6": "6 個月",
-    "months12": "12 個月",
-    "months24": "24 個月",
     "monthlyBreakdown": "每月明細",
     "tooltipIncome": "收入：{amount}",
     "tooltipExpenses": "支出：{amount}",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "平日平均交易"
   },
   "yearOverYear": {
-    "compareLabel": "比較：",
-    "years2": "2 年",
-    "years3": "3 年",
-    "years4": "4 年",
-    "years5": "5 年",
     "income": "收入",
     "expenses": "支出",
     "savings": "儲蓄",
@@ -1960,10 +1966,24 @@
       "AVERAGE": "平均金額",
       "BUDGET_VARIANCE": "預算差異"
     },
+    "transferMeasure": {
+      "NONE": "無（收入和支出）",
+      "OUTGOING": "轉出",
+      "INCOMING": "轉入",
+      "NET": "轉帳淨額"
+    },
+    "categoryType": {
+      "ALL": "全部",
+      "INCOME": "收入",
+      "EXPENSE": "支出",
+      "UNCATEGORIZED": "未分類"
+    },
     "direction": {
       "INCOME_ONLY": "僅收入",
       "EXPENSES_ONLY": "僅支出",
-      "BOTH": "兩者均包含"
+      "BOTH": "兩者均包含",
+      "INCOMING": "流入",
+      "OUTGOING": "流出"
     },
     "sortDirection": {
       "ASC": "遞增",
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "{symbols} 沒有價格：請在證券頁面重新整理或新增價格。",
     "weightingNoRate": "{pairs} 沒有匯率：請在「貨幣」頁面新增。"
   },
+  "provisionalData": {
+    "notice": "包含估算金額：這些數字中有 {count, plural, other {# 筆金額}}是 Monize 依歷史匯率為跨幣別轉帳的另一方估算的，在該帳戶自己的檔案匯入或金額經確認之前仍是估算值。在交易中搜尋 is:provisional 即可列出它們。"
+  },
   "sankey": {
     "help": "流入的資金經過中間，流向其被花費的去處、被儲蓄或投資的部分以及用於償還債務的部分。預設情況下，報表涵蓋您未關閉的支票、儲蓄、現金、信用卡和信用額度帳戶，這些帳戶之間的轉帳不會顯示。將某個儲蓄帳戶從帳戶篩選中移除，即可看到您轉入其中的金額。信用卡繳款從不算作債務還款：它結清的消費已計為支出。",
     "depthLabel": "細節",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "轉出",
     "unknown": "未知",
     "knownPartOnly": "僅繪製可以換算的部分。",
+    "roundingNote": "每一側的合計只會四捨五入一次，再分配到各個流向，因此圖表能精確對上。所以，這裡的某個類別可能與「依類別分析支出」或「依來源分析收入」中的同一類別相差一分錢（或您貨幣的最小單位），因為這些報表會分別對每個類別四捨五入。",
+    "expenseRefund": "{category}（支出退款）",
     "netRefund": "淨退款：此子類別收到的金額多於支出。",
     "excludedCount": "{count, plural, other {# 筆金額無法換算，未計入上述數字。}}",
     "noData": "此期間沒有收入、支出或轉帳",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "產生時間：{timestamp}"
+  },
+  "statement": {
+    "item": "項目",
+    "amount": "金額",
+    "share": "佔比"
   }
 }

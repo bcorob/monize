@@ -20,6 +20,7 @@
     "englishOnly": "[XX-The release notes below are in English only. Monize itself, including the guided tours, follows your language setting.-XX]"
   },
   "transferPayee": "[XX-{direction, select, to {Transfer to {name}} other {Transfer from {name}}}-XX]",
+  "transferBadge": "[XX-Transfer-XX]",
   "save": "[XX-Save-XX]",
   "cancel": "[XX-Cancel-XX]",
   "delete": "[XX-Delete-XX]",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "[XX-Custom-XX]",
     "startDate": "[XX-Start Date-XX]",
-    "endDate": "[XX-End Date-XX]"
+    "endDate": "[XX-End Date-XX]",
+    "previousPeriod": "[XX-Previous period-XX]",
+    "nextPeriod": "[XX-Next period-XX]",
+    "choosePeriod": "[XX-Period: {period}. Choose another-XX]",
+    "periods": "[XX-Periods-XX]",
+    "startYear": "[XX-Start Year-XX]",
+    "endYear": "[XX-End Year-XX]"
   },
   "colorPicker": {
     "custom": "[XX-Custom:-XX]",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "[XX-Create \"{value}\"-XX]",
     "deleteOption": "[XX-Delete \"{value}\"-XX]"
+  },
+  "iconSelect": {
+    "filter": "[XX-Search...-XX]",
+    "noMatches": "[XX-No matches-XX]"
   },
   "passwordInput": {
     "show": "[XX-Show input-XX]",
@@ -258,6 +269,10 @@
     "explanation": "[XX-Partial total: {count, plural, one {# amount} other {# amounts}} could not be included, so the figure shown excludes them. No rate to {displayCurrency} is available for {currencies}.-XX]",
     "explanationExcluded": "[XX-Partial total: {count, plural, one {# amount} other {# amounts}} could not be worked out, so the figure shown excludes them.-XX]"
   },
+  "provisionalTotal": {
+    "srSuffix": "[XX-(includes estimated amounts)-XX]",
+    "explanation": "[XX-Includes estimated amounts: {count, plural, one {# amount in this figure is an estimate} other {# amounts in this figure are estimates}} Monize made at the historical exchange rate for the other side of a cross-currency transfer. Each stays an estimate until that account's own file is imported or the amount is confirmed. Search transactions for is:provisional to list them.-XX]"
+  },
   "unknownAmount": {
     "marker": "[XX-—-XX]",
     "srLabel": "[XX-Amount not available-XX]",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "[XX-Includes {count, plural, one {# overdue scheduled transaction} other {# overdue scheduled transactions}}-XX]"
+  },
+  "recordInUse": {
+    "intro": "[XX-It cannot be deleted while these items use it. Open one to see it:-XX]",
+    "kinds": {
+      "transactions": "[XX-{count, plural, one {# transaction} other {# transactions}}-XX]",
+      "scheduledTransactions": "[XX-{count, plural, one {# scheduled transaction} other {# scheduled transactions}}-XX]",
+      "warranties": "[XX-{count, plural, one {# warranty} other {# warranties}}-XX]",
+      "emailReceiptParsers": "[XX-{count, plural, one {# email receipt profile} other {# email receipt profiles}}-XX]",
+      "loanOverpaymentPayee": "[XX-{count, plural, one {# loan account (overpayment payee)} other {# loan accounts (overpayment payee)}}-XX]",
+      "sharedPeople": "[XX-{count, plural, one {# shared-expense person} other {# shared-expense people}}-XX]",
+      "sharedPostings": "[XX-{count, plural, one {# shared-expense posting} other {# shared-expense postings}}-XX]",
+      "rules": "[XX-{count, plural, one {# rule} other {# rules}}-XX]",
+      "subcategories": "[XX-{count, plural, one {# subcategory} other {# subcategories}}-XX]",
+      "budgetLines": "[XX-{count, plural, one {# budget line} other {# budget lines}}-XX]",
+      "budgetPeriods": "[XX-{count, plural, one {# budget period} other {# budget periods}}-XX]",
+      "payrollDeductionRules": "[XX-{count, plural, one {# payroll deduction rule} other {# payroll deduction rules}}-XX]",
+      "loanFees": "[XX-{count, plural, one {# loan fee} other {# loan fees}}-XX]",
+      "loanAccounts": "[XX-{count, plural, one {# loan account} other {# loan accounts}}-XX]",
+      "customReports": "[XX-{count, plural, one {# custom report} other {# custom reports}}-XX]",
+      "monteCarloScenarios": "[XX-{count, plural, one {# Monte Carlo scenario} other {# Monte Carlo scenarios}}-XX]",
+      "investmentReports": "[XX-{count, plural, one {# investment report} other {# investment reports}}-XX]",
+      "holdings": "[XX-{count, plural, one {# holding} other {# holdings}}-XX]",
+      "investmentTransactions": "[XX-{count, plural, one {# investment transaction} other {# investment transactions}}-XX]",
+      "gemStrategies": "[XX-{count, plural, one {# GEM strategy} other {# GEM strategies}}-XX]",
+      "securityDocuments": "[XX-{count, plural, one {# security document} other {# security documents}}-XX]",
+      "bankSyncLinks": "[XX-{count, plural, one {# bank sync link} other {# bank sync links}}-XX]",
+      "sharedIntegrations": "[XX-{count, plural, one {# shared integration} other {# shared integrations}}-XX]",
+      "linkedAccounts": "[XX-{count, plural, one {# linked account} other {# linked accounts}}-XX]",
+      "securities": "[XX-{count, plural, one {# security} other {# securities}}-XX]"
+    },
+    "title": "[XX-Cannot delete \"{name}\"-XX]",
+    "close": "[XX-Close-XX]"
   }
 }

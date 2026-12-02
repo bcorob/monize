@@ -84,7 +84,7 @@
     "labelBudgeted": "[XX-Budgeted-XX]",
     "labelSpent": "[XX-Spent-XX]",
     "labelRemaining": "[XX-Remaining-XX]",
-    "percentUsed": "[XX-{{ percent }}% used-XX]",
+    "percentUsed": "[XX-{{ percent }} used-XX]",
     "topCategories": "[XX-Top Categories-XX]",
     "button": "[XX-View Budget Dashboard-XX]"
   },
@@ -261,6 +261,8 @@
     "security": {
       "oauthTitle": "[XX-New app connected: {{ clientName }}-XX]",
       "oauthMessage": "[XX-The application {{ clientName }} was just granted access to your Monize account. If this wasn't you, change your password now: that revokes every connected application's access.-XX]",
+      "oauthConnectedTitle": "[XX-New app connected to your Monize account-XX]",
+      "oauthConnectedMessage": "[XX-An application calling itself {{ clientName }} was granted access, and its authorizations go to {{ destination }}. If this wasn't you, revoke it in Settings under Connected Apps.-XX]",
       "relayTitle": "[XX-A new connection answered your AI chat-XX]",
       "relayMessage": "[XX-A connection that has not answered your Monize AI chat before just picked up a prompt. If you did not connect this assistant, change your password.-XX]"
     },
@@ -327,7 +329,10 @@
       "flexTitle": "[XX-Flex group \"{{ group }}\" at {{ percent }}%-XX]",
       "flexMessage": "[XX-The \"{{ group }}\" flex group has used {{ spent }} of its combined {{ budgeted }} budget ({{ percent }}%).-XX]",
       "incomeTitle": "[XX-Income below expected-XX]",
-      "incomeMessage": "[XX-Your actual income ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.-XX]",
+      "incomeMessage": "[XX-Your total budget funding ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.-XX]",
+      "netActivityTitle": "[XX-Budget activity-XX]",
+      "netSpendingMessage": "[XX-Net spending: {{ spent }}. Budget: {{ budgeted }}.-XX]",
+      "netIncomeMessage": "[XX-Net budget funding: {{ actual }}. Expected income to date: {{ expected }}.-XX]",
       "milestoneTitle": "[XX-Budget on track-XX]",
       "milestoneMessage": "[XX-You are {{ progress }}% through the period and have only used {{ percent }}% of your total budget. Keep it up!-XX]",
       "seasonalTitle": "[XX-Seasonal spike expected for {{ category }}-XX]",

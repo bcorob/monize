@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "AI-assistent",
-    "subtitle": "Stel vragen over je financiën in gewone taal"
+    "subtitle": "Stel vragen over je financiën in gewone taal",
+    "eyebrow": "Assistent"
   },
   "bubble": {
     "launcherAriaLabel": "AI-assistent openen",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "Overgeslagen",
     "reconciledBadge": "Afgestemd",
     "reconciledWarning": "Deze transactie is afgestemd. Het wijzigen ervan heeft invloed op een voltooide afstemming.",
+    "splitLineDeleteNote": "Hiermee wordt alleen deze overboekingsregel verwijderd uit de gesplitste transactie met {payee} van {date} en wordt het totaal van de splitsing opnieuw berekend. De splitsing en de andere regels blijven staan.",
+    "splitLineDeleteNoteNoPayee": "Hiermee wordt alleen deze overboekingsregel verwijderd uit de gesplitste transactie van {date} en wordt het totaal van de splitsing opnieuw berekend. De splitsing en de andere regels blijven staan.",
     "investmentActions": {
       "BUY": "Kopen",
       "SELL": "Verkopen",
@@ -232,7 +235,7 @@
     "tagColor": "Kleur",
     "tagIcon": "Pictogram",
     "tagRemovedFrom": "Verwijderd van",
-    "tagCarriedCount": "{count, plural, =0 {geen transacties} one {# transactie of splitsregel} other {# transacties en splitsregels}}",
+    "tagCarriedCount": "{count, plural, =0 {geen items} one {# item (transactie, splitsregel, geplande transactie of effect)} other {# items (transacties, splitsregels, geplande transacties en effecten)}}",
     "createRuleTitle": "Deze regel aanmaken?",
     "updateRuleTitle": "Deze regelwijziging toepassen?",
     "deleteRuleTitle": "Deze regel verwijderen?",

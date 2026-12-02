@@ -71,6 +71,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 | Version | Highlights |
 |---------|------------|
+| 1.22 | Monize for Windows, the first official release. Folio and Pebble UI styles. Quick Add one-line transaction entry. Bucket budgets and transfers counted as budget income. Transfer categories. Duplicate detection on bank sync and import, and KMyMoney import. Deleted Transactions record. A page for each currency, with exchange rates before 1999. Prices refresh during market hours |
 | 1.21 | Crypto wallet accounts and cryptocurrencies with eight decimal places. The user guide in a side panel inside the app, searchable with `?`. A redesigned dashboard you arrange in place, with a net worth hero. Command palette (Ctrl/Cmd+K) and a mobile tab bar. Bills with a Custom frequency, estimated amounts and mortgage fees. Prices from a web page, US Treasury securities, time-weighted returns and market index comparison. Reports convert past amounts at the exchange rate of their own date |
 | 1.20 | Warranties (Tools > Warranties) with reminders and claims. Shared Expenses for trips and households. Payroll Deductions with yearly caps (Tools > Taxes). SimpleFIN bank sync. Convert a transaction into a transfer and back. Return of Capital. Microsoft Money 97-99 import. The user guide moved to [monize.net/docs](https://www.monize.net/docs/). A UI consistency pass and security and financial-math audits |
 | 1.19 | Government bonds valued from their terms of issue, starting with Polish retail treasury bonds. Email receipts read brokerage trade confirmations and join buy-now-pay-later purchases to their repayments. Advanced transaction search. Hideable table columns and account-wide default views. Cash Flow Forecast dashboard widget, with overdue bills counted. OFX re-imports skip rows already imported. Exchange rates from the ECB via Frankfurter |
@@ -121,6 +122,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Multi-currency transactions with automatic exchange rate tracking
 - Import from CSV (including brokerage exports), OFX/QFX, and QIF (Quicken, including Quicken for Mac .qmtf transfer files, and Microsoft Money) with smart column auto-matching and categories nested to any depth. Drag files onto the Import page; OFX re-imports skip rows already imported, and a CSV row with a date or amount that can't be read is listed with its line number instead of being dropped
 - Microsoft Money full-file import (Money 97 and later): read a `.mny` file directly -- accounts, transfers, splits, investments, price history, exchange rates and scheduled bills -- and reconcile every balance against the file afterwards ([guide](docs/import-ms-money.md))
+- KMyMoney full-file import: read a `.kmy` or `.xml` file directly -- accounts, the full category tree, transfers, splits, investments, price history, exchange rates and schedules -- and reconcile every balance and holding against figures computed from the file afterwards ([guide](website/docs/importing-from-kmymoney.md))
 - Quicken full-file import: import all accounts, categories, and tags from a single QIF export
 - Bank sync (Settings -> Bank sync): import booked transactions from your bank through Open Banking (Enable Banking) or SimpleFIN Bridge, with a preview before the first import, your `import` rules applied, and a daily or on-demand sync
 - Email receipts (Settings -> Email receipts): Monize reads order confirmations from a dedicated mailbox (Google, Microsoft 365 or IMAP), matches each one to the transaction that paid for it, and proposes a description, a payee and a split by line item for your approval. Built-in parsers for Amazon, Allegro, PayU and Google Play, a parser editor, and parsers drafted by AI. Brokerage trade confirmations become buys, sells, dividends and reinvestments, and buy-now-pay-later purchases are split into their items when the repayment arrives
@@ -191,7 +193,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 - Bill payment history tracking
 
 ### Dashboard and Appearance
-- 26 widgets that you can add, remove, drag and resize in place on the dashboard, and configure (time range, accounts, chart type), among them Favourite Accounts and Securities, Upcoming Bills (a list or a small calendar), Cash Flow Forecast, Top Movers (gainers or losers, by amount or percent), Portfolio Value, Assets vs Liabilities, Credit Utilization, Warranties expiring soon, Favourite Reports and a daily Trivia fact about your finances
+- 26 widgets that you can add, remove, drag and resize in place on the dashboard, and configure (time range, accounts, chart type), among them Favourite Accounts and Securities, Upcoming Bills (a list or a small calendar), Cash Flow Forecast, Top Movers (gainers or losers, by amount or percent), Portfolio Value, Assets vs Liabilities, Credit Utilization, Warranties expiring soon, Favourite Reports and daily Trivia facts about your finances
 - A hero at the top with your net worth or portfolio value and its chart
 - Each widget title opens its full report
 - Fifteen colour themes for the whole app, each with a light and a dark variant (Settings -> Preferences)
@@ -201,7 +203,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
   - Spending by Category / Payee
   - Income by Source
   - Monthly Spending Trend
-  - Monthly Breakdown
+  - Monthly & Yearly Breakdown
   - Income vs Expenses
   - Cash Flow
   - Cash Flow Sankey (where income went: spending, savings, debt and what was left)
@@ -283,7 +285,7 @@ Highlights of the recent releases. Every version has full notes in [`docs/releas
 
 ### Self-Hosting and Operations
 - Docker Compose files for development, production, demo and several replicas, and a Helm chart for Kubernetes
-- A Windows installer for a single PC, with its own PostgreSQL, tray icon and automatic updates: no Docker needed ([Monize for Windows](https://www.monize.net/docs/windows))
+- A Windows installer for a single PC, with its own PostgreSQL, tray icon and automatic updates: no Docker needed ([Monize for Windows](https://www.monize.net/docs/windows)). In beta now ([latest beta](https://github.com/kenlasko/monize/releases)); the first official release is 1.22.0
 - Several backend replicas with `CLUSTER_MODE=multi`, with PostgreSQL only and no Redis
 - Attachment storage in the database, on disk or in S3 (`ATTACHMENT_STORAGE_PROVIDER`); existing attachments are copied across when you switch
 - The automatic backup store on disk or in S3 (`BACKUP_STORAGE_PROVIDER`)
@@ -474,7 +476,7 @@ monize/
 │   │   ├── push/              # Browser push and UnifiedPush
 │   │   ├── delegation/        # Shared access for delegates
 │   │   ├── emergency-access/  # Emergency access for trusted contacts
-│   │   ├── import/            # QIF, CSV, OFX/QFX and Microsoft Money (.mny) file import
+│   │   ├── import/            # QIF, CSV, OFX/QFX, Microsoft Money (.mny) and KMyMoney (.kmy) file import
 │   │   ├── database/          # Seeders, including the demo data (demo-seed-data/)
 │   │   ├── health/            # Health check endpoints
 │   │   └── main.ts            # Application entry point
@@ -650,7 +652,7 @@ npm run dev
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `INTERNAL_API_URL` | Backend URL for server-side calls | `http://localhost:3000` |
-| `CORS_ORIGIN` | Additional CORS origin | - |
+| `CORS_ORIGIN` | Additional allowed origins beside `PUBLIC_APP_URL`, comma-separated (e.g. `http://umbrel.local:3663,http://192.168.1.20:3663`) for an install reached at more than one address | - |
 | `LOCAL_AUTH_ENABLED` | Enable local auth | `true` |
 | `REGISTRATION_ENABLED` | Allow new user registration | `true` |
 | `FORCE_2FA` | Require 2FA for all local users | `false` |
@@ -734,11 +736,14 @@ For one Windows 10/11 x64 PC there is an installer with everything inside:
 the frontend, the backend and PostgreSQL 18 run as one app with a tray icon,
 installed for the current Windows account without administrator rights.
 
-- **Download:** `Monize-Setup-<version>.exe` from the
-  [latest release](https://github.com/kenlasko/monize/releases/latest). A
-  beta built from `main` is the one
+- **Status:** in beta. The first official release of Monize for Windows
+  will be **1.22.0**; releases before it, including 1.21.0, have no Windows
+  installer.
+- **Download:** until 1.22.0, get the latest beta,
+  `Monize-Setup-<version>.exe`, from the one
   [prerelease](https://github.com/kenlasko/monize/releases) named
-  "Windows beta". Until SignPath Foundation issues its certificate, the
+  "Windows beta". From 1.22.0 on, the installer is also on the
+  [latest release](https://github.com/kenlasko/monize/releases/latest). Until SignPath Foundation issues its certificate, the
   installer is signed with a test certificate Windows does not trust, so
   SmartScreen asks for confirmation. See the
   [code signing policy](#code-signing-policy).

@@ -43,25 +43,33 @@ Every report page has a **Back to Reports** link and, beside its title, an arrow
 
 ![Switching to another report from the report's title](images/report-switcher.png)
 
+On a phone or tablet, once you scroll the report's title away, the header bar reads **Reports – *report name*** with the same arrow beside it. If the line does not fit, the header shows just the report's name.
+
 ### Date Range Selection
 
-Most reports have a row of range buttons above the chart. Each report offers the ranges that suit it, from **1D**, **1W**, **MTD**, and **1M** through **3M**, **6M**, **YTD**, **1Y**, **2Y**, **5Y**, and **10Y** to **All Time**. Many also have **Custom**, which shows **Start Date** and **End Date** fields for any range you like.
+Most reports have a row of range buttons above the chart. Each report offers the ranges that suit it, from **1D**, **1W**, **MTD**, and **1M** through **3M**, **6M**, **YTD**, **1Y**, **2Y**, **5Y**, and **10Y** to **All Time**. Most also have **Custom**, which shows **Start Date** and **End Date** fields for any range you like.
+
+Each range is a period that ends today: **1M** is the current month, **3M** the current month and the two before it, and **1W** the current week, starting on the first day of the week you chose in Settings. **MTD** runs from the 1st to today, and **YTD** from 1 January to today. **1Y**, **2Y**, **5Y** and **10Y** are the last 365 days (or two, five or ten years of days) up to today.
+
+Beside the buttons, the selected period is shown between two arrows, for example **< Sep - Nov 2026 >**. Click the left arrow to step back one period and the right arrow to step forward again; you cannot step past the current period. **1M**, **3M** and **6M** move one month per click, **1Y**, **2Y**, **5Y** and **YTD** one year, **1W** one week and **1D** one day. Earlier **MTD** and **YTD** periods stop at the same day as today, so you compare like with like: in late November, the **MTD** before Nov 1-28 is Oct 1-28. Earlier **1Y**, **2Y**, **5Y** and **10Y** periods are whole calendar years: the **1Y** before the last 365 days is last year, then the year before. Click the period itself to pick one from a list of earlier periods; yearly lists reach back to the year of your first transaction. **All Time** and **Custom** have no arrows. Choosing another range button returns to the current period.
 
 ### Account Selection
 
-Reports that can be limited to some of your accounts have an accounts selector. Monize remembers your selection for each report between visits.
+Reports that can be limited to some of your accounts have an accounts selector. Monize remembers your selection for each report between visits. In **Spending by Category**, **Income by Source**, **Income vs Expenses** and **Cash Flow**, opening Transactions from the report carries over the selected accounts. Choose **All Accounts** to see transactions across accounts.
 
 ### Filtering from Reports to Transactions
 
 You can click most data points -- a bar, a pie segment, a Sankey flow, or a table row -- to open the Transactions page with filters pre-applied, so you can drill down from a summary to the transactions behind it. A payee opens exactly that payee's transactions.
 
-On the **Income vs Expenses** report, clicking an income or expense bar filters by the corresponding **category type** (income categories or expense categories), so you see exactly the transactions that contributed to that bar.
+On the **Income vs Expenses** report, clicking an income or expense bar opens the contributing transactions and split lines for the days of that month included in the report. An uncategorized receipt appears under income and an uncategorized payment under expenses. A salary reversal stays with income, and a purchase refund stays with expenses. For example, if the report covers May 1–14, both bars open May 1–14 in Transactions. Changing the category of selected rows in this view updates only the matching postings, including when you select all matching pages. If a split has an uncategorized +5 receipt and −8 payment, changing its category from the income bar updates the +5 line.
 
 ### Partial Figures
 
-Amounts in another currency are converted to your default currency at the exchange rate of each transaction's own date, or at the rate a foreign-currency entry recorded, never at today's rate, so last year's spending reads the same whatever the currency has done since. A transfer between an account in another currency and one in your default currency counts at the amounts it actually moved: 100 USD that arrived as 90 EUR is 90 EUR in every report, even when only the USD account is included.
+Amounts in another currency are converted to your default currency at the exchange rate of each transaction's own date, or at the rate a foreign-currency entry recorded, never at today's rate, so last year's spending reads the same whatever the currency has done since. A transfer between an account in another currency and one in your default currency counts at the amounts it actually moved: 100 USD that arrived as 90 EUR is 90 EUR in every report, even when only the USD account is included. While the receiving side is still an estimate written by an import (the row carries an **Estimated amount** badge until the other account's file is imported or you confirm the amount), its amount is not yet what arrived, so the side that was imported converts at the exchange rate of its own date instead, and is reported as missing a rate when there is none. The estimate itself stays in the totals, and a figure that includes one is marked with a note saying how many estimated amounts it holds; search transactions for `is:provisional` to list them. A transfer line inside a split transaction counts as a transfer of the split's account, exactly like a separate transfer, and the split's other lines count as ordinary income or expenses.
 
 When a figure cannot be worked out completely -- for example an amount in a currency with no exchange rate for its date -- the report says which figures are partial and what is missing (such as the currency to add a rate for on the [Currencies](currency-management.md) page) instead of showing a wrong total.
+
+The figures a report receives are worked out from the converted amounts themselves and rounded once, to your currency's smallest unit (a cent, or a whole yen), so the screen and the AI Assistant read the same figure. A few totals are still added up on the page from the rows it shows, and some exports write whole units, so these can differ by a cent from the report's own figure for now. A headline total is rounded once from the amounts behind it rather than by adding up rounded rows, so it can differ by a cent from the sum of the rows shown above it. A category whose net is smaller than a cent, for example a purchase and its refund struck at two slightly different exchange rates, still appears, at 0.00, rather than disappearing.
 
 ---
 
@@ -72,39 +80,47 @@ When a figure cannot be worked out completely -- for example an amount in a curr
 | Report | Description |
 |--------|-------------|
 | **Spending by Category** | See where your money goes with a breakdown of expenses by category over time |
-| **Spending by Payee** | Track how much you spend with each merchant or vendor over time |
+| **Spending by Payee** | See spending after refunds by merchant. A purchase of 100 and refund of 150 at the same merchant show −50. The total includes every qualifying merchant. |
 | **Monthly Spending Trend** | View your spending patterns month over month to identify trends |
-| **Monthly Breakdown** | Expense and income by category, month by month, with subtotals, a total, and an average per month. A category with no parent and no subcategories is a line of its own, in alphabetical order among the parent categories. Spending recorded directly on a parent category is a row inside that parent's section, counted in its subtotal; only uncategorized transactions are left under **Other expenses** or **Other income**. Switches turn on **Summary only** (just the Summary at the bottom), **Include current month**, **Show percentages**, and **Highlight deviations** (months well above or below the category's average). Transfers are listed separately, click **Income**, **Expenses**, or **Transfers** to fold that group down to its total, and a cell opens its transactions |
-| **Year Over Year Comparison** | Compare this year's income, expenses, and savings with up to four previous years |
+| **Monthly & Yearly Breakdown** | Expense and income by category, month by month or year by year, with subtotals, a total, and an average per month or per year. Choose **Monthly** or **Yearly** for the columns: the monthly view offers the 3M, 6M, 1Y and YTD ranges, the yearly view 2Y, 5Y, 10Y and All, and both take a **Custom** range. A yearly column covers whole calendar years, so 5Y shows the five years before the current one. A category with no parent and no subcategories is a line of its own, in alphabetical order among the parent categories. Spending recorded directly on a parent category is a row inside that parent's section, counted in its subtotal; only uncategorized transactions are left under **Other expenses** or **Other income**. Switches turn on **Summary only** (just the Summary at the bottom), **Include current month** (**Include current year** in the yearly view), **Show percentages**, and **Highlight deviations** (months or years well above or below the category's average). Transfers are listed separately, click **Income**, **Expenses**, or **Transfers** to fold that group down to its total, and a cell opens its transactions A category cell with offsetting postings shows a clickable zero. An empty cell has no link. If exchange rates are missing, the CSV includes the same note as the report. |
+| **Year Over Year Comparison** | Compare income, expenses, and savings across whole calendar years: **2Y** to **5Y** end with the current year (the arrows step the window back a year at a time), **All Time** starts at your first year with transactions, and **Custom** takes a start and an end year. Changes posted to an asset’s configured valuation category are excluded |
+
+In **Monthly & Yearly Breakdown**, the **Transfers** group lists money moved between your own accounts, outside income, expenses and the balance. A transfer that holds a [Transfer category](categories-and-payees.md#categories-on-transfers) is listed first under that category, with an outgoing and an incoming row and the category's subcategories nested, so a regular contribution between two accounts you included still shows what moved. Every other transfer, including one that holds an Income or Expense category, stays in its per-account row. Each side of a transfer is counted once, so the group's total does not change.
+
+![The Transfers group of the Monthly & Yearly Breakdown, with a Transfer category's outgoing and incoming rows above the per-account rows](images/report-monthly-breakdown-transfers.png)
+
+In **Spending by Category**, a refund reduces spending in the expense category assigned to it. A purchase of 100 and a refund of 150 show **−50** for that category. A full refund shows **0** and the category stays visible. A refund received this month can therefore give the month negative spending even when the purchase was in an earlier month. Monthly Spending Trend and the assistant’s category breakdown include that credit. Monthly Comparison shows the change in money and leaves percentage growth unavailable when the previous month had a net refund. The monthly spending trend returned by the assistant and MCP includes up to ten category rows. Its monthly total includes every eligible category.
 
 ![The Spending by Category report](images/report-spending-category.png)
 
-![The Monthly Breakdown report](images/report-monthly-breakdown.png)
+![The Monthly & Yearly Breakdown report](images/report-monthly-breakdown.png)
 
 ### Income Reports
 
 | Report | Description |
 |--------|-------------|
 | **Income vs Expenses** | Compare your income to expenses and track your savings rate over time |
-| **Income by Source** | Break down your income streams to understand where your money comes from |
+| **Income by Source** | See income after reversals by source. Receiving 100 and reversing 150 against the same source shows −50. An exact reversal leaves a visible zero row. |
 | **Cash Flow Statement** | Detailed view of money coming in and going out across all accounts |
 
 ![The Income vs Expenses report](images/report-income-expenses.png)
 
 #### Tag Breakdowns
 
+In **Cash Flow Statement**, **Spending After Refunds by Category** shows the net for each expense category. A 100 purchase and a 150 refund in the same category appear as −50 on screen and in the PDF. The cash inflow and outflow summaries still describe money moving in and out.
+
 **Income vs Expenses** and **Cash Flow Statement** can split their figures by a [tag key](tags.md#keyvalue-tags). Choose a key in **Break down by tag key** (for example `project`) and the report adds a breakdown with a tab for each of the key's values (and one for untagged rows), showing that value's income, expenses, tagged inflows and outflows, **Balance**, and **Balance %**. Tick **Include tagged transfers** to count transfers that carry the tag as well.
 
 ![Income vs Expenses broken down by the values of a tag key](images/report-tag-breakdown.png)
 
-**Spending by Category**, **Income by Source**, **Budget vs Actual**, and **Monthly Breakdown** can instead focus on a single **Tag value**: they then show the **Available funds** for that value (its income plus the transfers tagged with it) next to what was spent.
+**Spending by Category**, **Income by Source**, **Budget vs Actual**, and **Monthly & Yearly Breakdown** can instead focus on a single **Tag value**: they then show the **Available funds** for that value (its income plus the transfers tagged with it) next to what was spent.
 
 ### Net Worth Reports
 
 | Report | Description |
 |--------|-------------|
 | **Net Worth Over Time** | Track your total net worth including all accounts, assets, and liabilities. The **Bar style** switch shows each month as one **Net worth** bar or stacked **By account type** |
-| **Account Balances** | See what every account was worth on any date you pick (**Balance as of**), grouped by assets and liabilities, account type, institution, open or closed, or favourite, and sorted by name or balance. Filters narrow it to some institutions, account types, or statuses |
+| **Account Balances** | See what every account was worth on any date you pick (**Balance as of**), grouped by assets and liabilities, account type, institution, open or closed, or favourite, and sorted by name or balance. Filters narrow it to some institutions, account types, or statuses. The CSV export writes each balance as a number in its account's own currency, with the currency in a column beside it |
 
 ![The Net Worth Over Time report](images/report-net-worth.png)
 
@@ -114,7 +130,7 @@ Payroll deductions with yearly maximums are tracked on the [Taxes](taxes.md) pag
 
 | Report | Description |
 |--------|-------------|
-| **Tax Summary** | Annual summary of tax-deductible expenses and taxable income, for reference |
+| **Tax Summary** | Annual summary of potentially deductible expenses and income. A refund of 150 against a deductible expense of 100 shows −50 in expenses and deductions. A reversal of 150 against income of 100 shows −50 in income. Uncategorized payments and receipts follow their movement direction. Asset revaluations posted to the configured valuation category are excluded |
 | **Payroll Deductions** | For each payroll deduction category, the year's total against its maximum, paycheque by paycheque, and every year on record. Pick the **Year** to show. Until you have set up a payroll deduction rule, it offers **Open Payroll Deductions** |
 
 ### Debt & Loans Reports
@@ -148,7 +164,7 @@ Monize includes 13 investment reports for comprehensive portfolio analysis.
 
 | Report | Description |
 |--------|-------------|
-| **Investment Performance** | Track portfolio returns, gains/losses, and asset allocation over time. Shows current portfolio value and cost basis, and the **Gain/Loss** and **Return** over the period you pick (1D, 1W, MTD, 1M, 3M, YTD, 1Y, 2Y, 5Y or All Time). These are the same windows and the same figures as the Investments page's Portfolio performance card. The holdings table gives each security's Gain/Loss and Return for the same period, including its dividends and the buys and sells in it, plus its **% Change** (the price move alone). A position sold during the period still gets its own row, so the rows add up to the period's total. The return chart has a **Portfolio / By account / By security** switch. **Portfolio** draws one line, the cumulative time-weighted return of the whole portfolio, so deposits and withdrawals do not show as steps; **By account** draws one line per investment account (up to 25) from a shared start day; **By security** compares individual securities. A line that cannot be measured over the period is left out and the reason is shown instead of a partial line; the last point of the Portfolio line equals the period's **Return**. In any of the three, **Add a market index** overlays one or more benchmarks (such as the S&P 500) as dashed lines, rebased to 0% on the chart's first day, exactly as on the Security Performance report; an index with no prices for the period is listed with the reason instead. |
+| **Investment Performance** | Track portfolio returns, gains/losses, and asset allocation over time. Shows current portfolio value and cost basis, and the **Gain/Loss** and **Return** over the period you pick (1D, 1W, MTD, 1M, 3M, YTD, 1Y, 2Y, 5Y, All Time or Custom). Each period is measured from the closing value before it starts, so November is measured from the 31 October close. The periods are calendar periods, so the report's 1M is the current month, not the Investments page's last 30 days. The holdings table gives each security's Gain/Loss and Return for the same period, including its dividends and the buys and sells in it, plus its **% Change** (the price move alone). A position sold during the period still gets its own row, so the rows add up to the period's total. The return chart has a **Portfolio / By account / By security** switch. **Portfolio** draws one line, the cumulative time-weighted return of the whole portfolio, so deposits and withdrawals do not show as steps; **By account** draws one line per investment account (up to 25) from a shared start day; **By security** compares individual securities. A line that cannot be measured over the period is left out and the reason is shown instead of a partial line; the last point of the Portfolio line equals the period's **Return**. In any of the three, **Add a market index** overlays one or more benchmarks (such as the S&P 500) as dashed lines, rebased to 0% on the chart's first day, exactly as on the Security Performance report; an index with no prices for the period is listed with the reason instead. |
 | **Gains, Dividends & Interest** | Track capital gains and losses (realized and unrealized) alongside dividend and interest income, by month, by day, or by security |
 | **Sector Weightings** | Analyze portfolio sector exposure from individual stocks and ETFs, with drill-down showing direct stock vs ETF exposure per sector |
 | **Realized Gains & Losses** | Track realized gains and losses from sold securities for tax planning and performance review, with proceeds, cost basis, and transaction counts |
@@ -186,6 +202,8 @@ The results show the **Median final** value, the **10th–90th percentile** rang
 
 ![A Monte Carlo simulation, with its projected portfolio value and the odds of running out](images/report-monte-carlo.png)
 
+A closed account that a saved scenario still names appears in the **Investment accounts** picker marked "(closed)", so you can remove it; Monize refuses to delete an account while a scenario names it.
+
 Click **Save scenario** to keep the inputs, or **Save as...** to keep them under a new name. After a run, **Edit inputs** reopens the inputs and **Run again** reruns the scenario. To compare scenarios, click **Compare** under the Scenarios list, tick two to four scenarios, and click **Compare selected**: the comparison page runs them side by side and offers **Download CSV**.
 
 #### GEM Strategy
@@ -196,11 +214,11 @@ The **GEM Strategy** report follows the Global Equities Momentum strategy: at ea
 
 | Report | Description |
 |--------|-------------|
-| **Recurring Expenses Tracker** | Identify and monitor subscriptions, memberships, and recurring charges |
-| **Spending Anomalies** | Detect unusually large transactions and spending spikes that need attention |
-| **Weekend vs Weekday Spending** | Analyze your spending patterns based on day of week to understand habits |
-| **Monthly Comparison** | Compare any month to the previous month across income, expenses, net worth, and investments |
-| **Cash Flow Sankey** | See where your money came from and where it went: income flowing into spending, savings, investments and debt payments, with what was left over or drawn from your balances. The **Detail** switch shows categories or subcategories; click a flow to open its transactions |
+| **Recurring Expenses Tracker** | Identify subscriptions, memberships, and recurring charges. Asset revaluations are excluded from payment counts and from the history used to estimate monthly spending |
+| **Spending Anomalies** | Detect unusually large transactions and spending spikes. The spending history excludes entries in configured asset valuation categories |
+| **Weekend vs Weekday Spending** | Compare net spending by posting day. Refunds reduce spending on their posting date, even if the purchase was earlier. A split purchase counts once in the transaction count and average, even across categories. In By Category, expand a parent to see the amounts posted to each category. Income-category reversals and asset revaluations are excluded from spending and transaction counts |
+| **Monthly Comparison** | Compare any month to the previous month across income, expenses, net worth, and investments. A net refund in the earlier month leaves the expense change in money without a percentage. If a month lacks an exchange rate, the report and PDF label the converted subtotal and withhold the comparison |
+| **Cash Flow Sankey** | See where your money came from and where it went: income flowing into spending, savings, investments and debt payments, with what was left over or drawn from your balances. A purchase of 100 and a refund of 150 show 50 coming in, labelled as an expense refund. A refund of 100 leaves a zero row in the table and exports. The **Detail** switch shows categories or subcategories; click a flow to open its transactions. Each side's total is shared out between its flows so the diagram adds up exactly, which can leave a category a cent off the same category in Spending by Category or Income by Source; the report says so under the diagram |
 | **Foreign Currency Transaction Fees** | Track the foreign-transaction fees charged by accounts that apply a conversion fee. See [Currency Management](currency-management.md#foreign-transaction-fees) |
 
 ![The Cash Flow Sankey report](images/report-cash-flow-sankey.png)
@@ -225,6 +243,8 @@ The **Duplicate Transaction Finder** groups transactions that look like copies o
 
 Each transaction shows its date, payee, description, category, account and amount, and whether it is **Cleared** or **Reconciled**. Click a transaction to open it on the Transactions page.
 
+**Potential Impact** is what the extra copies add up to in your default currency, each copy converted at the rate its foreign-currency entry recorded, or else at the exchange rate of its own date. When a copy is in a currency with no exchange rate for that date, the figure shows what could be converted, marked with an asterisk.
+
 To remove duplicates without leaving the report:
 
 1. Under **Select duplicates**, click a confidence level. Every extra copy in each group at that level is ticked, and one copy per group is left unticked: a reconciled copy first, then a cleared one, otherwise the earliest. Reconciled copies are ticked like any other (history imported from Microsoft Money arrives reconciled), except while **Lock reconciled transactions** is on, when a reconciled transaction is never ticked for you because it cannot be deleted.
@@ -238,17 +258,17 @@ The report then reloads without the deleted transactions. If **Lock reconciled t
 | Report | Description |
 |--------|-------------|
 | **Upcoming Bills Calendar** | Visual calendar of scheduled transactions and upcoming bill due dates |
-| **Bill Payment History** | Track payment patterns and history for recurring bills and scheduled transactions |
+| **Bill Payment History** | Track payments for recurring bills and scheduled transactions. A valuation change with the same payee and amount does not settle a bill |
 
 ### Budget Reports
 
 | Report | Description |
 |--------|-------------|
 | **Budget vs Actual** | Compare your budgeted amounts to actual spending over time across all categories |
-| **Budget Health Score** | Get a 0--100 health score for your budget with detailed per-category impact analysis |
+| **Budget Health Score** | Get a 0--100 health score for your budget with detailed per-category impact analysis, for the current month or any period you pick (the budget and spending of every month in it are added together and scored as one) |
 | **Seasonal Spending Patterns** | Discover seasonal trends and high-spending months across your budget categories |
-| **Budget Trend** | Line chart showing total budgeted vs total actual spending over 6--12 months to track improvement |
-| **Category Performance** | Table showing each category's budget performance over multiple months with trend indicators |
+| **Budget Trend** | Line chart showing total budgeted vs total actual spending over the period you pick, to track improvement |
+| **Category Performance** | Table showing each category's budget performance over multiple months. The trend follows the direction of change even when earlier refunds made usage negative |
 | **Savings Rate** | Track your savings rate (income minus expenses divided by income) over time vs your target |
 | **Health Score History** | Line chart of monthly budget health scores showing your financial trajectory over time |
 | **Flex Group Analysis** | Stacked bar chart for each flex group showing component categories with group limit reference |
@@ -277,21 +297,47 @@ Create your own reports with flexible filtering, grouping, and visualization opt
 | | **Description (optional)**, **Icon**, **Background Color** | How the report's card looks on the Reports page |
 | **Visualization** | **View Type** | Table, Line Chart, Bar Chart, or Pie Chart |
 | | **Group By** | No Grouping, Category, Payee, Year, Month, Week, Day, or Tag |
-| **Table Configuration** (Table only) | **Columns to Display** | Which columns the table shows. In a list of individual transactions, **Amount (account currency)** shows each row's amount in its own account's currency, unconverted, beside **Amount** in your default currency; it has no total, since its rows can be in several currencies. **Amount (original currency)** shows what a transaction entered in a foreign currency was entered as (for example, a hotel bill paid in euros from a Canadian-dollar account); other rows show a dash, and so does each line of a split transaction, since only the whole transaction was entered in that currency. It has no total either |
+| **Table Configuration** (Table only) | **Columns to Display** | Which columns the table shows. In a list of individual transactions, **Amount (account currency)** shows each row's amount in its own account's currency, unconverted and followed by its currency code (for example `100.00 USD`), beside **Amount** in your default currency; it has no total, since its rows can be in several currencies. A transaction with no exchange rate for its date stays in the list, so you can still match it against a statement: its **Amount** shows a dash and the total is marked as partial. **Amount (original currency)** shows what a transaction entered in a foreign currency was entered as, with its currency code in the same way (for example, a hotel bill paid in euros from a Canadian-dollar account); other rows show a dash, and so does each line of a split transaction, since only the whole transaction was entered in that currency. It has no total either |
 | | **Sort By** / **Sort Direction** | Default or any column, Ascending or Descending |
 | **Time Period** | **Timeframe** | Last 7 Days, Last 30 Days, Last Month, Last 3 Months, Last 6 Months, Last 12 Months, Last Year, Year to Date, or Custom Range (with **Start Date** and **End Date**) |
 | **Aggregation Options** | **Metric** | No Aggregation, Total Amount, Transaction Count, Average Amount, or Budget Variance |
-| | **Direction** | Income Only, Expenses Only, or Both |
+| | **Direction** | Both, Incoming, or Outgoing |
+| | **Category Type** | All, Income, Expense, or Uncategorized |
 | | **Include transfers** | Count transfers between your accounts |
+| | **Transfer Measure** | None (income and expenses), Outgoing transfers, Incoming transfers or Net transfers: reads transfers instead of income and expenses, by [Transfer category](categories-and-payees.md#categories-on-transfers) when you group by category |
 | | **Add to favourites** | Star the report as soon as it is created |
 
 Click **Create Report** to save it. It then appears on the Reports page under **Custom**.
 
-#### How Direction Affects Amounts
+#### Direction and Category Type
 
-- **Income Only** and **Expenses Only** show positive amounts: what came in, or what was spent. A refund lowers its category's spending.
-- **Both** with **No Grouping** and **No Aggregation** lists every matching transaction with its own sign: money coming into an account is positive, money leaving it is negative, and a refund stays positive even in an expense category. The headline is the **Net amount** of the listed rows. With **Include transfers** ticked it is the **Net cash movement**: a transfer between two accounts you both included shows as a negative and a positive row that cancel out, and a transfer with only one side in the report counts only that side. A transfer between accounts in two different currencies counts at the amounts it actually moved when one side is in your default currency: the other side converts to what was received or sent, even when only one of the two accounts is in the report, so both sides cancel out. A transfer between two currencies that are both different from your default currency is the exception: each side is converted at the exchange rate of its own date, so the two sides can leave a small difference.
-- **Both** with **Total Amount** or **Average Amount**, or with **No Aggregation** and any grouping, adds up each category's net as a positive amount, so income and spending add together rather than cancel. The headline says so (*Total of unsigned category amounts*) so it is not mistaken for a net figure.
+**Direction** selects money moving into the account (Incoming), out of it (Outgoing), or in either direction (Both). **Category Type** selects postings by the type of their assigned category. Each line of a split transaction uses its own amount and category. You can combine the two filters. For example, **Incoming + Expense** selects refunds credited to expense categories.
+
+- With **No Grouping** and **No Aggregation**, the report lists individual postings with their signs. With **Include transfers** ticked it is the **Net cash movement**: a transfer between two accounts you both included shows as a negative and a positive row that cancel out, and a transfer with only one side in the report counts only that side. A transfer between accounts in two different currencies counts at the amounts it actually moved when one side is in your default currency: the other side converts to what was received or sent, even when only one of the two accounts is in the report, so both sides cancel out. Until the receiving side of an imported transfer is confirmed by importing that account's file or by choosing **Confirm amount** on it (until then the row carries an **Estimated amount** badge, and you can list such rows with `is:provisional`), the other side converts at the exchange rate of its own date instead, so the two sides can leave a difference. A transfer between two currencies that are both different from your default currency is the exception: each side is converted at the exchange rate of its own date, so the two sides can leave a small difference.
+- **Total Amount** shows the signed sum of the selected postings. Money coming in raises the total, and money going out lowers it. A purchase of 100 in September and its full refund in October show as −100 and +100 by month, with a total of 0 for both months. With **Include transfers**, the headline reads **Net cash movement** and each matching leg contributes its signed value. If a transaction appears under several tags, each tag shows its activity and the headline counts each underlying amount once.
+- Grouped **No Aggregation** shows the signed sum for each group. **Average Amount** divides the signed sum by the count for the group. For example, with both sides of a 1,000 transfer and a fee of 20 in one category, the grouped sum is −20 and the average over the three postings is −6.67. With **Transfer Measure** set to **None**, the overall Average Amount counts each bank transaction once across all groups. For example, a purchase split into −60 and −40 and a refund of +30 average −35 across two transactions. A category filter selecting only the −60 line and the refund gives −15. Adding a second tag to a purchase keeps the overall average the same.
+
+Pie slices are sized by absolute value. For example, budget variances of +60 CAD and −60 CAD have equal slices and a total of 0 CAD. On a signed pie, positive amounts use cool colours and negative amounts use warm colours. Use the legend to read amounts or open transactions with the keyboard. Rows with a zero amount or a missing exchange rate remain in the legend even when they have no visible slice.
+
+#### Previously saved reports
+
+Your existing reports open with the following filters. An individual transaction list uses **No Grouping** and **No Aggregation** together. A grouped report using **No Aggregation** follows the aggregated-report rule.
+
+| Saved setting | Direction | Category Type |
+| --- | --- | --- |
+| Expenses Only, individual transaction list | Outgoing | All |
+| Income Only, individual transaction list | Incoming | All |
+| Expenses Only, aggregated report | Both | Expense |
+| Income Only, aggregated report | Both | Income |
+| Both, any layout | Both | All |
+
+The signs, totals, and transactions included can change. For a purchase of −100 and a refund of +30 in the same expense category, an outgoing transaction list shows the purchase at −100. A **Total Amount** report for expense categories includes both postings and shows −70. An uncategorized payment appears in the outgoing list and is excluded from the expense-category total.
+
+In a category-grouped **Budget Variance** report, an expense refund reduces the actual cost. With a budget of 100, a purchase of 100 and a refund of 150, actual spending is −50. The variance (actual spending minus budget) is −150. If the budget currency has no exchange rate, the variance is unknown. The known subtotal includes only rows with a valued variance. A zero budget can be valued in any currency. An actual that includes spending with a missing rate also stays unknown. A category with no spending has an actual of zero.
+
+For an income-linked budget, the plan uses eligible income received during the selected dates. With income of 1,000 and a 20% allocation, the plan is 200. Spending 40 gives a variance of −160. A fixed allocation of 20 gives a variance of +20 for the same month. If the plan needs a missing exchange rate, the report names the pair. For example, income in JPY needs a JPY-to-CAD rate for a CAD budget, even when viewing the report in USD.
+
+On the next run, a saved **Both / Total Amount** report uses the signed calculation without editing or resaving. For example, salary of +1,000 in one category, a purchase of −100 and a refund of +30 in another previously showed 1,070. The same report now shows 930. Sorting by amount can change the order of the rows. Signed totals have no percentage shares. A report previously sorted by percentage now sorts by signed amount in the same ascending or descending order. When an exchange rate is missing, each grouping withholds the same incomplete category and currency from the known subtotal.
 
 To see one report of everything that came in and went out for a set of categories, in date order, choose **No Grouping**, **No Aggregation** and **Both**, and filter by those categories.
 
@@ -303,6 +349,8 @@ The **Filters (optional)** section narrows the report to the transactions you ca
 2. In the group, pick a field -- **Account**, **Category** (which also offers *Uncategorized* and *Transfers*), **Payee**, **Tag**, or **Text** (a free-text search on the transaction's details) -- and a value
 3. Click **Add OR condition** to add another condition to the same group: a transaction matches the group if it matches any of its conditions
 4. Click **Add AND group** to add another group: a transaction must match every group
+
+To require two tags, put each tag in its own group. Both must apply to the same posting. A split line can use its own tags and tags on the parent transaction. Tags on two different split lines do not satisfy the intersection.
 
 For example, one group with *Category = Restaurants* OR *Category = Coffee Shops*, AND a second group with *Account = Visa Rewards*, reports dining out paid with that card.
 
@@ -321,6 +369,8 @@ An **Investment Report** is a table of your holdings with the columns you choose
 | **Report Date** | **As of date** -- leave empty to always value the report on the latest market day |
 
 ![The Create Investment Report page, with its column chooser](images/report-investment-builder.png)
+
+A report with no account selected covers all accounts. A closed account that a saved report still names appears in its account picker marked "(closed)", so you can remove it; Monize refuses to delete an account while a report names it.
 
 Saved investment reports appear under the **Investment** category. When viewing one, you can change the accounts and the **As of date**, switch the **Currency** between each holding's own currency and your home currency, refresh prices, and export to CSV.
 
@@ -352,7 +402,7 @@ A circular chart showing proportional breakdown. Best for understanding the comp
 
 ### Viewing a Custom Report
 
-A saved custom report opens with its saved timeframe. Change the **Timeframe** on the report to look at another period without editing it, and choose **Use saved timeframe** to go back. A report that reaches the row limit says so and asks you to narrow the timeframe or filters.
+A saved custom report opens with its saved timeframe. Monetary totals, table rows, and PDF exports use the currency in which that report was calculated. Change the **Timeframe** on the report to look at another period without editing it, and choose **Use saved timeframe** to go back. Export becomes available when the selected timeframe has loaded. If it fails to load, click **Try Again**. A report that reaches the row limit says so and asks you to narrow the timeframe or filters.
 
 Click a row, bar, slice or legend entry to open the Transactions page over the report's date range with the report's own account, category, payee, tag and search filters applied:
 

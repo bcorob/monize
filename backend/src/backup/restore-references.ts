@@ -169,6 +169,11 @@ export const RESTORE_REFERENCE_COLUMNS: Readonly<
     linked_transaction_id: "investment_transactions",
     security_id: "securities",
     funding_account_id: "accounts",
+    income_category_id: "categories",
+  },
+  investment_transaction_charges: {
+    investment_transaction_id: "investment_transactions",
+    category_id: "categories",
   },
   loan_rate_changes: { account_id: "accounts" },
   loan_fees: { account_id: "accounts", category_id: "categories" },
@@ -210,6 +215,37 @@ export const RESTORE_REFERENCE_COLUMNS: Readonly<
     strategy_id: "gem_strategies",
     target_security_id: "securities",
   },
+};
+
+/**
+ * UUID columns of restored tables that name a row which no longer exists, as
+ * `table -> columns`: the history the deleted-transactions audit keeps (the
+ * deleted row's id, its account, the user who deleted it). Not references: no
+ * foreign key, nothing in the file to resolve them against, and the restore
+ * re-mints every id, so only their spelling is settled here (canonical, or the
+ * file is refused) and `remapRestoreRow` leaves a value it does not know as
+ * written. Checked against `database/schema.sql` by `restore-references.spec.ts`.
+ */
+export const RESTORE_HISTORICAL_ID_COLUMNS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  deleted_transactions: [
+    "transaction_id",
+    "account_id",
+    "deleted_by",
+    "superseded_by",
+  ],
+};
+
+/**
+ * JSON columns that hold history, not references: `remapRestoreRow` leaves them
+ * as written instead of replacing every UUID in them with a fresh id (the
+ * deleted-transactions snapshot is the row as it was).
+ */
+export const RESTORE_HISTORICAL_JSON_COLUMNS: Readonly<
+  Record<string, readonly string[]>
+> = {
+  deleted_transactions: ["snapshot"],
 };
 
 /**
@@ -396,7 +432,12 @@ export function resolveRestoreReferences(
   for (const [table, rows] of withCanonicalIds) {
     const references = RESTORE_REFERENCE_COLUMNS[table] ?? {};
     const columns = Object.entries(references);
-    const catalogColumns = Object.keys(CATALOG_REFERENCE_COLUMNS[table] ?? {});
+    // Both are only canonicalised: the first names a row of the deployment, the
+    // second a row that is gone.
+    const catalogColumns = [
+      ...Object.keys(CATALOG_REFERENCE_COLUMNS[table] ?? {}),
+      ...(RESTORE_HISTORICAL_ID_COLUMNS[table] ?? []),
+    ];
     result[table] =
       columns.length === 0 && catalogColumns.length === 0
         ? rows
@@ -483,6 +524,7 @@ function severBucketsOutsideTheirBudget(
       return line;
     }
     const sameBudget = budgetOfBucket.get(line.bucket_id) === line.budget_id;
+    // income-flag-ok: budget line direction, not a category's type
     if (sameBudget && line.is_income !== true) return line;
     severed += 1;
     return { ...line, bucket_id: null };
@@ -510,14 +552,18 @@ export function remapRestoreRow(
   remap: ReadonlyMap<string, string>,
   unresolved: Map<string, string>,
   freshId: () => string,
+  /** Columns of this row's table that are history and are not remapped. */
+  historicalKeys: readonly string[] = [],
 ): unknown {
   if (!isRow(row)) return row;
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [
       key,
-      typeof value === "string"
-        ? (remap.get(value) ?? value)
-        : remapNested(value, remap, unresolved, freshId),
+      historicalKeys.includes(key)
+        ? value
+        : typeof value === "string"
+          ? (remap.get(value) ?? value)
+          : remapNested(value, remap, unresolved, freshId),
     ]),
   );
 }

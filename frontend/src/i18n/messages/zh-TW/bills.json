@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "一個或多個排程無法計算金額",
     "summaryDueNow": "即將到期",
     "loadingText": "正在載入排程交易...",
-    "chartUnavailable": "圖表暫時無法使用"
+    "chartUnavailable": "圖表暫時無法使用",
+    "eyebrow": "定期"
   },
   "viewTabs": {
     "filterLabel": "排程類型",
@@ -58,7 +59,9 @@
     "untitledTransaction": "交易",
     "tooltipEstimated": "（估算）",
     "unavailableUnknownEstimates": "暫時無法顯示此預測：其中某張帳單的估算金額未知，而預計餘額建立在之前的每一天之上。請輸入該次發生的金額，或在帳單上關閉「估算」。",
-    "unknownEstimateItem": "{name}：{reason}"
+    "unknownEstimateItem": "{name}：{reason}",
+    "unavailableUnknownLoanCredits": "暫時無法顯示此預測：下一次發生之後，貸款還款中有多少進入貸款取決於貸款餘額，而預測餘額在此無法得出。受影響：{names}。",
+    "unavailableCrossCurrencyCredits": "暫時無法顯示此預測：一筆付款的一部分會進入另一種貨幣的帳戶，入帳金額在付款記帳時才確定，因此無法提前預測。受影響：{names}。"
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "匯出",
     "exportTitle": "將帳單與存款匯出為 CSV",
     "exported": "{count, plural, one {已匯出 # 個排程} other {已匯出 # 個排程}}"
+  },
+  "outlook": {
+    "title": "未來十四天",
+    "stripLabel": "未來十四天已排定的帳單與存款：收入在線上，支出在線下",
+    "today": "今天",
+    "nextUpOn": "下一筆，{date}",
+    "daysLabel": "未來十四天，每天一個標籤"
   }
 }

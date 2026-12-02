@@ -367,6 +367,16 @@
         "tips": "Fooien",
         "vacationPay": "Vakantiegeld"
       }
+    },
+    "transfers": {
+      "name": "Overboekingen",
+      "sub": {
+        "betweenOwnAccounts": "Tussen eigen rekeningen",
+        "cashWithdrawals": "Geldopnames",
+        "creditCardPayments": "Creditcardbetalingen",
+        "investmentContributions": "Beleggingsbijdragen",
+        "savingsContributions": "Spaarbijdragen"
+      }
     }
   }
 }

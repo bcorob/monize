@@ -367,6 +367,16 @@
         "tips": "Чайові",
         "vacationPay": "Відпускні"
       }
+    },
+    "transfers": {
+      "name": "Перекази",
+      "sub": {
+        "betweenOwnAccounts": "Між власними рахунками",
+        "cashWithdrawals": "Зняття готівки",
+        "creditCardPayments": "Платежі кредитною карткою",
+        "investmentContributions": "Інвестиційні внески",
+        "savingsContributions": "Заощаджувальні внески"
+      }
     }
   }
 }

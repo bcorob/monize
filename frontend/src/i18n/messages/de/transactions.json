@@ -49,7 +49,9 @@
     "editAria": "Kategorie bearbeiten",
     "collapseAria": "Kategorie-Informationen ausblenden",
     "show": "Kategorie-Informationen anzeigen",
-    "amountUnavailable": "Kein Kurs"
+    "amountUnavailable": "Kein Kurs",
+    "transfer": "Überweisung",
+    "totalTransferred": "Insgesamt überwiesen"
   },
   "accountWidget": {
     "currentBalance": "Aktueller Saldo",
@@ -125,7 +127,9 @@
       "attachments": "Anhänge",
       "status": "Status",
       "statusHelp": "Nicht abgeglichen, Bestätigt oder Abgeglichen sind Schritte zum Abgleich mit einem Kontoauszug. Ungültig storniert eine Buchung, behält aber ihren Datensatz; sie bewegt den Kontostand nicht mehr.",
-      "actions": "Aktionen"
+      "actions": "Aktionen",
+      "payment": "Zahlung",
+      "deposit": "Einzahlung"
     },
     "sort": {
       "balanceHiddenHint": "Nach Datum sortieren, um den laufenden Saldo zu sehen",
@@ -150,7 +154,11 @@
       "transferTitle": "Überweisung löschen",
       "transactionTitle": "Buchung löschen",
       "transferMessage": "Möchten Sie diese Überweisung wirklich löschen? Beide verknüpften Buchungen werden gelöscht.",
+      "splitLegTitle": "Überweisung aus Aufteilung entfernen",
+      "splitLegMessage": "Diese Überweisung ist eine Zeile einer aufgeteilten Transaktion {hasPayee, select, true {mit {payee} } other {}}vom {date}. Beim Löschen wird nur diese Zeile entfernt und die Aufteilung neu summiert. Die Aufteilung und ihre anderen Zeilen bleiben bestehen.",
       "transactionMessage": "Möchten Sie diese Buchung wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+      "investmentTitle": "Investmentbuchung löschen",
+      "investmentMessage": "Dies ist die Geldseite einer Investmentbuchung. Wenn Sie sie löschen, wird auch die Investmentbuchung gelöscht, samt ihrer Wirkung auf Ihre Bestände. Diese Aktion kann nicht rückgängig gemacht werden.",
       "success": "Buchung gelöscht",
       "transferSuccess": "Überweisung gelöscht",
       "error": "Buchung konnte nicht gelöscht werden",
@@ -191,7 +199,26 @@
       "editButton": "Bearbeiten",
       "deleteButton": "Löschen"
     },
-    "itemNamePlural": "Buchungen"
+    "itemNamePlural": "Buchungen",
+    "folio": {
+      "entriesShown": "{count, plural, one {# Eintrag angezeigt} other {# Einträge angezeigt}}",
+      "legendCleared": "bestätigt",
+      "legendReconciled": "abgeglichen",
+      "legendRule": "Der Strich unter jedem Saldo zeigt diesen Saldo im Vergleich zum höchsten auf dieser Seite.",
+      "markCleared": "b",
+      "markReconciled": "A"
+    },
+    "pebble": {
+      "inspectorLabel": "Ausgewählte Transaktion",
+      "balanceAfter": "Saldo danach",
+      "splits": "Buchungsteile",
+      "yesterday": "Gestern"
+    },
+    "dayHeading": {
+      "closingBalance": "Kontostand am Tagesende",
+      "continuedPrevious": "Wird auf der vorherigen Seite fortgesetzt",
+      "continuedNext": "Wird auf der nächsten Seite fortgesetzt"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Duplizieren",
     "scheduleRecurring": "Als wiederkehrend planen",
     "delete": "Löschen"
+  },
+  "provisional": {
+    "label": "Geschätzter Betrag",
+    "tooltip": "Monize hat diesen Betrag beim Import der Gegenseite dieser Überweisung aus dem anderen Konto zum historischen Wechselkurs geschätzt. Er bleibt eine Schätzung, bis die eigene Datei dieses Kontos importiert wird oder Sie den Betrag bestätigen.",
+    "confirmAction": "Betrag bestätigen",
+    "confirmActionTitle": "Diesen Betrag als tatsächlich erhaltenen oder gezahlten Betrag übernehmen",
+    "confirmed": "Betrag bestätigt",
+    "confirmFailed": "Betrag konnte nicht bestätigt werden"
   },
   "filter": {
     "favourites": "Favoriten:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Gilt für die gesamte Buchung einschließlich ausgeblendeter Zeilen: {fields}.",
+      "category": "Die Kategorie ändert sich nur für passende Zeilen.",
+      "match": "Im Bericht",
+      "hidden": "Im Bericht ausgeblendet",
+      "exclude": "Buchung ausschließen"
+    },
     "banner": {
       "selected": "{count, plural, one {# Buchung ausgewählt} other {# Buchungen ausgewählt}}",
       "selectAllMatching": "Alle {count} übereinstimmenden Buchungen auswählen",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "Die Gegenseite dieser Überweisung liegt in einem Konto, das nicht mehr mit Ihnen geteilt wird. Betrag, Datum und Konten sind gesperrt, aber Sie können die Details dieser Transaktion weiterhin bearbeiten.",
-    "transferCategoryNote": "Optional. Der Transfer zählt weiterhin nicht als Einnahme oder Ausgabe, aber diese Kategorie lässt ihn in der monatlichen Kategorienübersicht erscheinen (z. B. monatliche Investitionsbeiträge).",
+    "transferCategoryNote": "Optional. Die Überweisung zählt weiterhin nicht als Einnahme oder Ausgabe. Eine Überweisungskategorie listet sie in der monatlichen Kategorienübersicht unter dieser Kategorie auf (z. B. monatliche Anlagebeiträge); eine Einnahmen- oder Ausgabenkategorie zählt wie bisher.",
     "amountReceivedNote": "Erhaltener Betrag nach Währungsumrechnung",
     "splitTransaction": "Buchung aufteilen",
     "splitDisabledDuringTour": "Während der geführten Tour nicht verfügbar",
@@ -482,9 +524,32 @@
       "expires": "Läuft ab am {date}",
       "loading": "Garantien werden geladen",
       "loadError": "Die Garantien zu dieser Buchung konnten nicht geladen werden.",
-      "empty": "Noch keine Garantien"
+      "empty": "Noch keine Garantien",
+      "linkExisting": "Vorhandene verknüpfen",
+      "link": {
+        "title": "Garantie verknüpfen",
+        "help": "Wählen Sie eine vorhandene Garantie, um sie mit dieser Buchung zu verknüpfen. Eine Garantie gehört zu einem Kauf; eine anderweitig verknüpfte wird hierher verschoben.",
+        "searchPlaceholder": "Garantien durchsuchen",
+        "loadFailed": "Die Garantien konnten nicht geladen werden.",
+        "retry": "Erneut versuchen",
+        "empty": "Keine weiteren Garantien zum Verknüpfen. Fügen Sie stattdessen eine hinzu.",
+        "emptySearch": "Keine Garantien passen zur Suche.",
+        "bought": "Gekauft am {date}",
+        "boughtFrom": "Gekauft am {date} bei {vendor}",
+        "linkedElsewhere": "Mit einem anderen Kauf verknüpft; beim Verknüpfen wird sie hierher verschoben.",
+        "linkRow": "{name} verknüpfen",
+        "linkButton": "Verknüpfen",
+        "hasMore": "Die ersten {count} werden angezeigt. Suchen Sie, um die gewünschte zu finden.",
+        "failed": "Die Garantie konnte nicht verknüpft werden.",
+        "linked": "Garantie verknüpft",
+        "moveTitle": "Garantie verschieben",
+        "moveMessage": "„{name}“ ist mit einem anderen Kauf verknüpft. Stattdessen mit dieser Buchung verknüpfen? Der andere Kauf führt sie dann nicht mehr.",
+        "moveConfirm": "Hierher verschieben"
+      }
     },
-    "conversionLockedNote": "Diese Überweisung gehört zu einer aufgeteilten Transaktion oder zum Konto eines anderen Eigentümers und kann hier nur eine Überweisung bleiben. Ändern Sie sie über die Aufteilung oder löschen Sie sie und erstellen Sie den gewünschten Eintrag."
+    "conversionLockedNote": "Diese Überweisung gehört zu einer aufgeteilten Transaktion oder zum Konto eines anderen Eigentümers und kann hier nur eine Überweisung bleiben. Ändern Sie sie über die Aufteilung oder löschen Sie sie und erstellen Sie den gewünschten Eintrag.",
+    "modeGroupLabel": "Art der Transaktion",
+    "entryHint": "Mit Tab wechseln Sie zwischen den Feldern. Esc schließt."
   },
   "splitEditor": {
     "header": "Details der Buchungsteile",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Teilbeträge in {code} anzeigen und bearbeiten"
     },
     "splitLabel": "Buchungsteil {number}",
+    "accountForSplit": "Konto für Aufteilung {number}",
+    "transferCategoryForSplit": "Kategorie für Aufteilung {number}",
+    "transferCategoryPlaceholder": "Kategorie (optional)",
     "columns": {
       "type": "Typ",
       "categoryAccount": "Kategorie / Konto",
@@ -570,7 +638,9 @@
       "message": "Alle ausgewählten Konten haben einen Saldo von null, daher gibt es kein Saldodiagramm anzuzeigen."
     },
     "monthlyTotals": {
-      "title": "Monatliche Summen",
+      "titleMonthly": "Monatliche Summen",
+      "titleQuarterly": "Quartalsweise Summen",
+      "titleYearly": "Jährliche Summen",
       "noData": "Keine Buchungsdaten verfügbar",
       "monthlyAvg": "Monatsdurchschnitt",
       "quarterlyAvg": "Quartalsdurchschnitt",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Umbuchungen",
         "split": "Aufgeteilte Buchungen",
-        "uncategorized": "Ohne Kategorie"
+        "uncategorized": "Ohne Kategorie",
+        "provisional": "Geschätzte Beträge"
       },
       "has": {
         "attachment": "Hat einen Anhang",
@@ -696,5 +767,145 @@
         "tag": "Hat einen Tag"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Schnellerfassung",
+    "title": "Schnellerfassung",
+    "description": "Geben Sie ein, was Sie ausgegeben, erhalten oder verschoben haben, zum Beispiel 84.37 Loblaws Lebensmittel. Wählen Sie einen beliebigen Teil der Auswertung, um ihn zu ändern.",
+    "inputLabel": "Eingabe",
+    "placeholder": "z. B. 84.37 Loblaws Lebensmittel",
+    "readAs": "Erkannt als",
+    "memoLabel": "Beschreibung:",
+    "reading": "Eingabe wird gelesen...",
+    "readFailed": "Die Eingabe konnte nicht gelesen werden",
+    "tooLong": "Diese Zeile ist zu lang zum Lesen. Kürzen Sie sie, um fortzufahren.",
+    "tryAgain": "Erneut versuchen",
+    "pinRefused": {
+      "title": "Etwas, das Sie gewählt haben, ist nicht mehr verfügbar",
+      "description": "Ein Konto, ein Zahlungsempfänger oder eine Kategorie, die Sie auf einem Chip gewählt haben, wurde inzwischen geschlossen oder gelöscht. Setzen Sie Ihre Änderungen zurück, um die Eingabe erneut auszuwerten.",
+      "clearChanges": "Änderungen zurücksetzen"
+    },
+    "fullForm": "Vollständiges Formular",
+    "save": "Speichern",
+    "saveAndNew": "Speichern & Neu",
+    "saveAndNewDescription": "Speichern und die Zeile für die nächste Eingabe leeren.",
+    "cannotSave": "Diese Eingabe kann so nicht gespeichert werden. Schließen Sie sie mit dem vollständigen Formular ab.",
+    "kinds": {
+      "payment": "Zahlung",
+      "deposit": "Einzahlung",
+      "transfer": "Überweisung"
+    },
+    "fields": {
+      "kind": "Typ"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, vermutet",
+      "assumed": "{field}: {value}, nicht eingegeben",
+      "missing": "{field}: fehlt",
+      "matches": "{field}: {value}, {count, plural, one {# Treffer} other {# Treffer}}",
+      "new": "{field}: {value}, neuer Zahlungsempfänger"
+    },
+    "need": {
+      "missing": "Fehlt",
+      "matches": "{count, plural, one {# Treffer} other {# Treffer}}",
+      "new": "Neu"
+    },
+    "cleared": {
+      "payee": "Kein Zahlungsempfänger",
+      "category": "Keine Kategorie"
+    },
+    "editor": {
+      "alternatives": "Weitere Treffer",
+      "done": "Fertig",
+      "categoryPlaceholder": "Kategorie auswählen..."
+    },
+    "balance": {
+      "after": "{account}: jetzt {current}, nach dem Speichern {after}",
+      "movesOn": "{account}: jetzt {current}. Der Kontostand ändert sich am {date}.",
+      "current": "{account}: jetzt {current}",
+      "nowLabel": "Jetzt",
+      "afterLabel": "Nach dem Speichern",
+      "movesOnNote": "Ändert sich am {date}"
+    },
+    "blockers": {
+      "missingAmount": "Geben Sie einen Betrag ein.",
+      "zeroAmount": "Der Betrag darf nicht null sein.",
+      "amountPrecision": "Der Betrag hat mehr Nachkommastellen, als die Währung des Kontos zulässt.",
+      "missingAccount": "Wählen Sie ein Konto.",
+      "ambiguousAccount": "Mehrere Konten passen. Wählen Sie eines aus.",
+      "missingToAccount": "Wählen Sie das Konto, auf das das Geld geht.",
+      "sameAccount": "Eine Überweisung braucht zwei verschiedene Konten.",
+      "amountTooLarge": "Der Betrag ist größer, als eine Buchung aufnehmen kann.",
+      "foreignCurrency": "Der Betrag ist in einer anderen Währung als der des Kontos. Geben Sie ihn im vollständigen Formular ein.",
+      "crossCurrencyTransfer": "Die beiden Konten führen unterschiedliche Währungen. Nutzen Sie für diese Überweisung das vollständige Formular.",
+      "unknown": "Diese Eingabe kann hier nicht gespeichert werden. Schließen Sie sie mit dem vollständigen Formular ab."
+    },
+    "assumedNote": "Das gestrichelte Feld wurde nicht eingegeben. Es wurde für Sie ausgefüllt, bitte prüfen Sie es.",
+    "hints": {
+      "enter": "Enter speichert",
+      "shiftEnter": "Umschalt Enter speichert und beginnt eine neue Erfassung",
+      "tab": "Tab wechselt zwischen den Feldern",
+      "esc": "Esc schließt"
+    }
+  },
+  "deleted": {
+    "title": "Gelöschte Transaktionen",
+    "subtitle": "Eine Aufzeichnung der Transaktionen, die Sie gelöscht haben. Sie ist schreibgeschützt.",
+    "columns": {
+      "date": "Datum",
+      "account": "Konto",
+      "payee": "Zahlungsempfänger",
+      "category": "Kategorie",
+      "amount": "Betrag",
+      "deletedAt": "Gelöscht",
+      "deletedBy": "Gelöscht von",
+      "via": "Über",
+      "status": "Status"
+    },
+    "filters": {
+      "searchPlaceholder": "Nach Zahlungsempfänger, Kategorie oder Beschreibung suchen...",
+      "account": "Konto",
+      "allAccounts": "Alle Konten",
+      "from": "Gelöscht ab",
+      "to": "Gelöscht bis",
+      "showReplaced": "Durch Bearbeitungen ersetzte Zeilen anzeigen"
+    },
+    "by": {
+      "self": "Ich",
+      "delegate": "Ein Bevollmächtigter",
+      "other": "Ein anderer Benutzer"
+    },
+    "via": {
+      "app": "App",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "KI-Assistent",
+      "import": "Import",
+      "bank_sync": "Bankabgleich",
+      "system": "System"
+    },
+    "unknown": "Unbekannt",
+    "accountDeleted": "Gelöschtes Konto",
+    "restoredAt": "Wiederhergestellt {date}",
+    "replaced": "Durch eine Bearbeitung ersetzt",
+    "deletedCaption": "Gelöscht {date} von {by} über {via}",
+    "forbiddenTitle": "Nicht verfügbar",
+    "forbiddenBody": "Nur der Kontoinhaber kann gelöschte Transaktionen sehen. Wechseln Sie zurück zu Ihren eigenen Daten, um sie zu sehen.",
+    "loadFailedTitle": "Gelöschte Transaktionen konnten nicht geladen werden",
+    "loadFailedBody": "Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "tryAgain": "Erneut versuchen",
+    "loading": "Gelöschte Transaktionen werden geladen...",
+    "emptyTitle": "Keine gelöschten Transaktionen",
+    "emptyBody": "Transaktionen, die Sie löschen, erscheinen hier.",
+    "itemName": "gelöschte Transaktionen",
+    "count": "{count, plural, one {# gelöschte Transaktion} other {# gelöschte Transaktionen}}",
+    "filteredEmptyTitle": "Keine gelöschten Transaktionen entsprechen diesen Filtern",
+    "filteredEmptyBody": "Ändern oder entfernen Sie die Filter, um mehr zu sehen.",
+    "dateRangeHint": "„Gelöscht ab“ darf nicht nach „Gelöscht bis“ liegen.",
+    "accountsFailed": "Konten konnten nicht geladen werden.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Gelöschte Transaktionen anzeigen"
   }
 }

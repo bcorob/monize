@@ -84,7 +84,7 @@
     "labelBudgeted": "Orçamentado",
     "labelSpent": "Gasto",
     "labelRemaining": "Restante",
-    "percentUsed": "{{ percent }}% utilizado",
+    "percentUsed": "{{ percent }} utilizado",
     "topCategories": "Principais categorias",
     "button": "Ver painel de orçamento"
   },
@@ -302,6 +302,9 @@
       "flexMessage": "O grupo flexível «{{ group }}» utilizou {{ spent }} do orçamento conjunto de {{ budgeted }} ({{ percent }}%).",
       "incomeTitle": "Rendimento abaixo do esperado",
       "incomeMessage": "O seu rendimento real ({{ actual }}) corresponde a {{ ratio }}% do rendimento esperado ({{ expected }}) nesta fase do período.",
+      "netActivityTitle": "Atividade do orçamento",
+      "netSpendingMessage": "Despesa líquida: {{ spent }}. Orçamento: {{ budgeted }}.",
+      "netIncomeMessage": "Rendimento líquido: {{ actual }}. Rendimento previsto até à data: {{ expected }}.",
       "milestoneTitle": "Orçamento dentro do previsto",
       "milestoneMessage": "Decorreu {{ progress }}% do período e utilizou apenas {{ percent }}% do orçamento total. Continue assim!",
       "seasonalTitle": "Prevê-se um aumento sazonal em {{ category }}",
@@ -399,6 +402,8 @@
     "security": {
       "oauthTitle": "Nova aplicação ligada: {{ clientName }}",
       "oauthMessage": "A aplicação {{ clientName }} acabou de receber acesso à sua conta Monize. Se não foi você, altere já a sua palavra-passe: isso revoga o acesso de todas as aplicações ligadas.",
+      "oauthConnectedTitle": "Nova aplicação ligada à sua conta Monize",
+      "oauthConnectedMessage": "Foi concedido acesso a uma aplicação que se chama a si própria {{ clientName }}, e as suas autorizações são enviadas para {{ destination }}. Se não foi você, revogue-a em Definições, em «Aplicações ligadas».",
       "relayTitle": "Uma nova ligação respondeu ao seu chat de IA",
       "relayMessage": "Uma ligação que nunca tinha respondido ao seu chat de IA do Monize acabou de recolher um pedido. Se não ligou este assistente, altere a sua palavra-passe."
     },

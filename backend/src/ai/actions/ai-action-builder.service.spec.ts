@@ -414,6 +414,9 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
       redemptionSplit: null,
     };
 
@@ -522,6 +525,9 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: "11111111-1111-5111-8111-111111111111",
       bondSeriesCode: "EDO1036",
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
       redemptionSplit: null,
     };
     const single = builder.buildCreateInvestmentTransaction("u1", preview);
@@ -569,6 +575,9 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: "11111111-1111-5111-8111-111111111111",
       bondSeriesCode: "EDO0423",
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
       redemptionSplit: {
         principal: 1000,
         interest: 470.5,
@@ -627,6 +636,9 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
       redemptionSplit: null,
     };
 
@@ -984,6 +996,25 @@ describe("AiActionBuilderService", () => {
     });
   });
 
+  it("carries the split a delete of a split-transfer leg removes its line from", () => {
+    const action = builder.buildDeleteTransaction("u1", {
+      transactionId: "leg1",
+      accountName: "Savings",
+      amount: 40,
+      transactionDate: "2025-04-02",
+      payeeName: null,
+      categoryName: null,
+      description: null,
+      currencyCode: "USD",
+      isReconciled: false,
+      splitLine: { payeeName: "Costco", transactionDate: "2025-04-01" },
+    });
+
+    expect(action.preview).toMatchObject({
+      splitLine: { payeeName: "Costco", transactionDate: "2025-04-01" },
+    });
+  });
+
   it("builds an update_investment_transaction action", () => {
     const preview: UpdateInvestmentTransactionPreview = {
       transactionId: "it1",
@@ -1009,6 +1040,9 @@ describe("AiActionBuilderService", () => {
       description: null,
       bondInstrumentId: null,
       bondSeriesCode: null,
+      charges: null,
+      incomeCategoryId: null,
+      grossAmount: null,
       redemptionSplit: null,
     };
 
@@ -1185,6 +1219,35 @@ describe("AiActionBuilderService", () => {
       categoryId: null,
     });
     expect(action.preview).toMatchObject({ payeeWillBeCreated: true });
+  });
+
+  it("signs the null rate of a transfer that holds none, never a 1", () => {
+    const action = builder.buildUpdateTransfer("user-1", {
+      transactionId: "t1",
+      fromAccountId: "a1",
+      fromAccountName: "Checking",
+      fromCurrencyCode: "USD",
+      toAccountId: "a2",
+      toAccountName: "Euro savings",
+      toCurrencyCode: "EUR",
+      amount: 100,
+      toAmount: 0,
+      exchangeRate: null,
+      transactionDate: "2026-01-15",
+      description: "note",
+      payeeId: null,
+      payeeName: null,
+      payeeMatched: true,
+      payeeWillBeCreated: false,
+      categoryId: null,
+      categoryName: null,
+    });
+    expect(action.descriptor).toMatchObject({
+      type: "update_transfer",
+      amount: 100,
+      toAmount: 0,
+      exchangeRate: null,
+    });
   });
 
   it("builds a signed update_transfer action carrying the category", () => {

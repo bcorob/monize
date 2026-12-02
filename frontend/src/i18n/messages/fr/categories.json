@@ -16,7 +16,10 @@
     "summaryTotal": "Total des catégories",
     "summaryIncome": "Catégories de revenus",
     "summaryExpense": "Catégories de dépenses",
-    "summaryTopLevel": "Niveau supérieur"
+    "summaryTopLevel": "Niveau supérieur",
+    "eyebrow": "Plan des catégories",
+    "filterTransfers": "Virements ({count})",
+    "summaryTransfer": "Catégories de virement"
   },
   "empty": {
     "heading": "Aucune catégorie",
@@ -69,7 +72,8 @@
     "iconNone": "Aucune icône",
     "descriptionLabel": "Description (optionnel)",
     "submitCreate": "Créer la catégorie",
-    "submitUpdate": "Mettre à jour la catégorie"
+    "submitUpdate": "Mettre à jour la catégorie",
+    "typeTransfer": "Virement"
   },
   "list": {
     "emptyHeading": "Aucune catégorie trouvée",
@@ -83,15 +87,17 @@
     "badgeExpense": "Dépense",
     "systemBadge": "(Système)",
     "inheritedColorTitle": "Hérité du parent",
-    "viewTransactionsTitle": "Voir les transactions de cette catégorie"
+    "viewTransactionsTitle": "Voir les transactions de cette catégorie",
+    "badgeTransfer": "Virement"
   },
   "deleteDialog": {
     "title": "Supprimer « {name} »",
     "checkingUsage": "Vérification de l'utilisation...",
-    "usedBy": "Cette catégorie est utilisée par {count, plural, one {# élément} other {# éléments}} (transactions et/ou factures et dépôts récurrents).",
+    "usedBy": "Cette catégorie est utilisée par {count, plural, one {# élément} other {# éléments}} : transactions, opérations planifiées, budgets, règles, rapports et plus.",
     "reassignLabel": "Réaffecter à :",
     "leaveUncategorized": "Laisser sans catégorie",
     "safeToDelete": "Cette catégorie n'est pas utilisée. Elle peut être supprimée sans risque.",
+    "usageUnknown": "Impossible de vérifier où cette catégorie est utilisée. Si un élément l'utilise encore, la suppression est refusée et rien ne change.",
     "cannotUndo": "Cette action est irréversible."
   },
   "validation": {

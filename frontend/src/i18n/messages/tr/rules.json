@@ -4,7 +4,8 @@
     "subtitle": "Bir işlem oluşturulduğunda veya içe aktarıldığında etiketleri, kategorileri ve alıcıları otomatik doldurun",
     "createButton": "Kural oluştur",
     "loading": "Kurallar yükleniyor...",
-    "totalCount": "{count, plural, one {# kural} other {# kural}}"
+    "totalCount": "{count, plural, one {# kural} other {# kural}}",
+    "eyebrow": "Otomasyon"
   },
   "empty": {
     "title": "Henüz kural yok",
@@ -232,6 +233,7 @@
       "directionFrom": "Gelir: para başka bir hesaptan gelir",
       "clearCategory": "Kategoriyi temizle",
       "clearCategoryHelp": "Havalenin kategorisi olmaz. İşlemin mevcut kategorisini korumak için kapatın.",
+      "convertCategory": "Transfer için kategori (isteğe bağlı)",
       "splitPayee": "İşlemin alıcısı (isteğe bağlı)",
       "splitHint": "Her parça tutarını yukarıdaki desenlerdeki bir yakalamadan alır ya da kalanı alır. Parçaların toplamı işlem tutarına eşit olmalıdır, aksi halde kural işleme dokunmaz.",
       "splitNoCaptures": "Henüz tanımlı bir yakalama yok. Tutar olarak kullanmak için yukarıdaki bir desende küme parantezi içine bir ad yazın, örneğin PRINCIPAL: {example}.",
@@ -277,7 +279,8 @@
         "interestCategory": "Faiz kategorisi (isteğe bağlı)",
         "interestCategoryPlaceholder": "Kredinin kendi faiz kategorisi",
         "autoPostTitle": "Kredinin zamanlanmış ödemesi kendini kaydeder",
-        "autoPostBody": "Bu kredinin zamanlanmış ödemesi için otomatik kayıt açık, bu nedenle o ödeme ile bu kuralın karşıladığı banka çekimi aynı taksidi öder. Zamanlanmış ödemede otomatik kaydı kapatın."
+        "autoPostBody": "Bu kredinin zamanlanmış ödemesi için otomatik kayıt açık, bu nedenle o ödeme ile bu kuralın karşıladığı banka çekimi aynı taksidi öder. Zamanlanmış ödemede otomatik kaydı kapatın.",
+        "autoPostBodyOccurrence": "Bu kredinin zamanlanmış ödemesinin yaklaşan bir taksidi otomatik kayda ayarlı, bu nedenle o taksit ile bu kuralın karşıladığı banka çekimi onu ikisi birden ödeyebilir. Tekrarı Düzenle penceresinde o taksidin otomatik kaydını kapatın."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "mutabık kılınmış ve kilitli",
-      "transfer_leg_category": "bir transfer ve transferlerin kategorisi yok",
+      "transfer_category_on_category_row": "bir transfer değildir ve transfer kategorisi yalnızca bir transferde kullanılabilir",
       "split_category": "bölünmüş, bu yüzden kategori bölümlere ait",
       "cross_owner_transfer_payee": "başka bir sahibe yapılan bir transfer ve bu kural onun alıcısını değiştiremez",
       "empty_render": "bir eylemin metni bunun için boş çıktı",

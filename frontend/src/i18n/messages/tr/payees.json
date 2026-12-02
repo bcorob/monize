@@ -37,7 +37,8 @@
       "withoutCategory": "Kategorisiz"
     },
     "applyDefaultCategories": "Varsayılan Kategorileri Uygula",
-    "lookupSettings": "Alacaklı arama ayarları"
+    "lookupSettings": "Alacaklı arama ayarları",
+    "eyebrow": "Alacaklı dizini"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "Alacaklı başarıyla silindi",
       "deleteFailed": "Alacaklı silinemedi"
+    },
+    "inUse": {
+      "mergeHint": "Bu öğeleri korumak için bu alıcıyı başka bir alıcıyla birleştirin. Birleştirme, tüm öğeleri seçtiğiniz alıcıya taşır.",
+      "mergeInstead": "Bunun yerine birleştir"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "\"{name}\"i hedef alacaklıya takma ad olarak ekle",
     "willLabel": "Bu işlem şunları yapacak:",
     "willMoveTransactions": "\"{source}\"daki tüm işlemleri \"{target}\"a taşı",
+    "willRepointRules": "{count, plural, one {\"{source}\" kullanan # kuralı \"{target}\" kullanacak şekilde değiştir} other {\"{source}\" kullanan # kuralı \"{target}\" kullanacak şekilde değiştir}}",
+    "willRepointReports": "{count, plural, one {\"{source}\" ile filtreleyen # özel raporu \"{target}\" ile filtreleyecek şekilde değiştir} other {\"{source}\" ile filtreleyen # özel raporu \"{target}\" ile filtreleyecek şekilde değiştir}}",
     "willAddAlias": "Gelecekteki içe aktarmaların otomatik eşleşmesi için \"{source}\"u takma ad olarak ekle",
     "willDelete": "\"{source}\" alacaklısını sil",
     "merging": "Birleştiriliyor...",

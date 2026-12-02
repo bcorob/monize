@@ -16,7 +16,10 @@
     "summaryTotal": "Total de categorías",
     "summaryIncome": "Categorías de ingresos",
     "summaryExpense": "Categorías de gastos",
-    "summaryTopLevel": "Nivel superior"
+    "summaryTopLevel": "Nivel superior",
+    "eyebrow": "Plan de categorías",
+    "filterTransfers": "Transferencias ({count})",
+    "summaryTransfer": "Categorías de transferencia"
   },
   "empty": {
     "heading": "Sin categorías todavía",
@@ -69,7 +72,8 @@
     "iconNone": "Sin icono",
     "descriptionLabel": "Descripción (opcional)",
     "submitCreate": "Crear categoría",
-    "submitUpdate": "Actualizar categoría"
+    "submitUpdate": "Actualizar categoría",
+    "typeTransfer": "Transferencia"
   },
   "list": {
     "emptyHeading": "No se encontraron categorías",
@@ -83,15 +87,17 @@
     "badgeExpense": "Gasto",
     "systemBadge": "(Sistema)",
     "inheritedColorTitle": "Heredado de la principal",
-    "viewTransactionsTitle": "Ver transacciones en esta categoría"
+    "viewTransactionsTitle": "Ver transacciones en esta categoría",
+    "badgeTransfer": "Transferencia"
   },
   "deleteDialog": {
     "title": "Eliminar \"{name}\"",
     "checkingUsage": "Verificando uso...",
-    "usedBy": "Esta categoría es utilizada por {count, plural, one {# elemento} other {# elementos}} (transacciones y/o facturas y depósitos planificados).",
+    "usedBy": "Esta categoría se usa en {count, plural, one {# registro} other {# registros}}: transacciones, pagos e ingresos programados, presupuestos, reglas, informes y más.",
     "reassignLabel": "Reasignar a:",
     "leaveUncategorized": "Dejar sin categoría",
     "safeToDelete": "Esta categoría no está en uso. Se puede eliminar de forma segura.",
+    "usageUnknown": "No se pudo comprobar dónde se usa esta categoría. Si algo aún la usa, se rechaza la eliminación y no cambia nada.",
     "cannotUndo": "Esta acción no se puede deshacer."
   },
   "validation": {

@@ -14,6 +14,8 @@ import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { LoanRateEditing } from './useLoanRateEditing';
 import { CAPTION_CLASS, CellLabel, Th } from '@/components/ui/Table';
 import { ScheduleTableRow } from './ScheduleTableRow';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { FIAT_MONEY_DECIMALS, sumMoney } from '@/lib/format';
 
 const COLLAPSED_PAST_ROWS = 5;
 const COLLAPSED_FUTURE_ROWS = 5;
@@ -40,7 +42,10 @@ type ScheduleUnit =
   | { kind: 'gap'; key: string };
 
 const sumField = (rows: DisplayRow[], field: keyof DisplayRow): number =>
-  rows.reduce((acc, row) => acc + Math.round(Number(row[field]) * 10000), 0) / 10000;
+  sumMoney(
+    rows.map((row) => Number(row[field])),
+    FIAT_MONEY_DECIMALS,
+  );
 
 interface ColumnTotals {
   payment: number;
@@ -289,7 +294,7 @@ export function AmortizationScheduleTable({
   const operatorClass = 'text-gray-300 dark:text-gray-600 font-normal';
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden scroll-mt-4">
+    <div className={`${CARD_CLASS} overflow-hidden scroll-mt-4`}>
       <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex items-start justify-between gap-2">
         <div>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">

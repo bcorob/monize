@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@/test/render';
 import { act } from '@testing-library/react';
+import { useContext } from 'react';
+import { KnownAccountIdsContext } from '@/hooks/useWidgetConfig';
 import toast from 'react-hot-toast';
 import DashboardPage from './page';
+import { notifyAutoPriceRefresh } from '@/lib/autoPriceRefreshSignal';
 import { DEFAULT_DASHBOARD_WIDGET_IDS } from '@/components/dashboard/widget-registry';
 
 // Mock next/image
@@ -164,28 +167,34 @@ vi.mock('@/lib/net-worth', () => ({
 
 // Mock all dashboard child components
 vi.mock('@/components/dashboard/DashboardHero', () => ({
-  DashboardHero: ({ header }: any) => (
+  DashboardHero: ({ header, priceRefreshKey }: any) => (
     <div>
       {header}
-      <div data-testid="dashboard-hero" />
+      <div data-testid="dashboard-hero" data-price-refresh-key={priceRefreshKey} />
     </div>
   ),
 }));
 
 vi.mock('@/components/dashboard/FavouriteAccounts', () => ({
-  FavouriteAccounts: ({ isLoading, institutions, accounts }: any) => (
+  FavouriteAccounts: ({ isLoading, institutions, accounts, brokerageMarketValues, error }: any) => {
+    const known = useContext(KnownAccountIdsContext);
+    return (
     <div
       data-testid="favourite-accounts"
+      data-known-ids={known ? [...known].join(',') : 'null'}
+      data-error={String(!!error)}
       data-institutions={institutions?.length}
       data-account-ids={(accounts ?? []).map((a: any) => a.id).join(',')}
+      data-market-values={JSON.stringify([...(brokerageMarketValues ?? new Map()).entries()])}
     >
       {isLoading ? 'loading' : 'loaded'}
     </div>
-  ),
+    );
+  },
 }));
 
 vi.mock('@/components/dashboard/UpcomingBills', () => ({
-  UpcomingBills: ({ isLoading }: any) => <div data-testid="upcoming-bills">{isLoading ? 'loading' : 'loaded'}</div>,
+  UpcomingBills: ({ isLoading, error, accountsError }: any) => <div data-testid="upcoming-bills" data-error={String(!!(error || accountsError))}>{isLoading ? 'loading' : 'loaded'}</div>,
 }));
 
 vi.mock('@/components/dashboard/ExpensesPieChart', () => ({
@@ -223,8 +232,13 @@ vi.mock('@/components/dashboard/FavouriteSecurities', () => ({
 }));
 
 vi.mock('@/components/dashboard/PortfolioValueWidget', () => ({
-  PortfolioValueWidget: ({ isLoading }: any) => (
-    <div data-testid="portfolio-value-widget">{isLoading ? 'loading' : 'loaded'}</div>
+  PortfolioValueWidget: ({ isLoading, refreshKey, onRefresh }: any) => (
+    <div data-testid="portfolio-value-widget" data-refresh-key={refreshKey}>
+      {isLoading ? 'loading' : 'loaded'}
+      <button type="button" onClick={() => onRefresh(['sec-1'])}>
+        Refresh portfolio value
+      </button>
+    </div>
   ),
 }));
 
@@ -243,12 +257,19 @@ vi.mock('@/components/dashboard/FavouriteReportsWidget', () => ({
 }));
 
 const mockTriggerAutoRefresh = vi.fn();
+const mockTriggerManualRefresh = vi.fn();
+// The page's `onRefreshComplete`, as the hook would call it once a refresh
+// wrote new prices.
+const priceRefresh: { onRefreshComplete?: () => Promise<void> | void } = {};
 vi.mock('@/hooks/usePriceRefresh', () => ({
-  usePriceRefresh: () => ({
+  usePriceRefresh: (options: { onRefreshComplete?: () => Promise<void> | void } = {}) => {
+    priceRefresh.onRefreshComplete = options.onRefreshComplete;
+    return {
     isRefreshing: false,
-    triggerManualRefresh: vi.fn(),
+    triggerManualRefresh: mockTriggerManualRefresh,
     triggerAutoRefresh: mockTriggerAutoRefresh,
-  }),
+    };
+  },
 }));
 
 // Mock PageLayout to simplify
@@ -380,6 +401,28 @@ describe('DashboardPage', () => {
     expect(mockGetAccounts).toHaveBeenCalledWith(true);
   });
 
+  it('offers widgets the loaded account ids, and none while another view loads', async () => {
+    mockGetAccounts.mockResolvedValue([
+      { id: 'open-1', name: 'Checking', accountType: 'CHECKING', isClosed: false },
+      { id: 'closed-1', name: 'Old Card', accountType: 'CREDIT_CARD', isClosed: true },
+    ]);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<DashboardPage />);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-known-ids', 'open-1,closed-1');
+    });
+    // The delegate view's accounts have not answered: the owner's ids are not its filter.
+    mockGetAccounts.mockReturnValue(new Promise(() => {}));
+    authState.current.actingAsUserId = 'owner-1';
+    authState.current.delegateSections = { bills: false };
+    await act(async () => {
+      view.rerender(<DashboardPage />);
+    });
+    expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-known-ids', 'null');
+  });
+
   it('detects investment accounts and sets hasInvestments', async () => {
     mockGetAccounts.mockResolvedValue([
       { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
@@ -444,6 +487,44 @@ describe('DashboardPage', () => {
     });
   });
 
+  it('has the hero and Portfolio Value ask again once a price refresh wrote new prices', async () => {
+    // Top Movers and the valuation are the page's own and reload with it; the
+    // hero's portfolio set and the Portfolio Value widget fetch their own, so
+    // a refresh that only reloaded the page's left their figures stale.
+    mockGetAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
+    ]);
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('portfolio-value-widget')).toHaveTextContent('loaded');
+    });
+    expect(screen.getByTestId('dashboard-hero')).toHaveAttribute('data-price-refresh-key', '0');
+    expect(screen.getByTestId('portfolio-value-widget')).toHaveAttribute('data-refresh-key', '0');
+
+    await act(async () => {
+      await priceRefresh.onRefreshComplete?.();
+    });
+
+    // The net worth history Assets vs Liabilities reads is valued from the
+    // new prices too, so it is asked again.
+    expect(mockGetMonthly).toHaveBeenCalledTimes(2);
+
+    expect(screen.getByTestId('dashboard-hero')).toHaveAttribute('data-price-refresh-key', '1');
+    expect(screen.getByTestId('portfolio-value-widget')).toHaveAttribute('data-refresh-key', '1');
+  });
+
+  it('runs the Portfolio Value widget\'s refresh through the page, so it reloads every priced widget', async () => {
+    mockGetAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
+    ]);
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('portfolio-value-widget')).toHaveTextContent('loaded');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh portfolio value' }));
+    expect(mockTriggerManualRefresh).toHaveBeenCalledWith(['sec-1']);
+  });
+
   it('loads top movers directly when investment accounts exist', async () => {
     mockGetAccounts.mockResolvedValue([
       { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
@@ -463,6 +544,55 @@ describe('DashboardPage', () => {
       expect(screen.getByTestId('top-movers')).toHaveTextContent('no-investments');
     });
     expect(mockGetTopMovers).not.toHaveBeenCalled();
+  });
+
+  it('reloads the investment widgets in the background after an automatic refresh', async () => {
+    mockGetAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
+    ]);
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(mockTriggerAutoRefresh).toHaveBeenCalled();
+    });
+    mockGetTopMovers.mockClear();
+    mockGetPortfolioValuation.mockClear();
+    mockGetFavouriteSecurities.mockClear();
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-11-23T15:00:00Z');
+    });
+
+    expect(mockGetTopMovers).toHaveBeenCalledTimes(1);
+    expect(mockGetPortfolioValuation).toHaveBeenCalledTimes(1);
+    expect(mockGetFavouriteSecurities).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the brokerage market values when the reload after an automatic refresh fails', async () => {
+    // The values on screen are still a valuation, an older one; a failed
+    // background reload must not drop the holdings out of every account.
+    mockGetAccounts.mockResolvedValue([
+      { id: 'acc-1', name: 'Brokerage', accountType: 'INVESTMENT', isClosed: false },
+    ]);
+    mockGetPortfolioValuation.mockResolvedValue({
+      holdingsByAccount: [{ accountId: 'acc-1', totalMarketValue: 1200, unpricedHoldingsCount: 0 }],
+    });
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('favourite-accounts')).toHaveAttribute(
+        'data-market-values',
+        '[["acc-1",1200]]',
+      );
+    });
+    mockGetPortfolioValuation.mockRejectedValueOnce(new Error('timeout'));
+
+    await act(async () => {
+      notifyAutoPriceRefresh('2026-11-23T15:00:00Z');
+    });
+
+    expect(screen.getByTestId('favourite-accounts')).toHaveAttribute(
+      'data-market-values',
+      '[["acc-1",1200]]',
+    );
   });
 
   it('shows loading state in child components while data loads', async () => {
@@ -499,6 +629,27 @@ describe('DashboardPage', () => {
     expect(mockGetInstitutions).not.toHaveBeenCalled();
   });
 
+  it('flags a delegate\'s failed accounts call instead of showing no favourites', async () => {
+    authState.current.actingAsUserId = 'owner-1';
+    authState.current.delegateSections = { bills: false };
+    mockGetAccounts.mockRejectedValue(new Error('500'));
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-error', 'true');
+    });
+  });
+
+  it('does not carry a scheduled failure into a delegate view without the Bills grant', async () => {
+    authState.current.actingAsUserId = 'owner-1';
+    authState.current.delegateSections = { bills: false };
+    mockGetScheduled.mockRejectedValue(new Error('500'));
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-error', 'false');
+    });
+    expect(mockGetScheduled).not.toHaveBeenCalled();
+  });
+
   it('delegate with the Bills grant also sees Upcoming Bills', async () => {
     authState.current.actingAsUserId = 'owner-1';
     authState.current.delegateSections = { bills: true };
@@ -527,6 +678,28 @@ describe('DashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('assets-vs-liabilities')).toHaveAttribute('data-error', 'true');
     });
+  });
+
+  it('flags only the accounts panels when /accounts fails, and keeps the bills it loaded', async () => {
+    prefsState.current.dashboardWidgets = ['favourite-accounts', 'upcoming-bills'];
+    mockGetAccounts.mockRejectedValue(new Error('500'));
+    mockGetScheduled.mockResolvedValue([]);
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-error', 'true');
+    });
+    // Bills read accounts too, so they cannot claim "nothing due" either.
+    expect(screen.getByTestId('upcoming-bills')).toHaveAttribute('data-error', 'true');
+  });
+
+  it('flags the bills, not the accounts, when /scheduled-transactions fails', async () => {
+    prefsState.current.dashboardWidgets = ['favourite-accounts', 'upcoming-bills'];
+    mockGetScheduled.mockRejectedValue(new Error('500'));
+    render(<DashboardPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('upcoming-bills')).toHaveAttribute('data-error', 'true');
+    });
+    expect(screen.getByTestId('favourite-accounts')).toHaveAttribute('data-error', 'false');
   });
 
   it('does not flag the assets widget when the net worth answer is a successful empty one', async () => {
@@ -725,6 +898,14 @@ describe('DashboardPage', () => {
       expect(screen.getByRole('button', { name: 'Remove Net Worth' }).closest('[inert]')).toBeNull();
       expect(screen.getByTestId('dashboard-hero')).toBeInTheDocument();
       expect(widgetIds()).toEqual(DEFAULT_DASHBOARD_WIDGET_IDS);
+    });
+
+    it('pins no section bar while editing: the edit bar is the pinned bar then', async () => {
+      await renderLoaded();
+      // A desktop (jsdom matches no tab-bar query): the greeting's bar is armed.
+      expect(screen.getByTestId('page-floating-bar')).toBeInTheDocument();
+      await enterEditMode();
+      expect(screen.queryByTestId('page-floating-bar')).not.toBeInTheDocument();
     });
 
     it('removes a widget with its remove button', async () => {

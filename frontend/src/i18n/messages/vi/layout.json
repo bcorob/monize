@@ -127,8 +127,12 @@
       "deletedTransaction": "Đã xóa giao dịch {payee} {amount}",
       "convertedToTransfer": "Đã chuyển đổi giao dịch {payee} {amount} thành chuyển khoản",
       "convertedToTransaction": "Đã chuyển đổi chuyển khoản {payee} {amount} thành giao dịch",
+      "confirmedTransactionAmount": "Đã xác nhận số tiền ước tính của {payee} {amount}",
       "bulkUpdatedTransactions": "Đã cập nhật hàng loạt {count, plural, one {# giao dịch} other {# giao dịch}}",
       "createdTransfer": "Đã tạo chuyển khoản {amount} từ {from} đến {to}",
+      "editedTransfer": "Đã chỉnh sửa chuyển khoản",
+      "changedTransferStatus": "Đã đổi trạng thái chuyển khoản",
+      "deletedTransfer": "Đã xóa chuyển khoản",
       "createdInvestmentTransaction": "Đã tạo giao dịch {action}",
       "updatedInvestmentTransaction": "Đã cập nhật giao dịch {action}",
       "deletedInvestmentTransaction": "Đã xóa giao dịch {action}",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "Đã chạy quy tắc “{name}” trên {count, plural, other {# giao dịch}}"
     },
     "undonePrefix": "Đã hoàn tác: {description}",
-    "redonePrefix": "Đã làm lại: {description}"
+    "redonePrefix": "Đã làm lại: {description}",
+    "deletedTransactionsLink": "Giao dịch đã xóa"
   },
   "pageHeader": {
     "helpAriaLabel": "Trợ giúp về trang này",
-    "helpTooltip": "Trợ giúp về trang này"
+    "helpTooltip": "Trợ giúp về trang này",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Đang tải Monize",

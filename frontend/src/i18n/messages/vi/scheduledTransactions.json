@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Ngày đã được thay đổi cho lần này",
     "splitBadge": "Phần chia ({count})",
     "autoPostBadge": "Bật",
+    "autoPostNextOnBadge": "Lần tới bật",
+    "autoPostNextOffBadge": "Lần tới tắt",
+    "autoPostNextOnTitle": "Lần phát sinh ngày {date} được ghi tự động, dù hóa đơn này thường được ghi thủ công. Thay đổi trong Chỉnh sửa lần xuất hiện.",
+    "autoPostNextOffTitle": "Lần phát sinh ngày {date} để bạn tự ghi, dù hóa đơn này thường được ghi tự động. Thay đổi trong Chỉnh sửa lần xuất hiện.",
     "inactiveSuffix": " — Không hoạt động",
     "actionTitles": {
       "post": "Đăng giao tác",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "Đăng {action} {security} trên {account}. Điều chỉnh số lượng / giá / tổng số bên dưới nếu lần xuất hiện này khác.",
     "descriptionTransfer": "Đăng chuyển khoản \"{name}\" từ {sourceAccount} đến {targetAccount}.",
     "descriptionRegular": "Đăng \"{name}\" vào {account}. Sửa đổi các giá trị bên dưới nếu cần cho lần đăng này.",
+    "paymentWebsite": "Trang web thanh toán: <link>{site}</link>",
     "transactionDateLabel": "Ngày giao tác",
     "todayButton": "Hôm nay",
     "quantityLabel": "Số lượng (cổ phiếu)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "Cần có tổng số tiền"
     },
     "estimatedHint": "Số tiền này là ước tính cho lần này. Giữ nguyên thì lần này sẽ tiếp tục theo ước tính khi có các khoản thanh toán mới. {detail}",
-    "keepEstimate": "Giữ số tiền này, ngay cả khi các khoản thanh toán mới làm thay đổi ước tính"
+    "keepEstimate": "Giữ số tiền này, ngay cả khi các khoản thanh toán mới làm thay đổi ước tính",
+    "autoPostLabel": "Tự động đăng khi đến hạn",
+    "autoPostNeedsAmount": "Nhập số tiền của lần phát sinh này để ghi tự động. Khi còn theo số ước tính, bạn xác nhận bằng cách tự ghi."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Chọn tài khoản đích...",
     "transferAmountLabel": "Số tiền chuyển",
     "transferCategoryLabel": "Danh mục (tùy chọn)",
-    "transferCategoryNote": "Tùy chọn: phân loại khoản chuyển này (ví dụ: khoản đóng góp đầu tư định kỳ) để nó xuất hiện trong bảng phân tích danh mục hằng tháng. Khoản này không được tính là thu nhập hay chi phí.",
+    "transferCategoryNote": "Tùy chọn: phân loại khoản chuyển này (ví dụ: khoản đóng góp đầu tư định kỳ). Danh mục chuyển khoản liệt kê khoản chuyển dưới danh mục đó trong bảng phân tích danh mục hằng tháng. Khoản chuyển không được tính là thu nhập hay chi phí.",
     "actionLabel": "Hành động",
     "securityLabel": "Giấy chứng khoán",
     "securityPlaceholder": "Chọn giấy chứng khoán...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Tự động đăng khi đến hạn",
     "tagsLabel": "Thẻ",
     "tagsPlaceholder": "Chọn thẻ...",
+    "paymentWebsiteLabel": "Trang web thanh toán",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Tạo thẻ mới...",
     "newTagTitle": "Thẻ mới",
     "noPriceHistory": "Chưa có lịch sử giá cho chứng khoán này. Nhập giá thủ công.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "Tên là bắt buộc",
-    "dueDateRequired": "Ngày đến hạn là bắt buộc"
+    "dueDateRequired": "Ngày đến hạn là bắt buộc",
+    "paymentWebsiteInvalid": "Nhập địa chỉ web, ví dụ example.com"
   },
   "estimate": {
     "thePayee": "người nhận này",

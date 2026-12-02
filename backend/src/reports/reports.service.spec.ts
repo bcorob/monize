@@ -2,6 +2,8 @@ import { DataSource } from "typeorm";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { NotFoundException, BadRequestException } from "@nestjs/common";
+import { createGlobalValidationPipe } from "../common/pipes/global-validation.pipe";
+import { CreateCustomReportDto } from "./dto/create-custom-report.dto";
 import { ReportsService } from "./reports.service";
 import {
   CustomReport,
@@ -9,6 +11,7 @@ import {
   GroupByType,
   MetricType,
   DirectionFilter,
+  ReportCategoryType,
   ReportViewType,
   ReportConfig,
   TableColumn,
@@ -23,6 +26,7 @@ import { ActionHistoryService } from "../action-history/action-history.service";
 import { ReportCurrencyService } from "../built-in-reports/report-currency.service";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { rateIndexOf } from "../test-helpers/report-rate-testing";
+import { FxAggregate } from "../common/fx-aggregate";
 import {
   createScopedDbMocks,
   DataSourceMock,
@@ -42,7 +46,10 @@ describe("ReportsService", () => {
   let userPreferencesRepository: Record<string, jest.Mock>;
   let mockActionHistoryService: Record<string, jest.Mock>;
   let mockCurrencyService: jest.Mocked<
-    Pick<ReportCurrencyService, "getDefaultCurrency" | "buildConverter">
+    Pick<
+      ReportCurrencyService,
+      "getDefaultCurrency" | "buildConverter" | "getReportPlaces"
+    >
   >;
   /** `"FROM->TO"` -> a stored rate, observed on the first day the rows need. */
   let storedRates: Map<string, number>;
@@ -81,7 +88,7 @@ describe("ReportsService", () => {
     description: null,
     icon: null,
     color: "#22c55e",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -173,6 +180,8 @@ describe("ReportsService", () => {
   ) => {
     const qb = {} as Record<string, jest.Mock>;
     qb.leftJoinAndSelect = jest.fn().mockReturnValue(qb);
+    qb.leftJoin = jest.fn().mockReturnValue(qb);
+    qb.addSelect = jest.fn().mockReturnValue(qb);
     qb.where = jest.fn().mockReturnValue(qb);
     qb.andWhere = jest.fn().mockImplementation((arg: any) => {
       // If arg is a Brackets instance, invoke its whereFactory to cover the callback code
@@ -253,6 +262,11 @@ describe("ReportsService", () => {
         .mockImplementation((rows, currency) =>
           realCurrencyService.buildConverter(rows, currency),
         ),
+      getReportPlaces: jest
+        .fn()
+        .mockImplementation((currency) =>
+          realCurrencyService.getReportPlaces(currency),
+        ),
     };
 
     ({ dataSource: scopedDataSource } = createScopedDbMocks([
@@ -311,13 +325,35 @@ describe("ReportsService", () => {
           config: expect.objectContaining({
             metric: MetricType.TOTAL_AMOUNT,
             includeTransfers: false,
-            direction: DirectionFilter.EXPENSES_ONLY,
+            direction: DirectionFilter.BOTH,
+            categoryType: ReportCategoryType.EXPENSE,
           }),
           filters: {},
         }),
       );
       expect(reportsRepository.save).toHaveBeenCalled();
       expect(result).toBeDefined();
+    });
+
+    it("applies the default report configuration to an explicit JSON null", async () => {
+      const dto: CreateCustomReportDto =
+        await createGlobalValidationPipe().transform(
+          { name: "Legacy report", config: null },
+          { type: "body", metatype: CreateCustomReportDto },
+        );
+      await service.create("user-1", dto);
+
+      expect(reportsRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupBy: GroupByType.CATEGORY,
+          config: {
+            metric: MetricType.TOTAL_AMOUNT,
+            includeTransfers: false,
+            direction: DirectionFilter.BOTH,
+            categoryType: ReportCategoryType.EXPENSE,
+          },
+        }),
+      );
     });
 
     it("creates a report with provided config values", async () => {
@@ -343,7 +379,8 @@ describe("ReportsService", () => {
           config: {
             metric: MetricType.COUNT,
             includeTransfers: true,
-            direction: DirectionFilter.INCOME_ONLY,
+            direction: DirectionFilter.BOTH,
+            categoryType: ReportCategoryType.INCOME,
             customStartDate: "2025-01-01",
             customEndDate: "2025-06-30",
             tableColumns: [TableColumn.LABEL, TableColumn.VALUE],
@@ -472,7 +509,16 @@ describe("ReportsService", () => {
 
       const result = await service.findAll("user-1");
 
-      expect(result).toEqual(reports);
+      expect(result).toEqual(
+        reports.map((report) => ({
+          ...report,
+          config: {
+            ...report.config,
+            direction: DirectionFilter.BOTH,
+            categoryType: ReportCategoryType.EXPENSE,
+          },
+        })),
+      );
       expect(reportsRepository.find).toHaveBeenCalledWith({
         where: { userId: "user-1" },
         order: { sortOrder: "ASC", createdAt: "DESC" },
@@ -494,7 +540,14 @@ describe("ReportsService", () => {
 
       const result = await service.findOne("user-1", "report-1");
 
-      expect(result).toEqual(mockReport);
+      expect(result).toEqual({
+        ...mockReport,
+        config: {
+          ...mockReport.config,
+          direction: DirectionFilter.BOTH,
+          categoryType: ReportCategoryType.EXPENSE,
+        },
+      });
       expect(reportsRepository.findOne).toHaveBeenCalledWith({
         where: { id: "report-1", userId: "user-1" },
       });
@@ -577,7 +630,9 @@ describe("ReportsService", () => {
 
       expect(result.config.metric).toBe(MetricType.AVERAGE);
       // Existing config values should be preserved via spread
-      expect(result.config.direction).toBe(DirectionFilter.EXPENSES_ONLY);
+      expect(result.config.direction).toBe(DirectionFilter.BOTH);
+      expect(result.config.categoryType).toBe(ReportCategoryType.EXPENSE);
+      expect(result.config.tableColumns).toEqual([TableColumn.LABEL]);
     });
 
     it("replaces filters when provided", async () => {
@@ -762,6 +817,7 @@ describe("ReportsService", () => {
       const result = await service.execute("user-1", "report-1");
 
       expect(result.reportId).toBe("report-1");
+      expect(result).toHaveProperty("signedTotal", true);
       expect(result.name).toBe("Monthly Expenses");
       expect(result.data).toEqual([]);
       expect(result.summary).toEqual({
@@ -769,6 +825,7 @@ describe("ReportsService", () => {
         knownTotal: 0,
         count: 0,
         average: 0,
+        provisionalCount: 0,
       });
     });
 
@@ -860,9 +917,9 @@ describe("ReportsService", () => {
         expect(result.data).toHaveLength(1);
         expect(result.data[0].id).toBe("total");
         expect(result.data[0].label).toBe("Total");
-        expect(result.data[0].value).toBe(80); // abs(-50) + abs(-30)
+        expect(result.data[0].value).toBe(-80); // -50 + -30
         expect(result.data[0].count).toBe(2);
-        expect(result.data[0].percentage).toBe(100);
+        expect(result.data[0].percentage).toBeUndefined();
       });
 
       it("returns COUNT metric as transaction count", async () => {
@@ -899,7 +956,7 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data[0].value).toBe(50); // (60+40)/2
+        expect(result.data[0].value).toBe(-50); // (-60 - 40) / 2
       });
 
       it("returns individual transaction rows with NONE metric", async () => {
@@ -930,7 +987,7 @@ describe("ReportsService", () => {
         expect(result.data).toHaveLength(2);
         expect(result.data[0].id).toBe("tx-1");
         expect(result.data[0].label).toBe("Store A");
-        expect(result.data[0].value).toBe(50);
+        expect(result.data[0].value).toBe(-50);
         expect(result.data[0].payee).toBe("Store A");
         expect(result.data[0].description).toBe("Desc A");
         expect(result.data[1].id).toBe("tx-2");
@@ -973,10 +1030,10 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(2);
-        expect(result.data[0].value).toBe(60);
+        expect(result.data[0].value).toBe(-60);
         expect(result.data[0].memo).toBe("Food");
         expect(result.data[0].category).toBe("Groceries");
-        expect(result.data[1].value).toBe(40);
+        expect(result.data[1].value).toBe(-40);
         expect(result.data[1].memo).toBe("Cleaning supplies");
       });
 
@@ -1016,6 +1073,8 @@ describe("ReportsService", () => {
           1000, -300, 30, -60, 500,
         ]);
         expect(result.summary.total).toBe(1170);
+        // A signed row is no share of the net.
+        expect(result.data.every((d) => d.percentage === undefined)).toBe(true);
       });
 
       it("nets both legs of an in-scope transfer to zero in a BOTH list", async () => {
@@ -1056,7 +1115,7 @@ describe("ReportsService", () => {
         expect(result.summary.total).toBe(0);
       });
 
-      it("still lists magnitudes when the list has one direction", async () => {
+      it("preserves outgoing signs and computes shares of the outgoing total", async () => {
         const transactions = [
           createMockTransaction({ id: "tx-1", amount: -300 }),
           createMockTransaction({
@@ -1076,8 +1135,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data.map((d) => d.value)).toEqual([300, 100]);
-        expect(result.summary.total).toBe(400);
+        expect(result.data.map((d) => d.value)).toEqual([-300, -100]);
+        expect(result.data.map((d) => d.percentage)).toEqual([75, 25]);
+        expect(result.summary.total).toBe(-400);
       });
 
       it("renders category as 'Parent: Child' for subcategories on individual transactions", async () => {
@@ -1142,6 +1202,48 @@ describe("ReportsService", () => {
         expect(result.data[2].category).toBe("Food: Fast Food");
       });
 
+      it("lists each row's tags, merging a split line's own tags with its parent's", async () => {
+        const vacation = { id: "tag-1", name: "Vacation", color: "#111111" };
+        const dining = { id: "tag-2", name: "Dining", color: "#222222" };
+        const transactions = [
+          createMockTransaction({
+            id: "tx-1",
+            amount: -25,
+            tags: [vacation],
+          } as never),
+          createMockTransaction({ id: "tx-2", amount: -10 }),
+          createMockTransaction({
+            id: "tx-3",
+            amount: -100,
+            tags: [vacation],
+            isSplit: true,
+            splits: [
+              {
+                id: "split-1",
+                transactionId: "tx-3",
+                amount: -60,
+                memo: "Dinner",
+                tags: [dining],
+              } as never,
+            ],
+          } as never),
+        ];
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.NONE,
+            config: { ...defaultConfig, metric: MetricType.NONE },
+          },
+          transactions,
+        );
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.data).toHaveLength(3);
+        expect(result.data[0].tags).toBe("Vacation");
+        expect(result.data[1].tags).toBeUndefined();
+        expect(result.data[2].tags).toBe("Vacation, Dining");
+      });
+
       it("handles split transactions with TOTAL_AMOUNT metric by summing split amounts", async () => {
         const transactions = [
           createMockTransaction({
@@ -1162,7 +1264,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(1);
-        expect(result.data[0].value).toBe(100); // -(-60 + -40)
+        expect(result.data[0].value).toBe(-100); // -60 + -40
         // A transaction counts once per group (audit A26-M33); the two lines
         // are one unit when the report is not grouped by category.
         expect(result.data[0].count).toBe(1);
@@ -1205,13 +1307,13 @@ describe("ReportsService", () => {
 
         expect(result.data).toHaveLength(2);
         // Sorted descending by value
-        expect(result.data[0].label).toBe("Groceries");
-        expect(result.data[0].value).toBe(80);
-        expect(result.data[0].color).toBe("#22c55e");
-        expect(result.data[0].count).toBe(2);
-        expect(result.data[1].label).toBe("Dining");
-        expect(result.data[1].value).toBe(20);
-        expect(result.data[1].count).toBe(1);
+        expect(result.data[1].label).toBe("Groceries");
+        expect(result.data[1].value).toBe(-80);
+        expect(result.data[1].color).toBe("#22c55e");
+        expect(result.data[1].count).toBe(2);
+        expect(result.data[0].label).toBe("Dining");
+        expect(result.data[0].value).toBe(-20);
+        expect(result.data[0].count).toBe(1);
       });
 
       it("labels uncategorized transactions", async () => {
@@ -1265,8 +1367,8 @@ describe("ReportsService", () => {
         expect(result.data).toHaveLength(2);
         const groceries = result.data.find((d) => d.label === "Groceries");
         const dining = result.data.find((d) => d.label === "Dining");
-        expect(groceries!.value).toBe(60);
-        expect(dining!.value).toBe(40);
+        expect(groceries!.value).toBe(-60);
+        expect(dining!.value).toBe(-40);
       });
 
       it("labels subcategories with their parent in 'Parent: Child' format", async () => {
@@ -1313,7 +1415,7 @@ describe("ReportsService", () => {
         );
       });
 
-      it("calculates percentages for category aggregation", async () => {
+      it("returns signed category averages without shares", async () => {
         const transactions = [
           createMockTransaction({
             id: "tx-1",
@@ -1333,7 +1435,7 @@ describe("ReportsService", () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.CATEGORY,
-            config: { ...defaultConfig, metric: MetricType.TOTAL_AMOUNT },
+            config: { ...defaultConfig, metric: MetricType.AVERAGE },
           },
           transactions,
         );
@@ -1343,8 +1445,10 @@ describe("ReportsService", () => {
 
         const groceries = result.data.find((d) => d.label === "Groceries");
         const dining = result.data.find((d) => d.label === "Dining");
-        expect(groceries!.percentage).toBe(75);
-        expect(dining!.percentage).toBe(25);
+        expect(groceries).toMatchObject({ value: -75, count: 1 });
+        expect(dining).toMatchObject({ value: -25, count: 1 });
+        expect(groceries!.percentage).toBeUndefined();
+        expect(dining!.percentage).toBeUndefined();
       });
 
       it("fetches categories only when groupBy is CATEGORY", async () => {
@@ -1400,35 +1504,89 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(2);
-        expect(result.data[0].label).toBe("Walmart");
-        expect(result.data[0].value).toBe(80);
-        expect(result.data[1].label).toBe("Target");
-        expect(result.data[1].value).toBe(20);
+        expect(result.data[1].label).toBe("Walmart");
+        expect(result.data[1].value).toBe(-80);
+        expect(result.data[0].label).toBe("Target");
+        expect(result.data[0].value).toBe(-20);
       });
 
-      it("labels unknown payees from payeeName field", async () => {
-        const transactions = [
-          createMockTransaction({
-            id: "tx-1",
-            payeeId: null,
-            payeeName: "Cash Payment",
-            amount: -25,
-          }),
-        ];
+      it("reports each free-text payee with its own signed total", async () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.PAYEE,
             config: { ...defaultConfig, metric: MetricType.TOTAL_AMOUNT },
           },
-          transactions,
+          [
+            createMockTransaction({
+              id: "a",
+              payeeId: null,
+              payeeName: "Shop A",
+              amount: -25,
+            }),
+            createMockTransaction({
+              id: "b",
+              payeeId: null,
+              payeeName: "Shop B",
+              amount: -10,
+            }),
+          ],
         );
-        payeesRepository.find.mockResolvedValue([]);
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data).toHaveLength(1);
-        expect(result.data[0].id).toBe("unknown");
-        expect(result.data[0].label).toBe("Cash Payment");
+        expect(result.data).toMatchObject([
+          { label: "Shop B", value: -10 },
+          { label: "Shop A", value: -25 },
+        ]);
+        expect(result.summary.total).toBe(-35);
+      });
+
+      it("combines matching free-text names separately from linked and unnamed payees", async () => {
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.PAYEE,
+            config: { ...defaultConfig, metric: MetricType.TOTAL_AMOUNT },
+          },
+          [
+            createMockTransaction({
+              id: "a",
+              payeeId: null,
+              payeeName: "unknown",
+              amount: -25,
+            }),
+            createMockTransaction({
+              id: "b",
+              payeeId: null,
+              payeeName: "unknown",
+              amount: -10,
+            }),
+            createMockTransaction({
+              id: "c",
+              payeeId: "payee-1",
+              payeeName: "unknown",
+              amount: -7,
+            }),
+            createMockTransaction({
+              id: "d",
+              payeeId: null,
+              payeeName: "",
+              amount: -3,
+            }),
+          ],
+        );
+        payeesRepository.find.mockResolvedValue([
+          { ...mockPayee, name: "unknown" },
+        ]);
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.data).toMatchObject([
+          { id: "unknown", label: "Unknown", value: -3 },
+          { id: "payee-1", label: "unknown", value: -7 },
+          { label: "unknown", value: -35, count: 2 },
+        ]);
+        expect(new Set(result.data.map((row) => row.id)).size).toBe(3);
+        expect(result.summary.total).toBe(-45);
       });
 
       it("labels completely unknown payees as Unknown", async () => {
@@ -1502,10 +1660,10 @@ describe("ReportsService", () => {
         // Sorted by date key ascending
         expect(result.data[0].id).toBe("2025-01");
         expect(result.data[0].label).toBe("Jan 2025");
-        expect(result.data[0].value).toBe(80);
+        expect(result.data[0].value).toBe(-80);
         expect(result.data[1].id).toBe("2025-02");
         expect(result.data[1].label).toBe("Feb 2025");
-        expect(result.data[1].value).toBe(20);
+        expect(result.data[1].value).toBe(-20);
       });
 
       it("aggregates by YEAR", async () => {
@@ -1533,9 +1691,9 @@ describe("ReportsService", () => {
 
         expect(result.data).toHaveLength(2);
         expect(result.data[0].id).toBe("2024");
-        expect(result.data[0].value).toBe(100);
+        expect(result.data[0].value).toBe(-100);
         expect(result.data[1].id).toBe("2025");
-        expect(result.data[1].value).toBe(50);
+        expect(result.data[1].value).toBe(-50);
       });
 
       it("aggregates by DAY", async () => {
@@ -1567,9 +1725,9 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(2);
-        expect(result.data[0].value).toBe(80);
+        expect(result.data[0].value).toBe(-80);
         expect(result.data[0].count).toBe(2);
-        expect(result.data[1].value).toBe(20);
+        expect(result.data[1].value).toBe(-20);
         expect(result.data[1].count).toBe(1);
       });
 
@@ -1598,7 +1756,7 @@ describe("ReportsService", () => {
 
         // Both should be in the same week
         expect(result.data).toHaveLength(1);
-        expect(result.data[0].value).toBe(80);
+        expect(result.data[0].value).toBe(-80);
         expect(result.data[0].label).toMatch(/^Week of /);
       });
     });
@@ -1638,7 +1796,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data[0].value).toBeGreaterThanOrEqual(
-          result.data[1].value,
+          result.data[1].value!,
         );
       });
 
@@ -1713,7 +1871,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data[0].value).toBeGreaterThanOrEqual(
-          result.data[1].value,
+          result.data[1].value!,
         );
       });
 
@@ -1827,9 +1985,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.summary.total).toBe(100);
+        expect(result.summary.total).toBe(-100);
         expect(result.summary.count).toBe(2);
-        expect(result.summary.average).toBe(50);
+        expect(result.summary.average).toBe(-50);
       });
 
       it("summarises the average metric over every row, not the sum of group averages", async () => {
@@ -1869,9 +2027,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        // Group means are 20 and 100 (sum 120); the mean of the four rows is 40.
-        expect(result.summary.total).toBe(40);
-        expect(result.summary.average).toBe(40);
+        // The four postings average −40 across two groups of different sizes.
+        expect(result.summary.total).toBe(-40);
+        expect(result.summary.average).toBe(-40);
         expect(result.summary.count).toBe(4);
       });
 
@@ -1893,7 +2051,7 @@ describe("ReportsService", () => {
         expect(result.truncated).toBe(true);
         expect(result.summary.total).toBeNull();
         expect(result.summary.average).toBeNull();
-        expect(result.summary.knownTotal).toBe(50000);
+        expect(result.summary.knownTotal).toBe(-50000);
       });
 
       // A both-direction list reads in date order (discussion #1978); within
@@ -1938,7 +2096,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.truncated).toBe(false);
-        expect(result.summary.total).toBe(5);
+        expect(result.summary.total).toBe(-5);
       });
 
       it("returns zero summary when no data", async () => {
@@ -1954,6 +2112,7 @@ describe("ReportsService", () => {
           knownTotal: 0,
           count: 0,
           average: 0,
+          provisionalCount: 0,
         });
       });
     });
@@ -2001,10 +2160,10 @@ describe("ReportsService", () => {
 
           expect(result.data).toHaveLength(1);
           expect(result.data[0].label).toBe("Groceries");
-          expect(result.data[0].value).toBe(290);
+          expect(result.data[0].value).toBe(-290);
           expect(result.data[0].count).toBe(2);
-          expect(result.summary.total).toBe(290);
-          expect(result.summary.knownTotal).toBe(290);
+          expect(result.summary.total).toBe(-290);
+          expect(result.summary.knownTotal).toBe(-290);
           expect(result.currency).toBe("CAD");
           expect(result.missingCurrencies).toEqual([]);
           expect(result.excludedCount).toBe(0);
@@ -2016,14 +2175,14 @@ describe("ReportsService", () => {
 
           const result = await run(GroupByType.CATEGORY, groceries);
 
-          expect(result.summary.total).toBeCloseTo(290, 2);
+          expect(result.summary.total).toBeCloseTo(-290, 2);
         });
 
         it("converts with no grouping", async () => {
           const result = await run(GroupByType.NONE, groceries);
 
-          expect(result.data[0].value).toBe(290);
-          expect(result.summary.total).toBe(290);
+          expect(result.data[0].value).toBe(-290);
+          expect(result.summary.total).toBe(-290);
         });
 
         it("converts each row of the no-aggregation listing", async () => {
@@ -2033,8 +2192,12 @@ describe("ReportsService", () => {
             MetricType.NONE,
           );
 
-          expect(result.data.map((d) => d.value).sort()).toEqual([200, 90]);
-          expect(result.summary.total).toBe(290);
+          expect(
+            result.data
+              .map((d) => d.value)
+              .sort((a, b) => Number(a) - Number(b)),
+          ).toEqual([-200, -90]);
+          expect(result.summary.total).toBe(-290);
         });
 
         it("lists each row's own amount in its account's currency beside the converted value", async () => {
@@ -2046,13 +2209,13 @@ describe("ReportsService", () => {
 
           const byId = new Map(result.data.map((d) => [d.id, d]));
           expect(byId.get("tx-1")).toMatchObject({
-            value: 200,
-            accountAmount: 200,
+            value: -200,
+            accountAmount: -200,
             accountCurrency: "CAD",
           });
           expect(byId.get("tx-2")).toMatchObject({
-            value: 90,
-            accountAmount: 10000,
+            value: -90,
+            accountAmount: -10000,
             accountCurrency: "JPY",
           });
         });
@@ -2115,8 +2278,8 @@ describe("ReportsService", () => {
               d.accountCurrency,
             ]),
           ).toEqual([
-            ["Rice", 6000, "JPY"],
-            ["Tea", 4000, "JPY"],
+            ["Rice", -6000, "JPY"],
+            ["Tea", -4000, "JPY"],
           ]);
         });
 
@@ -2142,10 +2305,10 @@ describe("ReportsService", () => {
           const result = await service.execute("user-1", "report-1");
 
           expect(result.data.map((d) => d.id)).toEqual([
-            "c-small",
             "c-big",
-            "j-small",
+            "c-small",
             "j-big",
+            "j-small",
           ]);
         });
 
@@ -2167,10 +2330,10 @@ describe("ReportsService", () => {
 
             const byId = new Map(result.data.map((d) => [d.id, d]));
             expect(byId.get("tx-eur")).toMatchObject({
-              value: 150,
-              accountAmount: 150,
+              value: -150,
+              accountAmount: -150,
               accountCurrency: "CAD",
-              originalAmount: 100,
+              originalAmount: -100,
               originalCurrency: "EUR",
             });
             expect(byId.get("tx-cad")).not.toHaveProperty("originalAmount");
@@ -2267,8 +2430,8 @@ describe("ReportsService", () => {
 
             expect(result.data.map((d) => d.id)).toEqual([
               "plain",
-              "eur-small",
               "eur-big",
+              "eur-small",
               "usd-big",
             ]);
           });
@@ -2277,8 +2440,8 @@ describe("ReportsService", () => {
         it("converts by payee", async () => {
           const result = await run(GroupByType.PAYEE, groceries);
 
-          expect(result.data[0].value).toBe(290);
-          expect(result.summary.total).toBe(290);
+          expect(result.data[0].value).toBe(-290);
+          expect(result.summary.total).toBe(-290);
         });
 
         it("converts by tag", async () => {
@@ -2288,16 +2451,16 @@ describe("ReportsService", () => {
             groceries.map((t) => ({ ...t, tags: [tag] }) as Transaction),
           );
 
-          expect(result.data[0].value).toBe(290);
-          expect(result.summary.total).toBe(290);
+          expect(result.data[0].value).toBe(-290);
+          expect(result.summary.total).toBe(-290);
         });
 
         it("converts by month", async () => {
           const result = await run(GroupByType.MONTH, groceries);
 
           expect(result.data).toHaveLength(1);
-          expect(result.data[0].value).toBe(290);
-          expect(result.summary.total).toBe(290);
+          expect(result.data[0].value).toBe(-290);
+          expect(result.summary.total).toBe(-290);
         });
 
         it("averages converted amounts", async () => {
@@ -2307,7 +2470,7 @@ describe("ReportsService", () => {
             MetricType.AVERAGE,
           );
 
-          expect(result.data[0].value).toBe(145);
+          expect(result.data[0].value).toBe(-145);
         });
 
         it("converts the lines of a split transaction", async () => {
@@ -2319,7 +2482,425 @@ describe("ReportsService", () => {
           });
           const result = await run(GroupByType.CATEGORY, [split]);
 
-          expect(result.summary.total).toBe(90);
+          expect(result.summary.total).toBe(-90);
+        });
+      });
+
+      describe("rounded once, after the rows are summed (issue #2360)", () => {
+        const receipt = (id: string, transactionDate: string) =>
+          createMockTransaction({
+            id,
+            amount: 100.01,
+            currencyCode: "EUR",
+            transactionDate,
+          });
+
+        beforeEach(() => {
+          mockCurrencyService.getDefaultCurrency.mockResolvedValue("USD");
+          storedRates.set("EUR->USD", 1.2474);
+        });
+
+        const runIncome = async (transactions: Transaction[]) => {
+          setupExecuteMocks(
+            {
+              groupBy: GroupByType.CATEGORY,
+              config: {
+                ...defaultConfig,
+                direction: DirectionFilter.INCOME_ONLY,
+              },
+            },
+            transactions,
+          );
+          categoriesRepository.find.mockResolvedValue([mockCategory]);
+          return service.execute("user-1", "report-1");
+        };
+
+        it.each([
+          ["one day", "2025-06-15"],
+          ["two days", "2025-06-16"],
+        ])(
+          "totals two 100.01 EUR receipts on %s as Income by Source does, 249.50 USD",
+          async (_label, secondDate) => {
+            // Each converts to 124.752474; rounded one by one they summed to
+            // 249.5050, which showed as 249.51, where Income by Source
+            // converts their 200.02 sum, 249.504948.
+            const result = await runIncome([
+              receipt("tx-1", "2025-06-15"),
+              receipt("tx-2", secondDate),
+            ]);
+
+            expect(result.data).toHaveLength(1);
+            expect(result.data[0].value).toBe(249.5);
+            expect(result.summary.total).toBe(249.5);
+          },
+        );
+      });
+
+      describe("a component's own digits are not rounded away (issue #2414)", () => {
+        // 7.681 EUR at 1.2475589116 is exactly 9.5824999999996 USD, and two
+        // are 19.1649999999992, which reads 19.16. Held at twelve places each
+        // receipt read 9.5825, so the two summed to 19.165 and read 19.17.
+        beforeEach(() => {
+          mockCurrencyService.getDefaultCurrency.mockResolvedValue("USD");
+          storedRates.set("EUR->USD", 1.2475589116);
+        });
+
+        it.each([
+          ["one day", "2025-06-15"],
+          ["two days", "2025-06-16"],
+        ])(
+          "totals two 7.681 EUR receipts on %s at 19.16 USD",
+          async (_label, secondDate) => {
+            setupExecuteMocks(
+              {
+                groupBy: GroupByType.CATEGORY,
+                config: {
+                  ...defaultConfig,
+                  direction: DirectionFilter.INCOME_ONLY,
+                },
+              },
+              [
+                createMockTransaction({
+                  id: "tx-1",
+                  amount: 7.681,
+                  currencyCode: "EUR",
+                  transactionDate: "2025-06-15",
+                }),
+                createMockTransaction({
+                  id: "tx-2",
+                  amount: 7.681,
+                  currencyCode: "EUR",
+                  transactionDate: secondDate,
+                }),
+              ],
+            );
+            categoriesRepository.find.mockResolvedValue([mockCategory]);
+            const result = await service.execute("user-1", "report-1");
+
+            expect(result.data[0].value).toBe(19.16);
+            expect(result.summary.total).toBe(19.16);
+          },
+        );
+      });
+
+      describe("rounded once, whatever the grouping (issues #2384, #2410)", () => {
+        // Two 100.01 EUR receipts at 1.2474 are 124.752474 USD each. A group
+        // that read each cell at four places before adding it, or a headline
+        // that summed the rounded groups, totalled them 249.5050, which showed
+        // as 249.51; their sum reads 249.50. Two 1.00 EUR receipts are 1.2474
+        // each, 1.25 alone: summing the groups' two-place readings would read
+        // 2.50 where their sum reads 2.49.
+        const receipt = (id: string, overrides: Partial<Transaction> = {}) =>
+          createMockTransaction({
+            id,
+            amount: 100.01,
+            currencyCode: "EUR",
+            ...overrides,
+          });
+        const twoReceipts = (amount = 100.01) => [
+          receipt("tx-1", {
+            amount,
+            transactionDate: "2025-06-15",
+            tags: [{ id: "tag-1", name: "Work", color: null }],
+          } as Partial<Transaction>),
+          receipt("tx-2", {
+            amount,
+            transactionDate: "2025-07-15",
+            payeeId: "payee-2",
+            payee: { id: "payee-2", name: "Employer" },
+            payeeName: "Employer",
+            tags: [{ id: "tag-2", name: "Side", color: null }],
+          } as Partial<Transaction>),
+        ];
+
+        beforeEach(() => {
+          mockCurrencyService.getDefaultCurrency.mockResolvedValue("USD");
+          storedRates.set("EUR->USD", 1.2474);
+        });
+
+        const runIncome = async (
+          groupBy: GroupByType,
+          transactions: Transaction[],
+          metric: MetricType = MetricType.TOTAL_AMOUNT,
+        ) => {
+          setupExecuteMocks(
+            {
+              groupBy,
+              config: {
+                ...defaultConfig,
+                metric,
+                direction: DirectionFilter.INCOME_ONLY,
+              },
+            },
+            transactions,
+          );
+          categoriesRepository.find.mockResolvedValue([mockCategory]);
+          return service.execute("user-1", "report-1");
+        };
+
+        it.each([
+          [GroupByType.CATEGORY, 1],
+          [GroupByType.PAYEE, 2],
+          [GroupByType.MONTH, 2],
+          [GroupByType.DAY, 2],
+          [GroupByType.TAG, 2],
+          [GroupByType.NONE, 1],
+        ])(
+          "totals two receipts from two payees in two months once, grouped by %s",
+          async (groupBy, rows) => {
+            const result = await runIncome(groupBy, twoReceipts());
+            const small = await runIncome(groupBy, twoReceipts(1));
+
+            expect(result.data).toHaveLength(rows);
+            expect(result.summary.total).toBe(249.5);
+            expect(small.summary.total).toBe(2.49);
+          },
+        );
+
+        it("totals the transaction list from its unrounded rows", async () => {
+          const result = await runIncome(
+            GroupByType.NONE,
+            twoReceipts(),
+            MetricType.NONE,
+          );
+          const small = await runIncome(
+            GroupByType.NONE,
+            twoReceipts(1),
+            MetricType.NONE,
+          );
+
+          expect(result.data).toHaveLength(2);
+          expect(result.summary.total).toBe(249.5);
+          // Each row reads 1.25; the headline is their sum's single
+          // rounding, 2.49, not the 2.50 the rows add to (rule 4).
+          expect(small.data.map((d) => d.value)).toEqual([1.25, 1.25]);
+          expect(small.summary.total).toBe(2.49);
+          // Each row's share is divided from the unrounded amounts: 50%, not
+          // 1.25 / 2.49 = 50.2%, which would add to 100.4% (issue #2413).
+          expect(small.data.map((d) => d.percentage)).toEqual([50, 50]);
+        });
+
+        it("reads a 2.50498 figure as 2.50, in the headline and the transaction list (issue #2410)", async () => {
+          // 1.00 EUR at 2.50498 is 2.50498 USD. The list sent the value
+          // unrounded and the headline at 2.5050, which showed as 2.51.
+          storedRates.set("EUR->USD", 2.50498);
+          const one = [receipt("tx-1", { amount: 1 })];
+          const listed = await runIncome(
+            GroupByType.NONE,
+            one,
+            MetricType.NONE,
+          );
+          const grouped = await runIncome(GroupByType.CATEGORY, one);
+
+          expect(listed.data[0].value).toBe(2.5);
+          expect(listed.summary.total).toBe(2.5);
+          expect(grouped.data[0].value).toBe(2.5);
+          expect(grouped.summary.total).toBe(2.5);
+        });
+
+        it("reads whole yen for a JPY reader", async () => {
+          mockCurrencyService.getDefaultCurrency.mockResolvedValue("JPY");
+          storedRates.set("EUR->JPY", 162.3456);
+          const result = await runIncome(GroupByType.PAYEE, twoReceipts(1));
+
+          // 162.3456 each, 162 alone; 324.6912 together reads 325.
+          expect(result.currency).toBe("JPY");
+          expect(result.data.map((d) => d.value)).toEqual([162, 162]);
+          expect(result.summary.total).toBe(325);
+        });
+
+        it("averages before it rounds", async () => {
+          // 100.01 and 100.03 EUR are 249.529896 USD, a mean of 124.764948,
+          // which reads 124.76. Halving the two-place sum (249.53) would read
+          // 124.77; halving the four-place one (249.5299) read 124.7650.
+          const result = await runIncome(
+            GroupByType.CATEGORY,
+            [
+              receipt("tx-1"),
+              receipt("tx-2", {
+                amount: 100.03,
+                transactionDate: "2025-06-16",
+              }),
+            ],
+            MetricType.AVERAGE,
+          );
+
+          expect(result.data[0].value).toBe(124.76);
+          expect(result.summary.total).toBe(124.76);
+          expect(result.summary.average).toBe(124.76);
+        });
+
+        it("calculates shares from unrounded values for a metric with shares", async () => {
+          const result = await runIncome(
+            GroupByType.PAYEE,
+            [
+              receipt("tx-1"),
+              receipt("tx-2", {
+                amount: 300.03,
+                payeeId: "payee-2",
+                payee: { id: "payee-2", name: "Employer" },
+                payeeName: "Employer",
+              } as Partial<Transaction>),
+            ],
+            MetricType.BUDGET_VARIANCE,
+          );
+
+          // 300.03 of 400.04 EUR is three quarters exactly. Read from the
+          // four-place groups (374.2574 of 499.0099) it was 74.99998.
+          expect(result.data.map((d) => d.percentage)).toEqual([75, 25]);
+        });
+
+        it("keeps a category whose income nets under a cent", async () => {
+          // -100.00 EUR at 1.2 and +100.00 EUR at 1.2000003 net 0.00003 USD:
+          // money in, though it reads 0.00. Judged on its reading it read as
+          // nothing and the category left the report.
+          const rates: Record<string, number> = {
+            "2025-06-05": 1.2,
+            "2025-06-20": 1.2000003,
+          };
+          mockCurrencyService.buildConverter.mockImplementation(
+            async (_rows, currency) => (amount, basis) =>
+              basis.currency_code === currency
+                ? amount
+                : amount * rates[basis.tx_date!],
+          );
+          const result = await runIncome(GroupByType.CATEGORY, [
+            receipt("tx-1", { amount: -100, transactionDate: "2025-06-05" }),
+            receipt("tx-2", { amount: 100, transactionDate: "2025-06-20" }),
+          ]);
+
+          expect(result.data).toHaveLength(1);
+          expect(result.data[0].value).toBe(0);
+          expect(result.data[0].count).toBe(2);
+          expect(result.summary.total).toBe(0);
+        });
+
+        it("totals generated ledgers the same under every grouping, as one FxAggregate over the rows", async () => {
+          // Income in three currencies at a rate per date carried to ten
+          // places, amounts from a cent to ten million. Every row is income,
+          // so no grouping changes what nets (rule 4): the headline must be
+          // the single rounding of every converted row, under every grouping.
+          // The reference is worked out apart from the accumulator too, in
+          // exact decimals: each amount times its rate as integers at
+          // fourteen places, summed, rounded half away from zero at two
+          // (issue #2414), and each category's share is that exact ratio.
+          const decimalUnits = (value: number, places: number): bigint =>
+            BigInt(value.toFixed(places).replace(".", ""));
+          const readAt2 = (units: bigint): number => {
+            const unit = 10n ** 12n;
+            const magnitude = units < 0n ? -units : units;
+            const quotient = magnitude / unit;
+            const rounded =
+              (magnitude - quotient * unit) * 2n >= unit
+                ? quotient + 1n
+                : quotient;
+            return Number(units < 0n ? -rounded : rounded) / 100;
+          };
+          let seed = 2384;
+          const random = () => {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            return seed / 2147483648;
+          };
+          const pick = <T>(items: readonly T[]): T =>
+            items[Math.floor(random() * items.length)];
+          const groupings: Array<[GroupByType, MetricType]> = [
+            [GroupByType.CATEGORY, MetricType.TOTAL_AMOUNT],
+            [GroupByType.PAYEE, MetricType.TOTAL_AMOUNT],
+            [GroupByType.MONTH, MetricType.TOTAL_AMOUNT],
+            [GroupByType.DAY, MetricType.TOTAL_AMOUNT],
+            [GroupByType.TAG, MetricType.TOTAL_AMOUNT],
+            [GroupByType.NONE, MetricType.TOTAL_AMOUNT],
+            [GroupByType.NONE, MetricType.NONE],
+          ];
+          for (let ledger = 0; ledger < 60; ledger++) {
+            const rates = new Map<string, number>();
+            const rateOf = (currency: string, date: string): number => {
+              const key = `${currency}:${date}`;
+              if (!rates.has(key)) {
+                rates.set(key, Number((0.5 + random()).toFixed(10)));
+              }
+              return rates.get(key)!;
+            };
+            const transactions = Array.from(
+              { length: 2 + Math.floor(random() * 10) },
+              (_, i) => {
+                const payee = pick(["payee-1", "payee-2", "payee-3"]);
+                const day = String(1 + Math.floor(random() * 28)).padStart(
+                  2,
+                  "0",
+                );
+                return createMockTransaction({
+                  id: `tx-${i}`,
+                  amount: Number(
+                    (random() * 10 ** Math.floor(random() * 8) + 0.01).toFixed(
+                      pick([2, 4]),
+                    ),
+                  ),
+                  currencyCode: pick(["USD", "EUR", "GBP"]),
+                  transactionDate: `2025-0${6 + Math.floor(random() * 3)}-${day}`,
+                  payeeId: payee,
+                  payee: { id: payee, name: payee },
+                  payeeName: payee,
+                  categoryId: pick(["cat-1", "cat-2", "cat-3"]),
+                  tags: [
+                    { id: pick(["tag-1", "tag-2"]), name: "T", color: null },
+                  ],
+                } as Partial<Transaction>);
+              },
+            );
+            const converted = (tx: Transaction): number =>
+              tx.currencyCode === "USD"
+                ? Number(tx.amount)
+                : Number(tx.amount) *
+                  rateOf(tx.currencyCode, tx.transactionDate);
+            const expected = new FxAggregate();
+            for (const tx of transactions) expected.addConverted(converted(tx));
+            // Amount at four places times rate at ten: units at fourteen.
+            const exactUnits = (tx: Transaction): bigint =>
+              decimalUnits(Number(tx.amount), 4) *
+              (tx.currencyCode === "USD"
+                ? 10n ** 10n
+                : decimalUnits(
+                    rateOf(tx.currencyCode, tx.transactionDate),
+                    10,
+                  ));
+            const exactTotal = transactions.reduce(
+              (sum, tx) => sum + exactUnits(tx),
+              0n,
+            );
+            expect(expected.knownSubtotalAt(2)).toBe(readAt2(exactTotal));
+            mockCurrencyService.buildConverter.mockImplementation(
+              async (_rows, currency) => (amount, basis) =>
+                basis.currency_code === currency
+                  ? amount
+                  : amount * rateOf(basis.currency_code, basis.tx_date!),
+            );
+
+            for (const [groupBy, metric] of groupings) {
+              const result = await runIncome(groupBy, transactions, metric);
+              expect({
+                ledger,
+                groupBy,
+                metric,
+                total: result.summary.total,
+              }).toEqual({
+                ledger,
+                groupBy,
+                metric,
+                total: expected.knownSubtotalAt(2),
+              });
+              if (groupBy === GroupByType.CATEGORY) {
+                // Each signed category is rounded once from its exact amount.
+                for (const row of result.data) {
+                  const categoryUnits = transactions
+                    .filter((tx) => tx.categoryId === row.id)
+                    .reduce((sum, tx) => sum + exactUnits(tx), 0n);
+                  expect(row.value).toBe(readAt2(categoryUnits));
+                  expect(row.percentage).toBeUndefined();
+                }
+              }
+            }
+          }
         });
       });
 
@@ -2328,9 +2909,9 @@ describe("ReportsService", () => {
           const result = await run(GroupByType.CATEGORY, groceries);
 
           expect(result.data).toHaveLength(1);
-          expect(result.data[0].value).toBe(200);
+          expect(result.data[0].value).toBe(-200);
           expect(result.summary.total).toBeNull();
-          expect(result.summary.knownTotal).toBe(200);
+          expect(result.summary.knownTotal).toBe(-200);
           expect(result.missingCurrencies).toEqual(["JPY"]);
           expect(result.excludedCount).toBe(1);
           expect(result.currency).toBe("CAD");
@@ -2339,29 +2920,102 @@ describe("ReportsService", () => {
         it("withholds the total with no grouping", async () => {
           const result = await run(GroupByType.NONE, groceries);
 
-          expect(result.data[0].value).toBe(200);
+          expect(result.data[0].value).toBe(-200);
           expect(result.data[0].count).toBe(1);
           expect(result.summary.total).toBeNull();
-          expect(result.summary.knownTotal).toBe(200);
+          expect(result.summary.knownTotal).toBe(-200);
         });
 
-        it("leaves the unconverted row out of the listing", async () => {
+        it("keeps the unconverted row listed under its own amount, with no value (issue #2342)", async () => {
           const result = await run(
             GroupByType.NONE,
             groceries,
             MetricType.NONE,
           );
 
-          expect(result.data).toHaveLength(1);
-          expect(result.data[0].value).toBe(200);
+          expect(result.data).toHaveLength(2);
+          expect(
+            result.data.map((d) => [
+              d.id,
+              d.value,
+              d.accountAmount,
+              d.accountCurrency,
+            ]),
+          ).toEqual([
+            ["tx-1", -200, -200, "CAD"],
+            ["tx-2", null, -10000, "JPY"],
+          ]);
+          // Listed, but in no sum: the total is withheld beside the part
+          // that converted.
           expect(result.summary.total).toBeNull();
+          expect(result.summary.knownTotal).toBe(-200);
+          expect(result.summary.average).toBeNull();
+          expect(result.summary.count).toBe(2);
+          expect(result.missingCurrencies).toEqual(["JPY"]);
           expect(result.excludedCount).toBe(1);
         });
+
+        it("keeps an unconverted split line listed with no value", async () => {
+          const split = jpy("tx-3", -10000, {
+            isSplit: true,
+            splits: [
+              { id: "s1", amount: -6000, categoryId: "cat-1", tags: [] },
+              { id: "s2", amount: -4000, categoryId: "cat-1", tags: [] },
+            ],
+          });
+          const result = await run(
+            GroupByType.NONE,
+            [cad("tx-1", -200), split],
+            MetricType.NONE,
+          );
+
+          expect(
+            result.data.map((d) => [d.id, d.value, d.accountAmount]),
+          ).toEqual([
+            ["tx-1", -200, -200],
+            ["tx-3", null, -6000],
+            ["tx-3", null, -4000],
+          ]);
+          // A share is of what converted; a row with no rate has none.
+          expect(result.data.map((d) => d.percentage)).toEqual([
+            100,
+            undefined,
+            undefined,
+          ]);
+          expect(result.summary.knownTotal).toBe(-200);
+          expect(result.excludedCount).toBe(2);
+        });
+
+        it.each([SortDirection.ASC, SortDirection.DESC])(
+          "sorts an unconverted row after every converted one by amount (%s)",
+          async (sortDirection) => {
+            setupExecuteMocks(
+              {
+                groupBy: GroupByType.NONE,
+                config: {
+                  ...defaultConfig,
+                  metric: MetricType.NONE,
+                  sortBy: TableColumn.VALUE,
+                  sortDirection,
+                },
+              },
+              [jpy("tx-2", -10000), cad("tx-1", -200), cad("tx-3", -50)],
+            );
+
+            const result = await service.execute("user-1", "report-1");
+
+            expect(result.data.map((d) => d.id)).toEqual(
+              sortDirection === SortDirection.ASC
+                ? ["tx-1", "tx-3", "tx-2"]
+                : ["tx-3", "tx-1", "tx-2"],
+            );
+          },
+        );
 
         it("withholds the total by payee", async () => {
           const result = await run(GroupByType.PAYEE, groceries);
 
-          expect(result.data[0].value).toBe(200);
+          expect(result.data[0].value).toBe(-200);
           expect(result.summary.total).toBeNull();
           expect(result.missingCurrencies).toEqual(["JPY"]);
         });
@@ -2384,9 +3038,9 @@ describe("ReportsService", () => {
         it("withholds the total by month", async () => {
           const result = await run(GroupByType.MONTH, groceries);
 
-          expect(result.data[0].value).toBe(200);
+          expect(result.data[0].value).toBe(-200);
           expect(result.summary.total).toBeNull();
-          expect(result.summary.knownTotal).toBe(200);
+          expect(result.summary.knownTotal).toBe(-200);
         });
 
         it("counts every row for the count metric", async () => {
@@ -2403,7 +3057,7 @@ describe("ReportsService", () => {
         it("leaves a group's currency part out whole when one of its days has no rate (issue #2130)", async () => {
           // The rate is observed on 2025-01-10, so the refund struck in December
           // is past FX_MAX_RATE_AGE_DAYS and has none. Keeping the January debit
-          // alone would read 290: a debit in, its refund out.
+          // alone would read -290: a debit in, its refund out.
           storedRates.set("JPY->CAD", 0.009);
           const result = await run(GroupByType.CATEGORY, [
             cad("tx-1", -200),
@@ -2412,10 +3066,10 @@ describe("ReportsService", () => {
           ]);
 
           expect(result.data).toHaveLength(1);
-          expect(result.data[0].value).toBe(200);
+          expect(result.data[0].value).toBe(-200);
           expect(result.data[0].count).toBe(1);
           expect(result.summary.total).toBeNull();
-          expect(result.summary.knownTotal).toBe(200);
+          expect(result.summary.knownTotal).toBe(-200);
           expect(result.missingCurrencies).toEqual(["JPY"]);
           // The refund with no rate, and the debit that left with it.
           expect(result.excludedCount).toBe(2);
@@ -2427,7 +3081,7 @@ describe("ReportsService", () => {
             jpy("tx-2", 0),
           ]);
 
-          expect(result.summary.total).toBe(200);
+          expect(result.summary.total).toBe(-200);
           expect(result.excludedCount).toBe(0);
         });
       });
@@ -2455,7 +3109,7 @@ describe("ReportsService", () => {
 
         const result = await run(GroupByType.CATEGORY, [settled]);
 
-        expect(result.summary.total).toBe(100);
+        expect(result.summary.total).toBe(-100);
       });
 
       it("loads the rate history from the earliest foreign row's date (issue #2106)", async () => {
@@ -2479,7 +3133,7 @@ describe("ReportsService", () => {
       it("needs no rate for the reporting currency itself", async () => {
         const result = await run(GroupByType.CATEGORY, [cad("tx-1", -200)]);
 
-        expect(result.summary.total).toBe(200);
+        expect(result.summary.total).toBe(-200);
       });
 
       it("resolves the currency and rates once per execution", async () => {
@@ -2607,13 +3261,13 @@ describe("ReportsService", () => {
           [outLeg()],
           {
             metric: MetricType.TOTAL_AMOUNT,
-            direction: DirectionFilter.EXPENSES_ONLY,
+            direction: DirectionFilter.OUTGOING,
           },
           GroupByType.MONTH,
         );
 
-        expect(result.data.map((d) => d.value)).toEqual([90]);
-        expect(result.summary.total).toBe(90);
+        expect(result.data.map((d) => d.value)).toEqual([-90]);
+        expect(result.summary.total).toBe(-90);
       });
 
       it("nets both legs of an in-scope pair to zero", async () => {
@@ -2625,7 +3279,7 @@ describe("ReportsService", () => {
           ["tx-out", -90],
           ["tx-in", 90],
         ]);
-        expect(result.data.reduce((sum, d) => sum + d.value, 0)).toBe(0);
+        expect(result.data.reduce((sum, d) => sum + d.value!, 0)).toBe(0);
       });
 
       it("answers the posted amounts when they disagree with the stored rate", async () => {
@@ -2659,7 +3313,10 @@ describe("ReportsService", () => {
       it("records the gap when neither the counterpart nor a rate answers", async () => {
         const result = await run("EUR", [outLeg({ linkedTransaction: null })]);
 
-        expect(result.data).toEqual([]);
+        expect(result.data.map((d) => [d.value, d.accountAmount])).toEqual([
+          [null, -100],
+        ]);
+        expect(result.summary.total).toBeNull();
         expect(result.missingCurrencies).toEqual(["USD"]);
         expect(result.excludedCount).toBe(1);
       });
@@ -2680,6 +3337,195 @@ describe("ReportsService", () => {
         ]);
 
         expect(result.data[0].value).toBe(-80);
+      });
+
+      describe("while the incoming leg is pending the EUR file's import (issue #2338)", () => {
+        // The USD file's import wrote a +100 EUR estimate, flagged
+        // provisional, until the EUR account's own file says what arrived.
+        const pendingIn = {
+          id: "tx-in",
+          amount: 100,
+          currencyCode: "EUR",
+          exchangeRate: 1,
+          isSplit: false,
+          linkedTransactionId: "tx-out",
+          description: null,
+          amountIsProvisional: true,
+          account: { id: "acc-eur", name: "Euro Savings" },
+        } as never;
+
+        it("converts the outgoing leg at the market rate, not the placeholder", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [
+            outLeg({ linkedTransaction: pendingIn }),
+          ]);
+
+          expect(result.data.map((d) => [d.id, d.value])).toEqual([
+            ["tx-out", -80],
+          ]);
+          expect(result.missingCurrencies).toEqual([]);
+          expect(mockCurrencyService.buildConverter).toHaveBeenCalledWith(
+            [expect.objectContaining({ currency_code: "USD" })],
+            "EUR",
+          );
+        });
+
+        it("reports the conversion missing when no rate is on file", async () => {
+          const result = await run("EUR", [
+            outLeg({ linkedTransaction: pendingIn }),
+          ]);
+
+          // Listed under its own amount, with no converted value (issue #2342).
+          expect(result.data.map((d) => [d.value, d.accountAmount])).toEqual([
+            [null, -100],
+          ]);
+          expect(result.summary.total).toBeNull();
+          expect(result.missingCurrencies).toEqual(["USD"]);
+          expect(result.excludedCount).toBe(1);
+        });
+
+        it("converts at the posted amounts once the import confirmed what arrived", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [
+            outLeg({
+              linkedTransaction: {
+                ...(pendingIn as object),
+                amount: 90,
+                amountIsProvisional: false,
+              } as never,
+            }),
+          ]);
+
+          expect(result.data[0].value).toBe(-90);
+        });
+
+        it("reads a confirmed counterpart whose description still carries the old note", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [
+            outLeg({
+              linkedTransaction: {
+                ...(pendingIn as object),
+                amount: 90,
+                description:
+                  "⚠️ PENDING IMPORT: Amount may need adjustment when importing the other account.",
+                amountIsProvisional: false,
+              } as never,
+            }),
+          ]);
+
+          // The column is the only signal (design P4).
+          expect(result.data[0].value).toBe(-90);
+        });
+      });
+
+      describe("provisionalCount (provisional-amounts design section 7)", () => {
+        // 100 USD sent on a day whose stored rate is 0.80 EUR per USD; the USD
+        // file's import estimated the EUR leg at +80 and flagged it.
+        const pendingIn = {
+          id: "tx-in",
+          amount: 80,
+          currencyCode: "EUR",
+          exchangeRate: 1,
+          isSplit: false,
+          linkedTransactionId: "tx-out",
+          amountIsProvisional: true,
+          account: { id: "acc-eur", name: "Euro Savings" },
+        } as never;
+        const estimatedIn = (extra: Partial<Transaction> = {}) =>
+          inLeg({ amount: 80, amountIsProvisional: true, ...extra });
+
+        it("counts the estimate when only the provisional side is in the report", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [estimatedIn()]);
+
+          expect(result.data.map((d) => [d.id, d.value])).toEqual([
+            ["tx-in", 80],
+          ]);
+          expect(result.provisionalCount).toBe(1);
+          expect(result.summary.provisionalCount).toBe(1);
+          expect(result.summary.total).toBe(80);
+        });
+
+        it("nets both sides to zero and still counts the estimate", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [
+            outLeg({ linkedTransaction: pendingIn }),
+            estimatedIn(),
+          ]);
+
+          expect(result.data.map((d) => [d.id, d.value])).toEqual([
+            ["tx-out", -80],
+            ["tx-in", 80],
+          ]);
+          expect(result.summary.total).toBe(0);
+          expect(result.provisionalCount).toBe(1);
+        });
+
+        it("counts nothing when only the confirmed side is in the report", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run("EUR", [
+            outLeg({ linkedTransaction: pendingIn }),
+          ]);
+
+          expect(result.data[0].value).toBe(-80);
+          expect(result.provisionalCount).toBe(0);
+          expect(result.summary.provisionalCount).toBe(0);
+        });
+
+        it("counts nothing once the amount is confirmed", async () => {
+          const result = await run("EUR", [
+            inLeg({ amount: 90, amountIsProvisional: false }),
+          ]);
+
+          expect(result.provisionalCount).toBe(0);
+        });
+
+        it("counts an estimate a grouped total sums, once", async () => {
+          storedRates.set("USD->EUR", 0.8);
+
+          const result = await run(
+            "EUR",
+            [estimatedIn()],
+            {
+              metric: MetricType.TOTAL_AMOUNT,
+              direction: DirectionFilter.INCOME_ONLY,
+            },
+            GroupByType.MONTH,
+          );
+
+          expect(result.summary.total).toBe(80);
+          expect(result.provisionalCount).toBe(1);
+        });
+
+        it("counts nothing under the count metric, which sums no amount", async () => {
+          const result = await run(
+            "EUR",
+            [estimatedIn()],
+            { metric: MetricType.COUNT },
+            GroupByType.MONTH,
+          );
+
+          expect(result.summary.total).toBe(1);
+          expect(result.provisionalCount).toBe(0);
+        });
+
+        it("counts nothing for an estimate with no rate into the reporting currency", async () => {
+          // Reported in CAD, the EUR estimate converts at nothing: it is in no
+          // figure, so no figure holds it (design section 8).
+          const result = await run("CAD", [
+            estimatedIn({ linkedTransaction: null }),
+          ]);
+
+          expect(result.data.map((d) => d.value)).toEqual([null]);
+          expect(result.missingCurrencies).toEqual(["EUR"]);
+          expect(result.provisionalCount).toBe(0);
+        });
       });
 
       it("takes the market rate when neither leg is in the reporting currency", async () => {
@@ -2754,7 +3600,7 @@ describe("ReportsService", () => {
         expect(result.data[0].value).toBe(100);
       });
 
-      it("hydrates the counterpart's side regardless of the report's filters", async () => {
+      it("reads the counterpart's side regardless of the report's filters, selecting only what the conversion reads", async () => {
         const { qb } = setupExecuteMocks(
           {
             groupBy: GroupByType.NONE,
@@ -2766,16 +3612,42 @@ describe("ReportsService", () => {
 
         await service.execute("user-1", "report-1");
 
-        expect(qb.leftJoinAndSelect).toHaveBeenCalledWith(
+        expect(qb.leftJoin).toHaveBeenCalledWith(
           "linkedTransaction.splits",
           "linkedSplits",
           "linkedSplits.linkedTransactionId = transaction.id",
         );
-        expect(qb.leftJoinAndSelect).toHaveBeenCalledWith(
+        expect(qb.leftJoin).toHaveBeenCalledWith(
           "splits.linkedTransaction",
           "splitLinkedTransaction",
           "splitLinkedTransaction.userId = transaction.userId",
         );
+        // Not hydrated whole: on a query that multiplies tags by splits by
+        // split tags, a full transaction per joined row is never read.
+        expect(qb.leftJoinAndSelect).not.toHaveBeenCalledWith(
+          "linkedTransaction.splits",
+          expect.anything(),
+          expect.anything(),
+        );
+        expect(qb.leftJoinAndSelect).not.toHaveBeenCalledWith(
+          "splits.linkedTransaction",
+          expect.anything(),
+          expect.anything(),
+        );
+        // Exactly the columns transferCounterpartOf reads, plus the keys.
+        expect(qb.addSelect).toHaveBeenCalledWith([
+          "linkedSplits.id",
+          "linkedSplits.amount",
+          "linkedSplits.linkedTransactionId",
+          "linkedSplits.transferAccountId",
+        ]);
+        expect(qb.addSelect).toHaveBeenCalledWith([
+          "splitLinkedTransaction.id",
+          "splitLinkedTransaction.amount",
+          "splitLinkedTransaction.currencyCode",
+          "splitLinkedTransaction.linkedTransactionId",
+          "splitLinkedTransaction.amountIsProvisional",
+        ]);
       });
     });
 
@@ -2799,21 +3671,26 @@ describe("ReportsService", () => {
       ];
 
       it("nets a refund within its category for EXPENSES_ONLY (A26-S16-05)", async () => {
-        setupExecuteMocks(
+        const { qb } = setupExecuteMocks(
           { groupBy: GroupByType.CATEGORY, config: { ...defaultConfig } },
-          refundRows(),
+          refundRows().filter((tx) => tx.categoryId === "cat-1"),
         );
 
         const result = await service.execute("user-1", "report-1");
 
-        // Salary is income: it is not a row of an expense report, and it does
-        // not cancel anything in Groceries.
+        // PostgreSQL returns just the expense postings to the aggregator.
+        expect(qb.andWhere).toHaveBeenCalledWith(
+          expect.stringContaining(
+            "splitCategory.categoryType ELSE category.categoryType",
+          ),
+          { reportCategoryType: "expense" },
+        );
         expect(result.data).toEqual([
-          expect.objectContaining({ id: "cat-1", value: 70, count: 2 }),
+          expect.objectContaining({ id: "cat-1", value: -70, count: 2 }),
         ]);
       });
 
-      it("reports the magnitude of each category's net for BOTH", async () => {
+      it("reports each signed category and the signed net for Both / Total Amount", async () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.CATEGORY,
@@ -2824,30 +3701,263 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data.find((d) => d.id === "cat-1")?.value).toBe(70);
+        expect(result.data.find((d) => d.id === "cat-1")?.value).toBe(-70);
         expect(result.data.find((d) => d.id === "cat-salary")?.value).toBe(
           5000,
         );
+        expect(result.summary.total).toBe(4930);
+        expect(result.signedTotal).toBe(true);
+        expect(result.data.every((row) => row.percentage === undefined)).toBe(
+          true,
+        );
+      });
+
+      it("identifies a signed total even when the ledger selection is empty", async () => {
+        setupExecuteMocks({
+          groupBy: GroupByType.NONE,
+          config: { ...defaultConfig, direction: DirectionFilter.BOTH },
+        });
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.signedTotal).toBe(true);
+        expect(result.data).toEqual([]);
+        expect(result.summary.total).toBe(0);
+      });
+
+      it.each(Object.values(GroupByType))(
+        "keeps the same signed headline when grouped by %s",
+        async (groupBy) => {
+          const rows = refundRows();
+          for (const input of [rows, [...rows].reverse()]) {
+            setupExecuteMocks(
+              {
+                groupBy,
+                config: { ...defaultConfig, direction: DirectionFilter.BOTH },
+              },
+              input,
+            );
+
+            const result = await service.execute("user-1", "report-1");
+
+            expect(result.summary).toMatchObject({
+              total: 4930,
+              knownTotal: 4930,
+              count: 3,
+            });
+          }
+        },
+      );
+
+      it("counts overlapping tags once in the signed headline, including distinct split amounts", async () => {
+        const common = { id: "common", name: "Common" };
+        const trip = { id: "trip", name: "Trip" };
+        const split = createMockTransaction({
+          id: "purchase",
+          amount: -100,
+          isSplit: true,
+          tags: [common] as Transaction["tags"],
+          splits: [
+            {
+              id: "line-1",
+              amount: -65,
+              categoryId: "cat-1",
+              tags: [common, trip],
+            },
+            { id: "line-2", amount: -35, categoryId: "cat-1", tags: [] },
+          ] as Transaction["splits"],
+        });
+        const refund = createMockTransaction({
+          id: "refund",
+          amount: 30,
+          tags: [trip] as Transaction["tags"],
+        });
+        const config = { ...defaultConfig, direction: DirectionFilter.BOTH };
+        setupExecuteMocks({ groupBy: GroupByType.TAG, config }, [
+          split,
+          refund,
+        ]);
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(
+          result.data.map(({ id, value, count }) => ({ id, value, count })),
+        ).toEqual([
+          { id: "trip", value: -35, count: 2 },
+          { id: "common", value: -100, count: 1 },
+        ]);
+        expect(result.summary).toEqual({
+          provisionalCount: 0,
+          total: -70,
+          knownTotal: -70,
+          count: 2,
+          average: -35,
+        });
+        expect(result.data.every((row) => row.percentage === undefined)).toBe(
+          true,
+        );
+      });
+
+      it.each([SortDirection.ASC, SortDirection.DESC])(
+        "uses the signed monetary value for a saved Percentage sort in %s order",
+        async (sortDirection) => {
+          setupExecuteMocks(
+            {
+              groupBy: GroupByType.CATEGORY,
+              config: {
+                ...defaultConfig,
+                direction: DirectionFilter.BOTH,
+                metric: MetricType.TOTAL_AMOUNT,
+                sortBy: TableColumn.PERCENTAGE,
+                sortDirection,
+              },
+            },
+            refundRows(),
+          );
+          const result = await service.execute("user-1", "report-1");
+          expect(result.data.map((row) => row.value)).toEqual(
+            sortDirection === SortDirection.ASC ? [-70, 5000] : [5000, -70],
+          );
+          expect(result.data.every((row) => row.percentage === undefined)).toBe(
+            true,
+          );
+        },
+      );
+
+      it("rounds the signed tag headline after folding its unique underlying amounts", async () => {
+        storedRates.set("EUR->USD", 1.2474);
+        const tags = [
+          { id: "a", name: "A" },
+          { id: "b", name: "B" },
+        ] as Transaction["tags"];
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.TAG,
+            config: { ...defaultConfig, direction: DirectionFilter.BOTH },
+          },
+          [
+            createMockTransaction({
+              id: "first",
+              amount: -1,
+              currencyCode: "EUR",
+              tags: [tags[0]],
+            }),
+            createMockTransaction({
+              id: "second",
+              amount: -1,
+              currencyCode: "EUR",
+              tags: [tags[1]],
+            }),
+            createMockTransaction({ id: "refund", amount: 1, tags: [] }),
+          ],
+        );
+
+        const result = await service.execute("user-1", "report-1");
+
+        // Rounded rows sum to -1.50. The reference is -2 * 1.2474 + 1 = -1.4948.
+        expect(result.data.map((row) => row.value)).toEqual([1, -1.25, -1.25]);
+        expect(result.summary.total).toBe(-1.49);
+      });
+
+      it("keeps a missing FX rate distinct from a negative known subtotal for overlapping tags", async () => {
+        const tags = [
+          { id: "one", name: "One" },
+          { id: "two", name: "Two" },
+        ] as Transaction["tags"];
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.TAG,
+            config: { ...defaultConfig, direction: DirectionFilter.BOTH },
+          },
+          [
+            createMockTransaction({ id: "known", amount: -100, tags }),
+            createMockTransaction({
+              id: "unknown",
+              amount: 30,
+              currencyCode: "EUR",
+              tags,
+            }),
+          ],
+        );
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.summary).toEqual({
+          provisionalCount: 0,
+          total: null,
+          knownTotal: -100,
+          count: 1,
+          average: null,
+        });
+        expect(result.missingCurrencies).toEqual(["EUR"]);
+        expect(result.excludedCount).toBe(1);
+      });
+
+      it("withholds the same incomplete currency part under each grouping of a signed total", async () => {
+        const tagA = { id: "a", name: "A" };
+        const tagB = { id: "b", name: "B" };
+        storedRates.set("EUR->USD", 1.2);
+        const transactions = [
+          createMockTransaction({ id: "usd", amount: -25 }),
+          createMockTransaction({
+            id: "eur-debit",
+            amount: -20,
+            currencyCode: "EUR",
+            transactionDate: "2025-01-10",
+            tags: [tagA] as Transaction["tags"],
+          }),
+          createMockTransaction({
+            id: "eur-refund",
+            amount: 10,
+            currencyCode: "EUR",
+            transactionDate: "2025-12-20",
+            tags: [tagB] as Transaction["tags"],
+          }),
+        ];
+        for (const groupBy of Object.values(GroupByType)) {
+          setupExecuteMocks(
+            {
+              groupBy,
+              config: { ...defaultConfig, direction: DirectionFilter.BOTH },
+            },
+            transactions,
+          );
+          const result = await service.execute("user-1", "report-1");
+          expect(result.summary).toEqual({
+            provisionalCount: 0,
+            total: null,
+            knownTotal: -25,
+            count: 1,
+            average: null,
+          });
+          expect(result.data.map((row) => row.value)).toEqual([-25]);
+          expect(result.missingCurrencies).toEqual(["EUR"]);
+          expect(result.excludedCount).toBe(2);
+        }
       });
 
       it("nets within each category, never across two, under a month group", async () => {
         setupExecuteMocks(
           { groupBy: GroupByType.MONTH, config: { ...defaultConfig } },
-          refundRows(),
+          refundRows().filter((tx) => tx.categoryId === "cat-1"),
         );
 
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(1);
-        expect(result.data[0].value).toBe(70);
+        expect(result.data[0].value).toBe(-70);
         expect(result.data[0].count).toBe(2);
       });
 
-      it("does not net a transfer pair: each leg is its own cell", async () => {
+      it("retains both transfer legs when their signed total is zero", async () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.NONE,
-            config: { ...defaultConfig, includeTransfers: true },
+            config: {
+              ...defaultConfig,
+              direction: DirectionFilter.BOTH,
+              includeTransfers: true,
+            },
           },
           [
             createMockTransaction({
@@ -2868,7 +3978,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toEqual([
-          expect.objectContaining({ id: "total", value: 200 }),
+          expect.objectContaining({ id: "total", value: 0, count: 2 }),
         ]);
       });
     });
@@ -2889,10 +3999,10 @@ describe("ReportsService", () => {
             (c: unknown[]) => c[0],
           );
           expect(andWhereCalls).not.toContain(
-            "(transaction.isSplit = true OR transaction.amount < 0)",
+            "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END < 0",
           );
           expect(andWhereCalls).not.toContain(
-            "(transaction.isSplit = true OR transaction.amount > 0)",
+            "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END > 0",
           );
         }
       });
@@ -2912,10 +4022,9 @@ describe("ReportsService", () => {
         const andWhereCalls = qb.andWhere.mock.calls.map(
           (c: unknown[]) => c[0],
         );
-        // A split parent's own sign is the sum of its lines, so it passes this
-        // gate and is narrowed per line afterwards (audit F-CUSTOM-DIR-001).
+        // Evaluate each split line against its own sign (audit F-CUSTOM-DIR-001).
         expect(andWhereCalls).toContain(
-          "(transaction.isSplit = true OR transaction.amount < 0)",
+          "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END < 0",
         );
       });
 
@@ -2935,7 +4044,7 @@ describe("ReportsService", () => {
           (c: unknown[]) => c[0],
         );
         expect(andWhereCalls).toContain(
-          "(transaction.isSplit = true OR transaction.amount > 0)",
+          "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END > 0",
         );
       });
 
@@ -2950,10 +4059,10 @@ describe("ReportsService", () => {
           (c: unknown[]) => c[0],
         );
         expect(andWhereCalls).not.toContain(
-          "(transaction.isSplit = true OR transaction.amount > 0)",
+          "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END > 0",
         );
         expect(andWhereCalls).not.toContain(
-          "(transaction.isSplit = true OR transaction.amount < 0)",
+          "CASE WHEN transaction.isSplit THEN splits.amount ELSE transaction.amount END < 0",
         );
       });
 
@@ -3671,13 +4780,12 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        // A26-M33: a zero net is not net spending, so EXPENSES_ONLY drops it;
-        // BOTH keeps every category's magnitude, zero included.
+        // A recorded zero is a known signed amount.
         expect(result.data).toHaveLength(1);
         expect(result.data[0].value).toBe(0);
       });
 
-      it("drops a zero-net row from an expense report (audit A26-M33)", async () => {
+      it("retains a recorded zero in an expense-category report (audit A26-M33)", async () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.NONE,
@@ -3688,7 +4796,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data).toEqual([]);
+        expect(result.data).toEqual([
+          expect.objectContaining({ value: 0, count: 1 }),
+        ]);
       });
 
       it("handles positive amounts (income) with abs value", async () => {
@@ -3720,7 +4830,7 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        // Default case in aggregateData falls through to aggregateNoGrouping
+        // An unknown grouping uses the ungrouped report.
         expect(result.data).toEqual([]);
       });
 
@@ -3803,7 +4913,7 @@ describe("ReportsService", () => {
         expect(result.data[0].label).toBe("Transaction");
       });
 
-      it("rounds metric values to 4 decimal places (storage precision)", async () => {
+      it("rounds metric values once at the reporting currency's places", async () => {
         const transactions = [
           createMockTransaction({ id: "tx-1", amount: -33.33 }),
           createMockTransaction({ id: "tx-2", amount: -33.33 }),
@@ -3819,12 +4929,12 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        // Average of 33.33, 33.33, 33.34 = 33.3333...
-        // Rounded to 4 decimal places (storage precision); display layer trims to 2
-        const value = result.data[0].value;
-        expect(value).toBe(33.3333);
+        // Average of the three debits is -33.3333..., rounded once at USD's
+        // two places (issue #2410): the screen's rounding changes nothing.
+        const value = result.data[0].value!;
+        expect(value).toBe(-33.33);
         const decimals = value.toString().split(".")[1] || "";
-        expect(decimals.length).toBeLessThanOrEqual(4);
+        expect(decimals.length).toBeLessThanOrEqual(2);
       });
 
       it("does not fetch categories or payees when groupBy is NONE", async () => {
@@ -3898,12 +5008,12 @@ describe("ReportsService", () => {
 
         expect(result.data).toHaveLength(2);
         // Sorted descending by value
-        expect(result.data[0].label).toBe("Essentials");
-        expect(result.data[0].value).toBe(80);
-        expect(result.data[0].color).toBe("#ff0000");
-        expect(result.data[0].count).toBe(2);
-        expect(result.data[1].label).toBe("Luxury");
-        expect(result.data[1].value).toBe(20);
+        expect(result.data[1].label).toBe("Essentials");
+        expect(result.data[1].value).toBe(-80);
+        expect(result.data[1].color).toBe("#ff0000");
+        expect(result.data[1].count).toBe(2);
+        expect(result.data[0].label).toBe("Luxury");
+        expect(result.data[0].value).toBe(-20);
       });
 
       it("labels untagged transactions", async () => {
@@ -3970,12 +5080,15 @@ describe("ReportsService", () => {
         expect(luxury!.count).toBe(1);
       });
 
-      it("calculates percentages for tag aggregation", async () => {
+      it("averages each transaction once across overlapping tag groups", async () => {
         const transactions = [
           createMockTransaction({
             id: "tx-1",
             amount: -75,
-            tags: [{ id: "tag-1", name: "A" }] as any,
+            tags: [
+              { id: "tag-1", name: "A" },
+              { id: "tag-2", name: "B" },
+            ] as any,
           }),
           createMockTransaction({
             id: "tx-2",
@@ -3986,7 +5099,7 @@ describe("ReportsService", () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.TAG,
-            config: { ...defaultConfig, metric: MetricType.TOTAL_AMOUNT },
+            config: { ...defaultConfig, metric: MetricType.AVERAGE },
           },
           transactions,
         );
@@ -3995,8 +5108,11 @@ describe("ReportsService", () => {
 
         const tagA = result.data.find((d) => d.label === "A");
         const tagB = result.data.find((d) => d.label === "B");
-        expect(tagA!.percentage).toBe(75);
-        expect(tagB!.percentage).toBe(25);
+        expect(tagA).toMatchObject({ value: -75, count: 1 });
+        expect(tagB).toMatchObject({ value: -50, count: 2 });
+        expect(tagA!.percentage).toBeUndefined();
+        expect(tagB!.percentage).toBeUndefined();
+        expect(result.summary).toMatchObject({ total: -50, count: 2 });
       });
 
       it("handles transactions with no tags array (undefined)", async () => {
@@ -4082,8 +5198,12 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data.find((d) => d.label === "Vacation")!.value).toBe(30);
-        expect(result.data.find((d) => d.label === "Untagged")!.value).toBe(70);
+        expect(result.data.find((d) => d.label === "Vacation")!.value).toBe(
+          -30,
+        );
+        expect(result.data.find((d) => d.label === "Untagged")!.value).toBe(
+          -70,
+        );
       });
 
       it("files every line under the parent's tags as well as its own", async () => {
@@ -4111,7 +5231,7 @@ describe("ReportsService", () => {
         const result = await service.execute("user-1", "report-1");
 
         expect(result.data).toHaveLength(1);
-        expect(result.data[0]).toMatchObject({ label: "Trip", value: 100 });
+        expect(result.data[0]).toMatchObject({ label: "Trip", value: -100 });
       });
     });
 
@@ -4218,6 +5338,52 @@ describe("ReportsService", () => {
           expect(groceries!.budgeted).toBe(expected);
         },
       );
+
+      it("sets the plan against the unrounded actual (issue #2384)", async () => {
+        // 100.01 EUR at 1.2474 is 124.752474 USD; a third of a 100 budget is
+        // 33.3333...; the variance is 91.419141, which reads 91.42, beside an
+        // actual of 124.75 and a plan of 33.33 (rule 4: a variance is rounded
+        // once, so it can sit a cent from actual less plan).
+        mockCurrencyService.getDefaultCurrency.mockResolvedValue("USD");
+        storedRates.set("EUR->USD", 1.2474);
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.CATEGORY,
+            timeframeType: TimeframeType.CUSTOM,
+            config: {
+              ...defaultConfig,
+              metric: MetricType.BUDGET_VARIANCE,
+              customStartDate: "2025-04-01",
+              customEndDate: "2025-04-10",
+            },
+          },
+          [
+            createMockTransaction({
+              id: "tx-1",
+              categoryId: "cat-1",
+              amount: -100.01,
+              currencyCode: "EUR",
+              transactionDate: "2025-04-05",
+            }),
+          ],
+        );
+        categoriesRepository.find.mockResolvedValue([mockCategory]);
+        budgetsService.findAll.mockResolvedValue([
+          { id: "budget-1", isActive: true },
+        ]);
+        budgetsService.findOne.mockResolvedValue({
+          id: "budget-1",
+          currencyCode: "USD",
+          categories: [{ categoryId: "cat-1", amount: 100, isIncome: false }],
+        });
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.data[0].actual).toBe(124.75);
+        expect(result.data[0].budgeted).toBe(33.33);
+        expect(result.data[0].value).toBe(91.42);
+        expect(result.summary.total).toBe(91.42);
+      });
 
       it("falls back to first budget when no active budget exists", async () => {
         const transactions = [
@@ -4395,6 +5561,84 @@ describe("ReportsService", () => {
         });
       };
 
+      it.each([
+        [150, -50, -150],
+        [100, 0, -100],
+        [30, 70, -30],
+      ])(
+        "preserves a refund of %s when comparing actual cost to an expense budget",
+        async (refund, actual, variance) => {
+          setupExecuteMocks(
+            {
+              groupBy: GroupByType.CATEGORY,
+              timeframeType: TimeframeType.LAST_MONTH,
+              config: { ...defaultConfig, metric: MetricType.BUDGET_VARIANCE },
+            },
+            [
+              createMockTransaction({
+                id: "purchase",
+                categoryId: "cat-1",
+                amount: -100,
+              }),
+              createMockTransaction({
+                id: "refund",
+                categoryId: "cat-1",
+                amount: refund,
+              }),
+            ],
+          );
+          categoriesRepository.find.mockResolvedValue([mockCategory]);
+          budgetOf([{ categoryId: "cat-1", amount: 100, isIncome: false }]);
+          const result = await service.execute("user-1", "report-1");
+          expect(result.data).toEqual([
+            expect.objectContaining({
+              id: "cat-1",
+              actual,
+              budgeted: 100,
+              value: variance,
+            }),
+          ]);
+          expect(result.summary.total).toBe(variance);
+        },
+      );
+
+      it("withholds percentage shares when one expense category has a net credit", async () => {
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.CATEGORY,
+            timeframeType: TimeframeType.LAST_MONTH,
+            config: { ...defaultConfig, metric: MetricType.BUDGET_VARIANCE },
+          },
+          [
+            createMockTransaction({
+              id: "refund",
+              categoryId: "cat-1",
+              amount: 50,
+            }),
+            createMockTransaction({
+              id: "purchase",
+              categoryId: "cat-2",
+              amount: -100,
+            }),
+          ],
+        );
+        categoriesRepository.find.mockResolvedValue([
+          mockCategory,
+          { ...mockCategory, id: "cat-2" },
+          { ...mockCategory, id: "cat-3" },
+        ]);
+        budgetOf([{ categoryId: "cat-3", amount: 25, isIncome: false }]);
+        const result = await service.execute("user-1", "report-1");
+        expect(
+          result.data
+            .map((row) => row.actual)
+            .sort((a, b) => Number(a) - Number(b)),
+        ).toEqual([-50, 0, 100]);
+        expect(result.data.every((row) => row.percentage === undefined)).toBe(
+          true,
+        );
+      });
+
       it("scales the monthly budget to the months of the report window", async () => {
         setupExecuteMocks(
           {
@@ -4510,6 +5754,37 @@ describe("ReportsService", () => {
         });
       });
 
+      it.each([
+        [DirectionFilter.INCOMING, ReportCategoryType.ALL],
+        [DirectionFilter.BOTH, ReportCategoryType.INCOME],
+        [DirectionFilter.BOTH, ReportCategoryType.UNCATEGORIZED],
+      ])(
+        "excludes unrelated unspent budgets and FX gaps for %s / %s",
+        async (direction, categoryType) => {
+          setupExecuteMocks(
+            {
+              groupBy: GroupByType.CATEGORY,
+              config: {
+                ...defaultConfig,
+                metric: MetricType.BUDGET_VARIANCE,
+                direction,
+                categoryType,
+              },
+            },
+            [],
+          );
+          categoriesRepository.find.mockResolvedValue([mockCategory]);
+          budgetOf(
+            [{ categoryId: "cat-1", amount: 100, isIncome: false }],
+            "JPY",
+          );
+          const result = await service.execute("user-1", "report-1");
+          expect(result.data).toEqual([]);
+          expect(result.missingCurrencies).toEqual([]);
+          expect(result.summary.total).toBe(0);
+        },
+      );
+
       it("converts a foreign-currency budget into the reporting currency", async () => {
         storedRates.set("EUR->USD", 2);
         setupExecuteMocks(
@@ -4536,7 +5811,7 @@ describe("ReportsService", () => {
         expect(groceries!.value).toBe(-20);
       });
 
-      it("leaves a budget with no rate unenriched and withholds the total", async () => {
+      it("withholds an unpriced variance while keeping its actual separate", async () => {
         setupExecuteMocks(
           {
             groupBy: GroupByType.CATEGORY,
@@ -4558,13 +5833,100 @@ describe("ReportsService", () => {
 
         const groceries = result.data.find((d) => d.label === "Groceries");
         expect(groceries!.budgeted).toBeUndefined();
-        expect(groceries!.value).toBe(80);
+        expect(groceries!.actual).toBe(80);
+        expect(groceries!.value).toBeNull();
+        expect(groceries!.incomplete).toBe(true);
+        expect(result.summary.knownTotal).toBe(0);
         expect(result.summary.total).toBeNull();
         expect(result.missingCurrencies).toEqual(["JPY"]);
       });
+
+      it.each([
+        ["JPY", false],
+        ["JPY", true],
+        ["USD", false],
+        ["USD", true],
+      ] as const)(
+        "withholds an unpriced actual with a %s plan and a priced sibling: %s",
+        async (planCurrency, hasPricedSibling) => {
+          const items = [
+            createMockTransaction({
+              id: "foreign",
+              categoryId: "cat-1",
+              currencyCode: "JPY",
+              amount: -800,
+            }),
+          ];
+          if (hasPricedSibling) {
+            items.push(
+              createMockTransaction({
+                id: "local",
+                categoryId: "cat-1",
+                amount: -40,
+              }),
+            );
+          }
+          setupExecuteMocks(
+            {
+              groupBy: GroupByType.CATEGORY,
+              timeframeType: TimeframeType.LAST_MONTH,
+              config: {
+                ...defaultConfig,
+                direction: DirectionFilter.BOTH,
+                metric: MetricType.BUDGET_VARIANCE,
+              },
+            },
+            items,
+          );
+          categoriesRepository.find.mockResolvedValue([mockCategory]);
+          budgetOf(
+            [{ categoryId: "cat-1", amount: 100, isIncome: false }],
+            planCurrency,
+          );
+
+          const result = await service.execute("user-1", "report-1");
+          const row = result.data.find((point) => point.id === "cat-1");
+          expect(row).toMatchObject({ value: null, incomplete: true });
+          expect(row!.actual).toBeUndefined();
+          expect(row!.budgeted).toBe(planCurrency === "USD" ? 100 : undefined);
+          expect(result.summary.total).toBeNull();
+          expect(result.summary.knownTotal).toBe(0);
+        },
+      );
+
+      it("keeps a category with an unpriced plan and no spending in scope", async () => {
+        setupExecuteMocks(
+          {
+            groupBy: GroupByType.CATEGORY,
+            timeframeType: TimeframeType.LAST_MONTH,
+            config: {
+              ...defaultConfig,
+              direction: DirectionFilter.BOTH,
+              metric: MetricType.BUDGET_VARIANCE,
+            },
+          },
+          [],
+        );
+        categoriesRepository.find.mockResolvedValue([mockCategory]);
+        budgetOf([{ categoryId: "cat-1", amount: 50, isIncome: false }], "JPY");
+
+        const result = await service.execute("user-1", "report-1");
+
+        expect(result.data).toContainEqual(
+          expect.objectContaining({
+            id: "cat-1",
+            actual: 0,
+            value: null,
+            incomplete: true,
+            count: 0,
+          }),
+        );
+        expect(result.summary.total).toBeNull();
+        expect(result.summary.knownTotal).toBe(0);
+      });
     });
     describe("additional sorting columns", () => {
-      it("sorts by PERCENTAGE column", async () => {
+      it("sorts a migrated percentage sort by signed value", async () => {
         const transactions = [
           createMockTransaction({
             id: "tx-1",
@@ -4597,8 +5959,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        expect(result.data[0].percentage!).toBeLessThanOrEqual(
-          result.data[1].percentage!,
+        expect(result.data.map((row) => row.value)).toEqual([-80, -20]);
+        expect(result.data.every((row) => row.percentage === undefined)).toBe(
+          true,
         );
       });
 
@@ -4853,7 +6216,7 @@ describe("ReportsService", () => {
 
         expect(result.data).toHaveLength(1);
         expect(result.data[0].label).toBe("Groceries");
-        expect(result.data[0].value).toBe(50);
+        expect(result.data[0].value).toBe(-50);
       });
 
       it("handles BUDGET_VARIANCE metric in calculateMetricValue", async () => {
@@ -4884,9 +6247,9 @@ describe("ReportsService", () => {
 
         const result = await service.execute("user-1", "report-1");
 
-        // Value should be rounded to 4 decimal places (storage precision)
+        // The value is rounded once at USD's two places.
         expect(result.data).toHaveLength(1);
-        expect(result.data[0].value).toBe(75.555);
+        expect(result.data[0].value).toBe(75.56);
       });
     });
 

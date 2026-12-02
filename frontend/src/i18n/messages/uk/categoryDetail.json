@@ -16,7 +16,8 @@
     "switchCategory": "Перейти до іншої категорії",
     "switchPlaceholder": "Фільтр категорій...",
     "switchNoMatches": "Немає відповідних категорій",
-    "since": "Категорія з {date}"
+    "since": "Категорія з {date}",
+    "transferPill": "Переказ"
   },
   "summary": {
     "spentThisYear": "Витрачено цього року",
@@ -29,7 +30,10 @@
     "sinceYear": "З {year}",
     "lastTransaction": "Остання транзакція",
     "convertedNote": "Переведено в {currency}",
-    "partialRatesNote": "Для деяких місяців немає обмінного курсу"
+    "partialRatesNote": "Для деяких місяців немає обмінного курсу",
+    "outgoingThisYear": "Вихідні за цей рік",
+    "incomingThisYear": "Вхідні за цей рік",
+    "netThisYear": "Підсумок за цей рік"
   },
   "topPayees": {
     "title": "Основні одержувачі",
@@ -56,6 +60,8 @@
     "title": "Найближчі заплановані",
     "subtitle": "Рахунки та депозити в цій категорії",
     "empty": "У цій категорії нічого не заплановано",
+    "loadFailed": "Не вдалося завантажити заплановані рахунки.",
+    "categoriesLoadFailed": "Не вдалося завантажити список категорій, тому заплановані рахунки її підкатегорій знайти неможливо.",
     "noPayee": "Без одержувача"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} — {date}",
     "defaultFor": "Категорія за замовчуванням для",
     "defaultForMore": "+ще {count}",
-    "description": "Опис"
+    "description": "Опис",
+    "transfer": "Переказ"
   },
   "tabs": {
     "ariaLabel": "Розділи категорії",
@@ -93,6 +100,7 @@
     "openInRegister": "Відкрити в журналі"
   },
   "subcategoriesTab": {
+    "loadFailed": "Не вдалося завантажити список категорій, тому підкатегорії показати неможливо.",
     "empty": "У цієї категорії немає підкатегорій",
     "name": "Назва",
     "total": "Разом",

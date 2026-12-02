@@ -22,13 +22,13 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 };
 });
 // The selection the mocked range hook reports; a test moves it and re-renders.
-const mockRange = { end: "2025-01-01" };
+const mockRange = { start: "2024-01-01", end: "2025-01-01" };
 const STABLE_RANGE = {
-  start: "2024-01-01",
+  get start() { return mockRange.start; },
   get end() { return mockRange.end; },
 };
-vi.mock("@/hooks/useDateRange", () => ({
-  useDateRange: () => ({
+vi.mock("@/hooks/useReportPeriod", () => ({
+  useReportPeriod: () => ({
     dateRange: "1y",
     setDateRange: vi.fn(),
     startDate: "",
@@ -63,7 +63,8 @@ vi.mock("@/components/ui/ExportDropdown", () => ({
     <div data-testid="export-dropdown">
       <button data-testid="export-pdf" onClick={onExportPdf} data-disabled={String(disabled === true)}>PDF</button>
       {onExportCsv && (
-        <button data-testid="export-csv" onClick={onExportCsv}>CSV</button>
+        // Disabled as the real one is, so a test can wait for the data.
+        <button data-testid="export-csv" onClick={onExportCsv} disabled={disabled === true}>CSV</button>
       )}
     </div>
   ),
@@ -100,7 +101,7 @@ vi.mock("recharts", () => ({
       data-stack-id={stackId}
       onClick={() =>
         onClick?.(
-          { payload: { monthStart: "2024-01-01", monthEnd: "2024-01-31" } },
+          { payload: lastChartData[0] },
           0,
           new MouseEvent("click"),
         )
@@ -174,6 +175,7 @@ describe("IncomeVsExpensesReport", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPush.mockClear();
+    mockRange.start = "2024-01-01";
     mockRange.end = "2025-01-01";
     mockGetAllAccounts.mockResolvedValue([]);
     window.localStorage.clear();
@@ -271,41 +273,44 @@ describe("IncomeVsExpensesReport", () => {
     });
     fireEvent.click(screen.getByTestId("bar-chart"));
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?startDate=2024-01-01&endDate=2024-01-31",
+      "/transactions?accountStatus=all&startDate=2024-01-01&endDate=2024-01-31",
     );
   });
 
-  it("navigates with income categoryType when clicking Income bar", async () => {
+  it.each([
+    ["2025-05-01", "2025-05-14", "2025-05-01", "2025-05-14", 68, 22],
+    ["2025-05-01", "2025-05-31", "2025-05-01", "2025-05-31", -45, -28],
+    ["2025-05-15", "2025-06-14", "2025-05-15", "2025-05-31", -113, -50],
+  ] as const)("keeps both May bars within the report range %s to %s", async (
+    start, end, expectedStart, expectedEnd, income, expenses,
+  ) => {
+    mockGetAllAccounts.mockResolvedValue([{ id: "acct-a", name: "Checking", accountType: "CHEQUING" }]);
+    localStorage.setItem("monize-reports-income-vs-expenses-accounts", JSON.stringify(["acct-a"]));
+    mockRange.start = start;
+    mockRange.end = end;
+    const net = income - expenses;
     mockGetIncomeVsExpenses.mockResolvedValue({
-      data: [{ period: "2024-01", periodStart: "2024-01-01", periodEnd: "2024-01-31", income: 5000, expenses: 3000, net: 2000 }],
-      totals: { income: 5000, expenses: 3000, net: 2000, knownIncome: 5000, knownExpenses: 3000, knownNet: 2000 },
+      data: [{ period: "2025-05", periodStart: "2025-05-01", periodEnd: "2025-05-31", income, expenses, net }],
+      totals: { income, expenses, net, knownIncome: income, knownExpenses: expenses, knownNet: net },
     });
+
     render(<IncomeVsExpensesReport />);
-    await waitFor(() => {
-      expect(screen.getByTestId("bar-Income")).toBeInTheDocument();
-    });
+    await screen.findByTestId("bar-Income");
+    await waitFor(() => expect(mockGetIncomeVsExpenses.mock.lastCall?.[0]).toEqual({
+      startDate: start, endDate: end, accountIds: ["acct-a"],
+    }));
+    expect(lastChartData[0]).toMatchObject({ name: "2025-05", Income: income, Expenses: expenses });
+
     fireEvent.click(screen.getByTestId("bar-Income"));
-    expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?startDate=2024-01-01&endDate=2024-01-31&categoryType=income",
-    );
-  });
-
-  it("navigates with expense categoryType when clicking Expenses bar", async () => {
-    mockGetIncomeVsExpenses.mockResolvedValue({
-      data: [{ period: "2024-01", periodStart: "2024-01-01", periodEnd: "2024-01-31", income: 5000, expenses: 3000, net: 2000 }],
-      totals: { income: 5000, expenses: 3000, net: 2000, knownIncome: 5000, knownExpenses: 3000, knownNet: 2000 },
-    });
-    render(<IncomeVsExpensesReport />);
-    await waitFor(() => {
-      expect(screen.getByTestId("bar-Expenses")).toBeInTheDocument();
-    });
     fireEvent.click(screen.getByTestId("bar-Expenses"));
-    expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?startDate=2024-01-01&endDate=2024-01-31&categoryType=expense",
-    );
+    const filters = `accountIds=acct-a&accountStatus=all&startDate=${expectedStart}&endDate=${expectedEnd}`;
+    expect(mockPush.mock.calls).toEqual([
+      [`/transactions?${filters}&reportSide=income`],
+      [`/transactions?${filters}&reportSide=expense`],
+    ]);
   });
 
-  it("does not include categoryType when clicking Savings bar", async () => {
+  it("does not include reportSide when clicking Savings bar", async () => {
     mockGetIncomeVsExpenses.mockResolvedValue({
       data: [{ period: "2024-01", periodStart: "2024-01-01", periodEnd: "2024-01-31", income: 5000, expenses: 3000, net: 2000 }],
       totals: { income: 5000, expenses: 3000, net: 2000, knownIncome: 5000, knownExpenses: 3000, knownNet: 2000 },
@@ -315,9 +320,9 @@ describe("IncomeVsExpensesReport", () => {
       expect(screen.getByTestId("bar-Savings")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId("bar-Savings"));
-    // Savings bar has no categoryType onClick, so falls through to chart-level click (date only)
+    // Savings bar has no reportSide onClick, so falls through to chart-level click (date only)
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?startDate=2024-01-01&endDate=2024-01-31",
+      "/transactions?accountStatus=all&startDate=2024-01-01&endDate=2024-01-31",
     );
   });
 
@@ -380,7 +385,7 @@ describe("IncomeVsExpensesReport", () => {
     const row = container.querySelector('tbody tr') as HTMLElement;
     expect(row).toHaveAttribute('tabindex', '0');
 
-    const expected = "/transactions?startDate=2024-01-01&endDate=2024-01-31";
+    const expected = "/transactions?accountStatus=all&startDate=2024-01-01&endDate=2024-01-31";
     await act(async () => { fireEvent.keyDown(row, { key: 'Enter' }); });
     expect(mockPush).toHaveBeenCalledWith(expected);
 
@@ -392,6 +397,50 @@ describe("IncomeVsExpensesReport", () => {
     mockPush.mockClear();
     await act(async () => { fireEvent.keyDown(row, { key: 'a' }); });
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  describe("figures from the server, not from whole units (issue #2412)", () => {
+    // Two months of 10.60 income and 0.20 expenses: each side rounds to a
+    // whole unit (11 and 0), so the old savings were 11 a month. The server's
+    // net is 10.40 a month, and its window net, 10.49, is the single rounding
+    // of the exact difference where the two readings 10.51 and 0.01 differ by
+    // 10.50.
+    const response = {
+      data: [
+        { period: "2024-01", periodStart: "2024-01-01", periodEnd: "2024-01-31", income: 10.6, expenses: 0.2, net: 10.4 },
+        { period: "2024-02", periodStart: "2024-02-01", periodEnd: "2024-02-29", income: 10.6, expenses: 0.2, net: 10.4 },
+      ],
+      totals: { income: 10.51, expenses: 0.01, net: 10.49, knownIncome: 10.51, knownExpenses: 0.01, knownNet: 10.49 },
+      currency: "USD",
+      missingCurrencies: [],
+      excludedCount: 0,
+    };
+
+    it("reads the window's savings from the server's net", async () => {
+      mockGetIncomeVsExpenses.mockResolvedValue(response);
+      const { container } = render(<IncomeVsExpensesReport />);
+      await waitFor(() => expect(screen.getByTestId("toggle-table")).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId("toggle-table")); });
+      const savings = Array.from(container.querySelectorAll("tfoot td")).find((td) =>
+        td.textContent?.startsWith("Savings"),
+      );
+      expect(savings?.textContent).toContain("$10");
+      expect(savings?.textContent).not.toContain("$11");
+    });
+
+    it("reads each month's savings from the server's net and writes the server's figures to the CSV", async () => {
+      mockGetIncomeVsExpenses.mockResolvedValue(response);
+      render(<IncomeVsExpensesReport />);
+      // The toolbar renders before the data does; the export is usable only
+      // once the figures are in (it raced the response under CI load).
+      await waitFor(() => expect(screen.getByTestId("export-csv")).toBeEnabled());
+      await act(async () => { fireEvent.click(screen.getByTestId("export-csv")); });
+      const [, , rows] = mockExportToCsv.mock.calls[0];
+      expect(rows.map((r: unknown[]) => r.slice(1, 4))).toEqual([
+        [10.6, 0.2, 10.4],
+        [10.6, 0.2, 10.4],
+      ]);
+    });
   });
 
   it("marks the totals as subtotals when the server left a row out", async () => {
@@ -1130,6 +1179,30 @@ describe("IncomeVsExpensesReport", () => {
         expect(lines).toContain("Tagged outflows: household: $25");
         expect(lines).toContain("Balance: $-65");
         expect(lines).toContain("Balance %: \u2014");
+      });
+
+      it("on: the tooltip keeps a tagged outflow under half a unit (issue #2412)", async () => {
+        // 0.40 rounded to a whole unit read 0, and the tooltip drops a zero
+        // outflow: the period's outflow vanished from it.
+        mockGetIncomeVsExpenses.mockResolvedValue({
+          ...augResponse(0),
+          data: [period("2026-08", "2026-08-01", "2026-08-31", 100, 40)],
+          buckets: [
+            {
+              ...augResponse(0).buckets[0],
+              data: [tagged(period("2026-08", "2026-08-01", "2026-08-31", 100, 40), 0, 0.4)],
+              taggedInflows: 0,
+              taggedOutflows: 0.4,
+            },
+          ],
+        });
+        render(<IncomeVsExpensesReport />);
+        await turnOn();
+        renderTooltipFor(lastChartData[0], ["Income", "Expenses", "Balance", "TaggedInflows", "TaggedOutflows"]);
+
+        const lines = Array.from(document.querySelectorAll("p")).map((p) => p.textContent);
+        expect(lines).toContain("Tagged outflows: household: $0");
+        expect(lastChartData[0]).toMatchObject({ TaggedOutflows: 0.4, Balance: 59.6 });
       });
 
       it("switching the tab to untagged returns to Savings", async () => {

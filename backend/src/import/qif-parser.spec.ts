@@ -1022,14 +1022,15 @@ CR
     });
   });
 
-  describe("parseQif - unparseable date returns as-is", () => {
-    it("returns unparseable date string as-is", () => {
+  describe("parseQif - unparseable date", () => {
+    it("reports an unparseable date instead of importing it", () => {
       const qif = `!Type:Bank
-DJanuary 15, 2026
+DSmarch 15, 2026
 T-50.00
 ^`;
       const result = parseQif(qif);
-      expect(result.transactions[0].date).toBe("January 15, 2026");
+      expect(result.transactions).toHaveLength(0);
+      expect(result.unreadableDateRows?.[0].rawDate).toBe("Smarch 15, 2026");
     });
   });
 
@@ -1845,7 +1846,15 @@ Pvoid where prohibited
       });
     });
 
-    it.each(["XOut", "XIn", "Cash", "WithdrwX", "ContribX"])(
+    it.each([
+      "XOut",
+      "XIn",
+      "Cash",
+      "Withdrw",
+      "Contrib",
+      "WithdrwX",
+      "ContribX",
+    ])(
       "keeps the account as the transfer of a %s row, whose cash the import moves",
       (action) => {
         // The L line precedes N, as Money writes it: the account is settled
@@ -2535,10 +2544,11 @@ describe("parseQif - field edge cases", () => {
     expect(result.accountType).toBe("CHEQUING");
   });
 
-  it("falls back to zero for an unparseable amount", () => {
+  it("reports an unparseable amount instead of importing it as zero", () => {
     const qif = `!Type:Bank\nD01/15/2026\nTnot-a-number\nPStore\n^\n`;
     const result = parseQif(qif, "MM/DD/YYYY");
-    expect(result.transactions[0].amount).toBe(0);
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableAmountRows).toHaveLength(1);
   });
 
   it("leaves cleared and reconciled false for an unrecognised C value", () => {
@@ -2563,16 +2573,18 @@ describe("parseQif - field edge cases", () => {
     expect(result.securities).toHaveLength(0);
   });
 
-  it("treats a StkSplit ratio with a zero denominator as zero quantity", () => {
+  it("reports a StkSplit ratio with a zero denominator", () => {
     const qif = `!Type:Invst\nD01/15/2026\nNStkSplit\nQ2:0\n^\n`;
     const result = parseQif(qif, "MM/DD/YYYY");
-    expect(result.transactions[0].quantity).toBe(0);
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableAmountRows).toHaveLength(1);
   });
 
-  it("treats a non-numeric StkSplit quantity as zero", () => {
+  it("reports a non-numeric StkSplit quantity", () => {
     const qif = `!Type:Invst\nD01/15/2026\nNStkSplit\nQabc\n^\n`;
     const result = parseQif(qif, "MM/DD/YYYY");
-    expect(result.transactions[0].quantity).toBe(0);
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableAmountRows).toHaveLength(1);
   });
 
   it("disambiguates an ISO date format using a later unambiguous day-first date", () => {
@@ -2749,5 +2761,455 @@ describe("parseQifFull - Quicken for Mac transfer files (.qmtf)", () => {
       date: "2026-03-01",
       amount: -812.4,
     });
+  });
+});
+
+describe("unreadable amounts", () => {
+  const record = (...fields: string[]) => [...fields, "^"].join("\n");
+  const bank = (...records: string[]) => ["!Type:Bank", ...records].join("\n");
+
+  it.each([
+    ["Tabc", "abc"],
+    ["T", ""],
+    ["T1,2,3.4.5", "1,2,3.4.5"],
+  ])("reports %s by its line and does not import it", (tLine, raw) => {
+    const result = parseQif(
+      bank(
+        record("D01/02/2026", "T10.00", "PGood"),
+        record("D01/03/2026", tLine, "PBad"),
+      ),
+    );
+    expect(result.transactions).toHaveLength(1);
+    expect(result.unreadableAmountRows).toEqual([
+      { rowNumber: 6, rawAmount: raw, date: "2026-01-03", payee: "Bad" },
+    ]);
+  });
+
+  it("reports a bad U amount and a bad split amount", () => {
+    const result = parseQif(
+      bank(
+        record("D01/02/2026", "Uxyz"),
+        record("D01/03/2026", "T-5.00", "SFood", "$oops", "SFuel", "$-5.00"),
+      ),
+    );
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableAmountRows?.map((r) => r.rowNumber)).toEqual([
+      2, 5,
+    ]);
+  });
+
+  it("reports a bad price and a bad commission in an investment record", () => {
+    const result = parseQif(
+      [
+        "!Type:Invst",
+        record("D01/02/2026", "NBuy", "YACME", "Ixyz", "Q1", "T10.00"),
+        record("D01/03/2026", "NBuy", "YACME", "I10", "Q1", "Oabc", "T10.00"),
+      ].join("\n"),
+    );
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableAmountRows).toHaveLength(2);
+  });
+
+  it("reports an unreadable amount in the multi-account parser", () => {
+    const result = parseQifFull(
+      [
+        "!Account",
+        "NChecking",
+        "TBank",
+        "^",
+        bank(
+          record("D01/02/2026", "T10.00"),
+          record("D01/03/2026", "T1,2,3.4.5"),
+        ),
+      ].join("\n"),
+    );
+    const block = result.accountBlocks[0];
+    expect(block.transactions).toHaveLength(1);
+    expect(block.unreadableAmountRows).toMatchObject([
+      { rowNumber: 9, rawAmount: "1,2,3.4.5", date: "2026-01-03" },
+    ]);
+  });
+
+  describe("names of a dropped record, T and U, account limit", () => {
+    const rec = (...f: string[]) => [...f, "^"].join("\n");
+
+    it("keeps the category, transfer and security of a dropped record out of the lists", () => {
+      const dropped = rec(
+        "D01/02/2026",
+        "Tabc",
+        "NBuy",
+        "YGHOST",
+        "LFood:Snacks",
+      );
+      const droppedTransfer = rec("D01/02/2026", "Tabc", "L[Ghost Acct]");
+      const kept = rec("D01/03/2026", "T5", "LFood:Meals");
+      const single = parseQif(
+        ["!Type:Bank", dropped, droppedTransfer, kept].join("\n"),
+      );
+      expect(single.categories).toEqual(["Food:Meals"]);
+      expect(single.transferAccounts).toEqual([]);
+      expect(single.securities).toEqual([]);
+      const full = parseQifFull(
+        [
+          "!Account",
+          "NAcct",
+          "TBank",
+          "^",
+          "!Type:Bank",
+          dropped,
+          droppedTransfer,
+          kept,
+        ].join("\n"),
+      );
+      expect(full.accountBlocks[0].categories).toEqual(["Food:Meals"]);
+      expect(full.accountBlocks[0].transferAccounts).toEqual([]);
+      expect(full.accountBlocks[0].securities).toEqual([]);
+    });
+
+    it.each([
+      [["T-45.00", "U"]],
+      [["T-45.00", "Uxyz"]],
+      [["Tabc", "U-45.00"]],
+      [["U", "T-45.00"]],
+    ])("treats T and U as one amount: %j reads -45", (lines) => {
+      const body = ["D01/02/2026", ...lines];
+      const single = parseQif(["!Type:Bank", rec(...body)].join("\n"));
+      expect(single.unreadableAmountRows).toBeUndefined();
+      expect(single.transactions[0].amount).toBe(-45);
+      const full = parseQifFull(
+        ["!Account", "NAcct", "TBank", "^", "!Type:Bank", rec(...body)].join(
+          "\n",
+        ),
+      );
+      expect(full.accountBlocks[0].unreadableAmountRows).toBeUndefined();
+      expect(full.accountBlocks[0].transactions[0].amount).toBe(-45);
+    });
+
+    it("still reports a record whose T and U both fail", () => {
+      const result = parseQif(
+        ["!Type:Bank", rec("D01/02/2026", "Tabc", "Uxyz")].join("\n"),
+      );
+      expect(result.unreadableAmountRows).toHaveLength(1);
+    });
+
+    it.each([
+      ["5000.00 CAD", 5000],
+      ["1,000,000 CAD", 1000000],
+      ["1.000.000 EUR", 1000000],
+      ["Fr. 5000", 5000],
+      ["Rs. 5000", 5000],
+      ["S/. 5000", 5000],
+      ["5000 (2 cards)", 5000],
+      ["1,000,000 (CAD)", 1000000],
+      ["1,000,000 kr.", 1000000],
+      ["1,000,000 Canadian", 1000000],
+      ["1.000.000 Euros", 1000000],
+    ])(
+      "reads an account credit limit with a currency code after it: %s",
+      (limit, expected) => {
+        const full = parseQifFull(
+          [
+            "!Account",
+            "NCard",
+            "TCCard",
+            `L${limit}`,
+            "^",
+            "!Type:CCard",
+            rec("D01/02/2026", "T-5"),
+          ].join("\n"),
+        );
+        expect(full.accountBlocks[0].creditLimit).toBe(expected);
+      },
+    );
+  });
+
+  describe("blank T and unreadable Q", () => {
+    const invst = (...fields: string[]) =>
+      ["!Type:Invst", ...fields, "^"].join("\n");
+    const multi = (type: string, ...fields: string[]) =>
+      [
+        "!Account",
+        "NAcct",
+        `T${type}`,
+        "^",
+        `!Type:${type}`,
+        ...fields,
+        "^",
+      ].join("\n");
+
+    it("reads a blank T on an investment record as 0, in both parsers", () => {
+      const fields = ["D01/02/2026", "NStkSplit", "YACME", "Q20", "T"];
+      const single = parseQif(invst(...fields));
+      expect(single.unreadableAmountRows).toBeUndefined();
+      expect(single.transactions[0].amount).toBe(0);
+      const full = parseQifFull(multi("Invst", ...fields));
+      expect(full.accountBlocks[0].unreadableAmountRows).toBeUndefined();
+      expect(full.accountBlocks[0].transactions[0].amount).toBe(0);
+    });
+
+    it("still reports a blank T on a cash record, in both parsers", () => {
+      const fields = ["D01/02/2026", "N1001", "T"];
+      expect(
+        parseQif(["!Type:Bank", ...fields, "^"].join("\n"))
+          .unreadableAmountRows,
+      ).toHaveLength(1);
+      expect(
+        parseQifFull(multi("Bank", ...fields)).accountBlocks[0]
+          .unreadableAmountRows,
+      ).toHaveLength(1);
+    });
+
+    it("reports a Q that is not a quantity, in both parsers", () => {
+      const fields = ["D01/02/2026", "NBuy", "YACME", "Qlots", "T10.00"];
+      const single = parseQif(invst(...fields));
+      expect(single.transactions).toHaveLength(0);
+      expect(single.unreadableAmountRows?.[0].rawAmount).toBe("lots");
+      const full = parseQifFull(multi("Invst", ...fields));
+      expect(full.accountBlocks[0].transactions).toHaveLength(0);
+      expect(full.accountBlocks[0].unreadableAmountRows).toHaveLength(1);
+    });
+
+    it("reports a StkSplit ratio that is no number and keeps a blank Q", () => {
+      const bad = parseQif(invst("D01/02/2026", "NStkSplit", "Qabc"));
+      expect(bad.unreadableAmountRows).toHaveLength(1);
+      const blank = parseQif(invst("D01/02/2026", "NBuy", "YACME", "Q", "T5"));
+      expect(blank.unreadableAmountRows).toBeUndefined();
+      expect(blank.transactions[0].quantity).toBe(0);
+    });
+  });
+
+  it.each([
+    ["T-1 000,00 zł", -1000],
+    ["T-500₽", -500],
+    ["T100 kr", 100],
+    ["T12.34 CAD", 12.34],
+    ["T1 250,00 Kč", 1250],
+    ["T₹500", 500],
+    ["T¥1,000", 1000],
+    ["TPLN -5.5", -5.5],
+  ])("reads a currency marker beside the number: %s", (tLine, amount) => {
+    const result = parseQif(
+      ["!Type:Bank", "D01/02/2026", tLine, "^"].join("\n"),
+    );
+    expect(result.unreadableAmountRows).toBeUndefined();
+    expect(result.transactions[0].amount).toBe(amount);
+  });
+
+  it.each(["Tabc", "T1,2,3.4.5", "T12abc34", "T12.34-", "T(12.34)"])(
+    "still reports %s",
+    (tLine) => {
+      const result = parseQif(
+        ["!Type:Bank", "D01/02/2026", tLine, "^"].join("\n"),
+      );
+      expect(result.transactions).toHaveLength(0);
+      expect(result.unreadableAmountRows).toHaveLength(1);
+    },
+  );
+
+  it("flags a dropped transfer record for the importer", () => {
+    const result = parseQif(
+      [
+        "!Type:Bank",
+        "D01/02/2026",
+        "Tabc",
+        "L[Savings]",
+        "^",
+        "D01/03/2026",
+        "Txyz",
+        "LFood",
+        "^",
+      ].join("\n"),
+    );
+    expect(result.unreadableAmountRows?.map((r) => r.isTransfer)).toEqual([
+      true,
+      undefined,
+    ]);
+  });
+
+  it.each([
+    ["T1,234.56", 1234.56],
+    ["T-1234.5", -1234.5],
+    ["T0.00", 0],
+    ["T1.234,56", 1234.56],
+    ["T-18,36", -18.36],
+    ["T$ 12.50", 12.5],
+  ])("still reads %s", (tLine, amount) => {
+    const result = parseQif(bank(record("D01/02/2026", tLine)));
+    expect(result.unreadableAmountRows).toBeUndefined();
+    expect(result.transactions[0].amount).toBe(amount);
+  });
+});
+
+describe("unreadable dates", () => {
+  const record = (...fields: string[]) => [...fields, "^"].join("\n");
+  const bank = (...records: string[]) => ["!Type:Bank", ...records].join("\n");
+
+  it.each([
+    ["D13/45/2026", "13/45/2026"],
+    ["D02/30/2026", "02/30/2026"],
+    ["Dgarbage", "garbage"],
+    ["D", ""],
+  ])("reports %s by its line and does not import it", (dLine, raw) => {
+    const result = parseQif(
+      bank(
+        record("D01/02/2026", "T10.00", "PGood"),
+        record(dLine, "T-5.00", "PBad"),
+      ),
+    );
+    expect(result.transactions).toHaveLength(1);
+    expect(result.transactions[0].date).toBe("2026-01-02");
+    expect(result.unreadableDateRows).toEqual([
+      { rowNumber: 6, rawDate: raw, amount: -5, payee: "Bad" },
+    ]);
+  });
+
+  it("reports a record at the end of the file with no closing caret", () => {
+    const result = parseQif(
+      [bank(record("D01/02/2026", "T1.00")), "D31/02/2026", "T2.00"].join("\n"),
+    );
+    expect(result.transactions).toHaveLength(1);
+    expect(result.unreadableDateRows).toHaveLength(1);
+  });
+
+  it("reads a day above 12 under the format the file's other dates show", () => {
+    const result = parseQif(
+      bank(record("D25/12/2026", "T1.00"), record("D01/02/2026", "T1.00")),
+    );
+    expect(result.unreadableDateRows).toBeUndefined();
+    expect(result.transactions.map((t) => t.date)).toEqual([
+      "2026-12-25",
+      "2026-02-01",
+    ]);
+  });
+
+  it("reads a dotted DD.MM.YYYY date once the file's order is DD/MM", () => {
+    const result = parseQif(
+      bank(record("D25.12.2023", "T1.00"), record("D05.01.2024", "T2.00")),
+    );
+    expect(result.unreadableDateRows).toBeUndefined();
+    expect(result.detectedDateFormat).toBe("DD/MM/YYYY");
+    expect(result.transactions.map((t) => t.date)).toEqual([
+      "2023-12-25",
+      "2024-01-05",
+    ]);
+  });
+
+  it("reads a compact YYYYMMDD date", () => {
+    const result = parseQif(bank(record("D20240105", "T1.00")));
+    expect(result.unreadableDateRows).toBeUndefined();
+    expect(result.transactions[0].date).toBe("2024-01-05");
+  });
+
+  it("reports a three-digit year instead of building a malformed date", () => {
+    const result = parseQif(bank(record("D1/5/024", "T1.00")));
+    expect(result.transactions).toHaveLength(0);
+    expect(result.unreadableDateRows?.[0].rawDate).toBe("1/5/024");
+  });
+
+  it("does not let a date no order can read set the file's order", () => {
+    const result = parseQif(
+      bank(record("D13/45/2026", "T1.00"), record("D01/02/2026", "T1.00")),
+    );
+    expect(result.detectedDateFormat).toBe("MM/DD/YYYY");
+    expect(result.transactions[0].date).toBe("2026-01-02");
+    expect(result.unreadableDateRows).toHaveLength(1);
+  });
+
+  it.each([
+    ["January 15, 2026", "2026-01-15"],
+    ["15 Jan 2026", "2026-01-15"],
+    ["Jan 15 2026", "2026-01-15"],
+    ["SEPTEMBER 3, 2026", "2026-09-03"],
+  ])("reads the English month name in %s", (raw, expected) => {
+    const result = parseQif(bank(record(`D${raw}`, "T1.00")));
+    expect(result.unreadableDateRows).toBeUndefined();
+    expect(result.transactions[0].date).toBe(expected);
+  });
+
+  it.each([
+    ["15-Jan-2026", "2026-01-15"],
+    ["15-JAN-26", "2026-01-15"],
+    ["Jan-15-2026", "2026-01-15"],
+    ["2026-Jan-15", "2026-01-15"],
+    ["Jan 15, 26", "2026-01-15"],
+    ["Jan 15, 99", "1999-01-15"],
+    ["Sept 15, 2026", "2026-09-15"],
+  ])("reads %s as PostgreSQL did", (raw, expected) => {
+    const result = parseQif(bank(record(`D${raw}`, "T1.00")));
+    expect(result.unreadableDateRows).toBeUndefined();
+    expect(result.transactions[0].date).toBe(expected);
+  });
+
+  it("flags a transfer record with an unreadable date", () => {
+    const result = parseQif(
+      bank(record("Dgarbage", "T-5.00", "L[Savings]", "PMove")),
+    );
+    expect(result.unreadableDateRows?.[0].isTransfer).toBe(true);
+    const plain = parseQif(bank(record("Dgarbage", "T-5.00", "LFood")));
+    expect(plain.unreadableDateRows?.[0].isTransfer).toBeUndefined();
+  });
+
+  it("takes sample dates only from dates that were read", () => {
+    const result = parseQif(
+      bank(record("Dgarbage", "T1.00"), record("D01/02/2026", "T1.00")),
+    );
+    expect(result.sampleDates).toEqual(["01/02/2026"]);
+  });
+
+  it("says whether the dates prove the format", () => {
+    const conclusive = (...d: string[]) =>
+      parseQif(bank(...d.map((x) => record(`D${x}`, "T1.00"))))
+        .dateFormatConclusive;
+    expect(conclusive("25/12/2026")).toBe(true);
+    expect(conclusive("2026-01-02")).toBe(true);
+    expect(conclusive("01/02/2026", "03/04/2026")).toBe(false);
+    expect(conclusive("13/45/2026", "01/02/2026")).toBe(false);
+  });
+
+  it.each(["Janu 15, 2026", "Foo 15, 2026", "February 30, 2026"])(
+    "reports %s",
+    (raw) => {
+      const result = parseQif(bank(record(`D${raw}`, "T1.00")));
+      expect(result.transactions).toHaveLength(0);
+      expect(result.unreadableDateRows).toHaveLength(1);
+    },
+  );
+
+  it("reports year 0000", () => {
+    const result = parseQif(bank(record("D01/01/0000", "T1.00")));
+    expect(result.unreadableDateRows).toHaveLength(1);
+  });
+
+  it("carries the amount text when the amount cannot be read either", () => {
+    const result = parseQif(bank(record("Dgarbage", "Tabc", "PBad")));
+    expect(result.unreadableAmountRows).toBeUndefined();
+    expect(result.unreadableDateRows).toEqual([
+      {
+        rowNumber: 2,
+        rawDate: "garbage",
+        amount: 0,
+        rawAmount: "abc",
+        payee: "Bad",
+      },
+    ]);
+  });
+
+  it("reports a bad date in a multi-account block", () => {
+    const full = parseQifFull(
+      [
+        "!Account",
+        "NChecking",
+        "TBank",
+        "^",
+        "!Type:Bank",
+        record("D01/02/2026", "T1.00"),
+        record("D13/45/2026", "T2.00", "PBad"),
+      ].join("\n"),
+      "MM/DD/YYYY",
+    );
+    expect(full.accountBlocks[0].transactions).toHaveLength(1);
+    expect(full.accountBlocks[0].unreadableDateRows).toMatchObject([
+      { rawDate: "13/45/2026", payee: "Bad" },
+    ]);
   });
 });

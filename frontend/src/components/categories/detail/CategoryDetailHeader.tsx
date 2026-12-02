@@ -1,13 +1,21 @@
 'use client';
 
+import { type CategoryType, categoryTypeOf } from '@/lib/category-type';
+import { useContext } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronLeftIcon } from '@heroicons/react/24/outline';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { EntitySwitcher } from '@/components/ui/EntitySwitcher';
+import {
+  CollapsingTitleContext,
+  useCollapsingHeaderTitle,
+} from '@/hooks/useCollapsingHeaderTitle';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { parseLocalDate } from '@/lib/utils';
 import type { Category } from '@/types/category';
 import { CategoryGlyph } from '@/components/categories/CategoryGlyph';
-import { CategorySwitcher } from './CategorySwitcher';
+import { useCategorySwitcher } from './CategorySwitcher';
 
 interface CategoryDetailHeaderProps {
   category: Category;
@@ -29,7 +37,6 @@ interface CategoryDetailHeaderProps {
   onDelete: () => void;
   /** Categories the caret beside the name can jump to. */
   categories: readonly Category[];
-  onSelectCategory: (id: string) => void;
 }
 
 /**
@@ -49,9 +56,20 @@ export function CategoryDetailHeader({
   onEdit,
   onDelete,
   categories,
-  onSelectCategory,
 }: CategoryDetailHeaderProps) {
   const t = useTranslations('categoryDetail');
+  const typePill = (type: CategoryType) => {
+    switch (type) {
+      case 'income':
+        return t('header.incomePill');
+      case 'transfer':
+        return t('header.transferPill');
+      default:
+        return t('header.expensePill');
+    }
+  };
+  const tc = useTranslations('categories');
+  const switcher = useCategorySwitcher(category.id, categories);
   const { formatDate } = useDateFormat();
 
   // The user's own colour and icon, or the nearest ancestor's; never themed.
@@ -63,6 +81,13 @@ export function CategoryDetailHeader({
   // bare "Fees" as the page title would not say which Fees this is.
   const title = parentName ? `${parentName}: ${category.name}` : category.name;
 
+  // Below `xl`, once the name scrolls behind the app header, the header reads
+  // "Categories - <this category>" and carries the same caret.
+  const collapses = useContext(CollapsingTitleContext);
+  const titleRef = useCollapsingHeaderTitle<HTMLHeadingElement>(
+    collapses ? { title: tc('page.title'), context: title, switcher } : null,
+  );
+
   // Compare calendar days (parseLocalDate drops the time), matching what
   // formatDate renders.
   const sinceDate =
@@ -72,11 +97,11 @@ export function CategoryDetailHeader({
       : category.createdAt;
 
   return (
-    <div className="mb-6">
+    <div className="ui-detail-header mb-6">
       <button
         type="button"
         onClick={onBack}
-        className="mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+        className="ui-detail-back mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
       >
         <ChevronLeftIcon className="h-4 w-4" aria-hidden="true" />
         {t('backToCategories')}
@@ -91,25 +116,21 @@ export function CategoryDetailHeader({
               inherited={!category.icon && !category.color}
               size={20}
             />
-            <h1 className="truncate text-2xl font-bold text-gray-900 dark:text-gray-100">
+            <h1 ref={titleRef} className="ui-detail-title truncate text-2xl font-bold text-gray-900 dark:text-gray-100">
               {title}
             </h1>
             {/* Jump straight to another category instead of going back to the
                 list and clicking again. */}
-            <CategorySwitcher
-              currentId={category.id}
-              categories={categories}
-              onSelect={onSelectCategory}
-            />
+            <EntitySwitcher {...switcher} />
           </div>
 
-          <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-            {category.isIncome ? t('header.incomePill') : t('header.expensePill')}
-          </span>
+          <Badge className="ui-detail-pill">
+            {typePill(categoryTypeOf(category))}
+          </Badge>
           {category.isSystem && (
-            <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+            <Badge className="ui-detail-pill">
               {t('header.systemBadge')}
-            </span>
+            </Badge>
           )}
         </div>
 
@@ -130,7 +151,7 @@ export function CategoryDetailHeader({
         </div>
       </div>
 
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+      <p className="ui-detail-meta mt-1 text-sm text-gray-500 dark:text-gray-400">
         {t('header.since', { date: formatDate(sinceDate) })}
       </p>
     </div>

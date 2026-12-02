@@ -4,8 +4,21 @@ import { EmailReceiptParser } from "../email-receipts/entities/email-receipt-par
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { Warranty } from "../warranties/entities/warranty.entity";
+import {
+  CountedReference,
+  RecordInUseEntry,
+  REPORTS_JSON,
+  RULES_JSON,
+  countReferences,
+  countReferencesById,
+  jsonIdListSql,
+} from "../common/helpers/record-in-use";
 import { affectedRowCount } from "../common/db/query-result";
 import { PayeeAlias } from "./entities/payee-alias.entity";
+import {
+  PayeeJsonMoves,
+  repointPayeeJsonReferences,
+} from "./payee-json-references";
 
 /** One payee being folded into another, for one user. */
 export interface PayeeReassignment {
@@ -129,12 +142,146 @@ export type PayeeReferenceColumn = keyof typeof PAYEE_REFERENCE_MOVES;
 export async function reassignPayeeReferences(
   m: EntityManager,
   reassignment: PayeeReassignment,
-): Promise<Record<PayeeReferenceColumn, number>> {
+): Promise<Record<PayeeReferenceColumn, number> & { json: PayeeJsonMoves }> {
   const moved = {} as Record<PayeeReferenceColumn, number>;
   for (const column of Object.keys(
     PAYEE_REFERENCE_MOVES,
   ) as PayeeReferenceColumn[]) {
     moved[column] = await PAYEE_REFERENCE_MOVES[column](m, reassignment);
   }
-  return moved;
+  // Ids kept in JSON have no foreign key; see payee-json-references.ts.
+  const json = await repointPayeeJsonReferences(
+    m,
+    reassignment.userId,
+    reassignment.sourcePayeeId,
+    reassignment.target.id,
+  );
+  return { ...moved, json };
+}
+
+type CountedColumn = Exclude<PayeeReferenceColumn, "payee_aliases.payee_id">;
+
+/** What blocks deleting a payee: one entry per kind of row still pointing at it. */
+export type PayeeReferenceKind =
+  | "transactions"
+  | "scheduledTransactions"
+  | "warranties"
+  | "emailReceiptParsers"
+  | "loanOverpaymentPayee"
+  | "sharedPeople"
+  | "sharedPostings"
+  | "rules"
+  | "customReports";
+
+const countRows = (table: string) =>
+  `SELECT count(*)::int AS count FROM ${table} WHERE user_id = $1 AND payee_id = $2`;
+/** The same count for every payee at once: `$1` the user, rows of `id`, `count`. */
+const countRowsById = (table: string) =>
+  `SELECT payee_id AS id, count(*)::int AS count FROM ${table} WHERE user_id = $1 AND payee_id IS NOT NULL GROUP BY payee_id`;
+
+/**
+ * How a delete counts each column of `PAYEE_REFERENCE_MOVES` (typed to the same
+ * keys, so a new reference cannot be moved without being counted). Aliases are
+ * part of the payee and cascade, so they are not counted. The loan link reports
+ * account ids so the client can link to the account.
+ */
+const PAYEE_REFERENCE_COUNTS: Record<
+  CountedColumn,
+  CountedReference & { kind: PayeeReferenceKind }
+> = {
+  "transactions.payee_id": {
+    kind: "transactions",
+    sql: countRows("transactions"),
+    listSql: countRowsById("transactions"),
+  },
+  "scheduled_transactions.payee_id": {
+    kind: "scheduledTransactions",
+    sql: countRows("scheduled_transactions"),
+    listSql: countRowsById("scheduled_transactions"),
+  },
+  "warranties.payee_id": {
+    kind: "warranties",
+    sql: countRows("warranties"),
+    listSql: countRowsById("warranties"),
+  },
+  "email_receipt_parsers.payee_id": {
+    kind: "emailReceiptParsers",
+    sql: countRows("email_receipt_parsers"),
+    listSql: countRowsById("email_receipt_parsers"),
+  },
+  "accounts.overpayment_payee_id": {
+    kind: "loanOverpaymentPayee",
+    sql: "SELECT id FROM accounts WHERE user_id = $1 AND overpayment_payee_id = $2",
+    listSql:
+      "SELECT overpayment_payee_id AS id, count(*)::int AS count FROM accounts WHERE user_id = $1 AND overpayment_payee_id IS NOT NULL GROUP BY overpayment_payee_id",
+    ids: true,
+  },
+  "shared_people.payee_id": {
+    kind: "sharedPeople",
+    sql: countRows("shared_people"),
+    listSql: countRowsById("shared_people"),
+  },
+  "shared_postings.payee_id": {
+    kind: "sharedPostings",
+    sql: countRows("shared_postings"),
+    listSql: countRowsById("shared_postings"),
+  },
+};
+
+/**
+ * Rules keep a payee id inside `condition` / `actions` JSONB, with no foreign
+ * key, so a delete leaves it dangling and the rule turns invalid. A UUID has no
+ * LIKE wildcard and is unique, so a text match is exact.
+ * shortcut: matches the id anywhere in the JSON text; fine for UUIDs.
+ */
+const PAYEE_RULES_REFERENCE: CountedReference = {
+  kind: "rules",
+  like: true,
+  sql: "SELECT count(*)::int AS count FROM transaction_rules WHERE user_id = $1 AND (lower(condition::text) LIKE $2 OR lower(actions::text) LIKE $2)",
+  listSql: jsonIdListSql({ ...RULES_JSON, target: "payees" }),
+};
+
+/** Saved reports keep a payee id in `filters` JSONB; same shortcut as the rules. */
+const PAYEE_REPORTS_REFERENCE: CountedReference = {
+  kind: "customReports",
+  like: true,
+  sql: "SELECT count(*)::int AS count FROM custom_reports WHERE user_id = $1 AND lower(filters::text) LIKE $2",
+  listSql: jsonIdListSql({ ...REPORTS_JSON, target: "payees" }),
+};
+
+/**
+ * How many rows point at each of the user's payees, by the same references
+ * `findPayeeReferences` refuses a delete for, so the list's count and the 409
+ * agree.
+ */
+export function countPayeeUsage(
+  m: EntityManager,
+  userId: string,
+): Promise<Map<string, number>> {
+  return countReferencesById(
+    m,
+    userId,
+    [
+      ...Object.values(PAYEE_REFERENCE_COUNTS),
+      PAYEE_RULES_REFERENCE,
+      PAYEE_REPORTS_REFERENCE,
+    ].map((c) => c.listSql),
+  );
+}
+
+/**
+ * Every kind of row that still points at the payee, with a count above zero.
+ * Run inside the delete's transaction, after locking the payee row.
+ */
+export function findPayeeReferences(
+  m: EntityManager,
+  userId: string,
+  payeeId: string,
+): Promise<RecordInUseEntry[]> {
+  // A UUID is valid in either case; JSON keeps it lowercase and LIKE is exact.
+  return countReferences(m, userId, payeeId.toLowerCase(), [
+    ...Object.values(PAYEE_REFERENCE_COUNTS),
+    PAYEE_RULES_REFERENCE,
+    PAYEE_REPORTS_REFERENCE,
+  ]);
 }

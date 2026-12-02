@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, render } from '@/test/render';
 import { ColorThemeSelector } from './ColorThemeSelector';
 import { COLOR_THEMES } from '@/lib/color-themes';
 import { THEME_SWATCHES } from '@/lib/theme-swatches';
+import { UI_STYLE_PALETTES } from '@/lib/ui-styles';
 
 const { mockSetAppColorTheme, mockResolvedTheme } = vi.hoisted(() => ({
   mockSetAppColorTheme: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@/lib/errors', () => ({
 
 import toast from 'react-hot-toast';
 import { userSettingsApi } from '@/lib/user-settings';
+import { usePreferencesStore } from '@/store/preferencesStore';
 
 /** rgb() as the DOM reports an inline hex background. */
 function rgb(hex: string): string {
@@ -67,6 +69,31 @@ describe('ColorThemeSelector', () => {
     // Every other option is skipped by Tab and reached with the arrows.
     const others = screen.getAllByRole('radio').filter((r) => r !== checked[0]);
     expect(others.every((r) => r.getAttribute('tabindex') === '-1')).toBe(true);
+  });
+
+  it('adopts only the latest save when an earlier reply lands after it', async () => {
+    const replies: Array<(value: unknown) => void> = [];
+    const pending = () => new Promise((resolve) => replies.push(resolve));
+    (userSettingsApi.updatePreferences as ReturnType<typeof vi.fn>)
+      .mockImplementationOnce(pending)
+      .mockImplementationOnce(pending);
+    const updateSpy = vi.spyOn(usePreferencesStore.getState(), 'updatePreferences');
+    render(<ColorThemeSelector value="default" onChange={vi.fn()} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('radio', { name: /latte/i }));
+      fireEvent.click(screen.getByRole('radio', { name: /default/i }));
+    });
+    expect(replies).toHaveLength(2);
+    await act(async () => {
+      replies[1]({ colorTheme: 'default' });
+      replies[0]({ colorTheme: 'latte' });
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenCalledWith({ colorTheme: 'default' });
+    updateSpy.mockRestore();
   });
 
   it('applies and persists the colour theme immediately on click', async () => {
@@ -136,5 +163,38 @@ describe('ColorThemeSelector', () => {
 
     expect(mockSetAppColorTheme).toHaveBeenCalledWith('nord');
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to save colour theme'));
+  });
+
+  describe('under a UI style', () => {
+    it('offers only the palettes made for the style, companion first', () => {
+      render(<ColorThemeSelector value="ledger" onChange={() => {}} uiStyle="folio" />);
+      const radios = screen.getAllByRole('radio');
+      expect(radios).toHaveLength(UI_STYLE_PALETTES.folio.length);
+      expect(radios[0]).toHaveAccessibleName(/ledger/i);
+      expect(screen.queryByRole('radio', { name: /nord/i })).not.toBeInTheDocument();
+      expect(screen.getByText('Showing the colour themes made for the Folio style.')).toBeInTheDocument();
+    });
+
+    it('keeps the accessibility palettes under every style', () => {
+      for (const style of ['folio', 'pebble'] as const) {
+        const { unmount } = render(
+          <ColorThemeSelector value={UI_STYLE_PALETTES[style][0]} onChange={() => {}} uiStyle={style} />,
+        );
+        expect(screen.getByRole('radio', { name: /high contrast/i })).toBeInTheDocument();
+        expect(screen.getByRole('radio', { name: /colour-blind/i })).toBeInTheDocument();
+        unmount();
+      }
+    });
+
+    it('still lists a stored palette the style no longer offers, so something stays chosen', () => {
+      render(<ColorThemeSelector value="nord" onChange={() => {}} uiStyle="folio" />);
+      expect(screen.getByRole('radio', { name: /nord/i })).toHaveAttribute('aria-checked', 'true');
+    });
+
+    it('offers every palette under Standard, without the style hint', () => {
+      render(<ColorThemeSelector value="default" onChange={() => {}} uiStyle="standard" />);
+      expect(screen.getAllByRole('radio')).toHaveLength(COLOR_THEMES.length);
+      expect(screen.queryByText(/made for the/)).not.toBeInTheDocument();
+    });
   });
 });

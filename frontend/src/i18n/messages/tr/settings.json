@@ -180,7 +180,8 @@
       "saved": "Tercihler kaydedildi",
       "saveFailed": "Tercihler kaydedilemedi",
       "themeSaveFailed": "Tema kaydedilemedi",
-      "colorThemeSaveFailed": "Renk teması kaydedilemedi"
+      "colorThemeSaveFailed": "Renk teması kaydedilemedi",
+      "uiStyleSaveFailed": "Arayüz stili kaydedilemedi"
     },
     "browserLocale": "Tarayıcı yerel ayarını kullan (otomatik algıla)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Açık",
       "dark": "Koyu"
     },
+    "uiStyleLabel": "Arayüz stili",
+    "uiStyleHint": "Tipografiyi, şekilleri ve tablo stilini değiştirir. Her renk temasıyla çalışır.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standart",
+        "description": "Tanıdık Monize görünümü."
+      },
+      "folio": {
+        "name": "Folyo",
+        "description": "Defter kayıtlarından esinlenmiştir: tırnaklı başlıklar, çizgili tablolar, köşeli kenarlar."
+      },
+      "pebble": {
+        "name": "Çakıl",
+        "description": "Kalın yazı tipi, yuvarlatılmış renk blokları ve hap biçimli denetimler."
+      }
+    },
     "colorThemeLabel": "Renk teması",
     "colorThemeHint": "Önizlemeler geçerli açık veya koyu modunuzu kullanır.",
+    "colorThemeStyleHint": "{style} stili için hazırlanan renk temaları gösteriliyor.",
     "colorThemeOptions": {
       "default": "Varsayılan",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Defter",
+      "studio": "Stüdyo",
       "midnight": "Midnight",
       "highcontrast": "Yüksek kontrast",
       "colorblind": "Renk körü uyumlu"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Telefon veya tabletin altındaki çubuk için en fazla üç sekme seçin. Ekle düğmesi ve Daha Fazla her zaman görünür.",
       "slotLabel": "Sekme {number}",
-      "none": "Yok"
+      "none": "Yok",
+      "addOpensLabel": "+ düğmesi şunu açar",
+      "addOpensOptions": {
+        "quickAdd": "Hızlı Ekle",
+        "fullForm": "Yeni İşlem formu"
+      },
+      "addOpensHelp": "+ düğmesinin yeni işlem başlattığı yerlerde geçerlidir: İşlemler sayfasında ve eklenecek kendi öğesi olmayan sayfalarda. Hızlı Ekle, geri kalanı için bir Tam Form düğmesi içerir."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Özel raporlar, etiketler ve içe aktarma eşlemeleri",
         "actionHistory": "İşlem geçmişi (geri al/yeniden yap)",
         "rules": "Tüm işlem kuralları",
-        "institutions": "Finansal kurumlar"
+        "institutions": "Finansal kurumlar",
+        "deletedTransactions": "Silinen işlemlerin kaydı"
       },
       "optionalHeading": "İsteğe bağlı olarak ayrıca şunları silin:",
       "accountsOption": "Hesaplar",
+      "accountsOptionDetail": "Bir hesabı belirten yatırım raporlarını ve Monte Carlo senaryolarını da siler.",
       "categoriesOption": "Kategoriler",
       "payeesOption": "Alacaklılar",
       "currencyPreferencesOption": "Para birimi tercihleri",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Hiçbir zaman"
+    }
+  },
+  "connectedApps": {
+    "heading": "Bağlı Uygulamalar",
+    "description": "Onay ekranından Monize hesabınıza girmesine izin verdiğiniz uygulamalar; örneğin MCP üzerinden bağlanan yapay zekâ asistanları. Bir uygulamanın adı kendi seçtiği addır, bu yüzden her satır uygulamanın yetkilendirmelerinin nereye gittiğiyle başlar. Tanımadığınız her uygulamayı iptal edin.",
+    "emptyTitle": "Bağlı uygulama yok",
+    "emptyDescription": "Monize'ın onay ekranında bir uygulamaya izin verdiğinizde burada görünür.",
+    "loadError": "Bağlı uygulamalar yüklenemedi, bu nedenle bu liste eksik olabilir.",
+    "retryButton": "Tekrar dene",
+    "callsItself": "Kendine “{name}” diyor",
+    "destinationUnknown": "Hedef bilinmiyor",
+    "registrationExpired": "Kayıt süresi doldu; uygulama yeniden bağlandığında tekrar kaydolur",
+    "scopes": {
+      "read": "Okuma",
+      "write": "Yazma"
+    },
+    "connectedOn": "{date} tarihinde bağlandı",
+    "lastUsed": "Son kullanım {time}",
+    "notUsedYet": "Henüz kullanılmadı",
+    "expiresOn": "Erişim {date} tarihinde sona erer",
+    "separator": " · ",
+    "revokeButton": "İptal Et",
+    "revokeAriaLabel": "{name} uygulamasını iptal et",
+    "revokeModal": {
+      "title": "Bu uygulama iptal edilsin mi?",
+      "message": "“{name}” Monize hesabınıza erişimi hemen kaybeder. Tekrar kullanmak için uygulamadan yeniden bağlayın.",
+      "confirmLabel": "İptal Et",
+      "revoking": "İptal ediliyor..."
+    },
+    "toasts": {
+      "loadFailed": "Bağlı uygulamalar yüklenemedi",
+      "revoked": "Uygulama iptal edildi",
+      "revokeFailed": "Uygulama iptal edilemedi"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Ortak giderlerin kişisel kayıtları",
         "sharedLedgerLinks": "Bağlı kişisel işlemler",
         "budgetBuckets": "Bütçe zarfları",
-        "budgetPeriodBuckets": "Bütçe dönemi zarfları"
+        "budgetPeriodBuckets": "Bütçe dönemi zarfları",
+        "investmentTransactionCharges": "Yatırım ücretleri ve vergileri",
+        "deletedTransactions": "Silinen işlemler"
+      },
+      "delegationRowsLost": "Geri yüklenemeyen paylaşılan erişim kayıtları: {count}. Bunlar izinler veya başka bir kullanıcının hesaplarınızdan biri için belirlediği favoriler ya da net değer dışı bırakmalardır. Hesap yedekte yok ya da paylaşım kaldırılmış. Hesabı bu kullanıcıyla yeniden paylaşın.",
+      "delegationRowsKept": "Korunan paylaşılan erişim kayıtları: {count}. Hesaplarınızı paylaştığınız kişiler, geri yüklenen hesaplarda erişimlerini, favorilerini ve net değer dışı bırakmalarını korur.",
+      "severedReferences": "Bazı satırlar yedekte bulunmayan verilere işaret ediyordu. Bu bağlantı olmadan geri yüklendiler:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Eşleşen işlemini kaybeden, başka bir kullanıcıdan gelen veya ona giden transferler: {count}. Diğer kullanıcının tarafı yedeğinizde yok.",
+        "accounts_institution_id": "Kurumunu kaybeden hesaplar: {count}. Yedek onu içermiyor. Hesapta kurumu yeniden seçin.",
+        "budget_categories_bucket_id": "Kovasını kaybeden bütçe kategorileri: {count}. Atanmamış sayılırlar.",
+        "other": "Bir bağlantıyı kaybeden satırlar ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Paylaşılan Erişim",
     "emergencyAccess": "Acil Durum Erişimi",
     "apiAccess": "API Erişimi",
+    "connectedApps": "Bağlı Uygulamalar",
     "aiSettings": "AI Ayarları",
     "emailReceipts": "E-posta Makbuzları",
     "backupRestore": "Yedekleme ve Geri Yükleme",

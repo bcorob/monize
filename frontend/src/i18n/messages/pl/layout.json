@@ -127,8 +127,12 @@
       "deletedTransaction": "Usunięto transakcję {payee} {amount}",
       "convertedToTransfer": "Transakcja {payee} {amount} przekonwertowana na przelew",
       "convertedToTransaction": "Przelew {payee} {amount} przekonwertowany na transakcję",
+      "confirmedTransactionAmount": "Potwierdzono szacowaną kwotę {payee} {amount}",
       "bulkUpdatedTransactions": "Zbiorczo zaktualizowano {count, plural, one {# transakcję} few {# transakcje} many {# transakcji} other {# transakcji}}",
       "createdTransfer": "Utworzono przelew {amount} z {from} do {to}",
+      "editedTransfer": "Edytowano przelew",
+      "changedTransferStatus": "Zmieniono status przelewu",
+      "deletedTransfer": "Usunięto przelew",
       "createdInvestmentTransaction": "Utworzono transakcję {action}",
       "updatedInvestmentTransaction": "Zaktualizowano transakcję {action}",
       "deletedInvestmentTransaction": "Usunięto transakcję {action}",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "Uruchomiono regułę „{name}” dla {count, plural, one {# transakcji} few {# transakcji} many {# transakcji} other {# transakcji}}"
     },
     "undonePrefix": "Cofnięto: {description}",
-    "redonePrefix": "Ponowiono: {description}"
+    "redonePrefix": "Ponowiono: {description}",
+    "deletedTransactionsLink": "Usunięte transakcje"
   },
   "pageHeader": {
     "helpAriaLabel": "Pomoc dotycząca tej strony",
-    "helpTooltip": "Pomoc dotycząca tej strony"
+    "helpTooltip": "Pomoc dotycząca tej strony",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Ładowanie Monize",

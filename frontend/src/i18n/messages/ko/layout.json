@@ -127,8 +127,12 @@
       "deletedTransaction": "거래 삭제됨 {payee} {amount}",
       "convertedToTransfer": "거래 {payee} {amount}을(를) 이체로 변환함",
       "convertedToTransaction": "이체 {payee} {amount}을(를) 거래로 변환함",
+      "confirmedTransactionAmount": "{payee} {amount}의 추정 금액 확인됨",
       "bulkUpdatedTransactions": "{count, plural, one {# 건의 거래} other {# 건의 거래}} 일괄 업데이트됨",
       "createdTransfer": "이체 생성됨 {from}에서 {to}으로 {amount}",
+      "editedTransfer": "이체 수정됨",
+      "changedTransferStatus": "이체 상태 변경됨",
+      "deletedTransfer": "이체 삭제됨",
       "createdInvestmentTransaction": "{action} 거래 생성됨",
       "updatedInvestmentTransaction": "{action} 거래 업데이트됨",
       "deletedInvestmentTransaction": "{action} 거래 삭제됨",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "“{name}” 규칙을 {count, plural, other {# 건}}의 거래에 실행했습니다"
     },
     "undonePrefix": "취소됨: {description}",
-    "redonePrefix": "다시 실행됨: {description}"
+    "redonePrefix": "다시 실행됨: {description}",
+    "deletedTransactionsLink": "삭제된 거래"
   },
   "pageHeader": {
     "helpAriaLabel": "이 페이지 도움말",
-    "helpTooltip": "이 페이지 도움말"
+    "helpTooltip": "이 페이지 도움말",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize 로드 중",

@@ -127,8 +127,12 @@
       "deletedTransaction": "Transação {payee} {amount} eliminada",
       "convertedToTransfer": "Transação {payee} {amount} convertida em transferência",
       "convertedToTransaction": "Transferência {payee} {amount} convertida em transação",
+      "confirmedTransactionAmount": "Montante estimado de {payee} {amount} confirmado",
       "bulkUpdatedTransactions": "Atualização em massa de {count, plural, one {# transação} other {# transações}}",
       "createdTransfer": "Transferência {amount} de {from} para {to} criada",
+      "editedTransfer": "Transferência editada",
+      "changedTransferStatus": "Estado de uma transferência alterado",
+      "deletedTransfer": "Transferência eliminada",
       "createdInvestmentTransaction": "Transação {action} criada",
       "updatedInvestmentTransaction": "Transação {action} atualizada",
       "deletedInvestmentTransaction": "Transação {action} eliminada",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "Regra «{name}» executada em {count, plural, one {# transação} other {# transações}}"
     },
     "undonePrefix": "Desfeito: {description}",
-    "redonePrefix": "Refeito: {description}"
+    "redonePrefix": "Refeito: {description}",
+    "deletedTransactionsLink": "Transações eliminadas"
   },
   "pageHeader": {
     "helpAriaLabel": "Ajuda para esta página",
-    "helpTooltip": "Ajuda para esta página"
+    "helpTooltip": "Ajuda para esta página",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "A carregar o Monize",

@@ -127,8 +127,12 @@
       "deletedTransaction": "Buchung {payee} {amount} gelöscht",
       "convertedToTransfer": "Transaktion {payee} {amount} in eine Überweisung umgewandelt",
       "convertedToTransaction": "Überweisung {payee} {amount} in eine Transaktion umgewandelt",
+      "confirmedTransactionAmount": "Geschätzten Betrag von {payee} {amount} bestätigt",
       "bulkUpdatedTransactions": "{count, plural, one {# Buchung} other {# Buchungen}} massenweise aktualisiert",
       "createdTransfer": "Überweisung {amount} von {from} nach {to} erstellt",
+      "editedTransfer": "Überweisung bearbeitet",
+      "changedTransferStatus": "Status einer Überweisung geändert",
+      "deletedTransfer": "Überweisung gelöscht",
       "createdInvestmentTransaction": "{action}-Transaktion erstellt",
       "updatedInvestmentTransaction": "{action}-Transaktion aktualisiert",
       "deletedInvestmentTransaction": "{action}-Transaktion gelöscht",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "Regel „{name}“ auf {count, plural, one {# Buchung} other {# Buchungen}} angewendet"
     },
     "undonePrefix": "Rückgängig gemacht: {description}",
-    "redonePrefix": "Wiederholt: {description}"
+    "redonePrefix": "Wiederholt: {description}",
+    "deletedTransactionsLink": "Gelöschte Transaktionen"
   },
   "pageHeader": {
     "helpAriaLabel": "Hilfe zu dieser Seite",
-    "helpTooltip": "Hilfe zu dieser Seite"
+    "helpTooltip": "Hilfe zu dieser Seite",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize wird geladen",

@@ -127,8 +127,12 @@
       "deletedTransaction": "Удалена проводка {payee} {amount}",
       "convertedToTransfer": "Транзакция {payee} {amount} преобразована в перевод",
       "convertedToTransaction": "Перевод {payee} {amount} преобразован в транзакцию",
+      "confirmedTransactionAmount": "Подтверждена оценочная сумма {payee} {amount}",
       "bulkUpdatedTransactions": "{count, plural, one {Массово обновлена # проводка} other {Массово обновлено # проводок}}",
       "createdTransfer": "Создан перевод {amount} из {from} в {to}",
+      "editedTransfer": "Перевод отредактирован",
+      "changedTransferStatus": "Статус перевода изменён",
+      "deletedTransfer": "Перевод удалён",
       "createdInvestmentTransaction": "Создана проводка {action}",
       "updatedInvestmentTransaction": "Обновлена проводка {action}",
       "deletedInvestmentTransaction": "Удалена проводка {action}",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "{count, plural, one {Правило «{name}» запущено для # проводки} few {Правило «{name}» запущено для # проводок} many {Правило «{name}» запущено для # проводок} other {Правило «{name}» запущено для # проводок}}"
     },
     "undonePrefix": "Отменено: {description}",
-    "redonePrefix": "Повторено: {description}"
+    "redonePrefix": "Повторено: {description}",
+    "deletedTransactionsLink": "Удалённые транзакции"
   },
   "pageHeader": {
     "helpAriaLabel": "Помощь по этой странице",
-    "helpTooltip": "Помощь по этой странице"
+    "helpTooltip": "Помощь по этой странице",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Загрузка Monize",

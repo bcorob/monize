@@ -1,6 +1,8 @@
 import { CreateSplitData, InvestmentSplitDetails } from '@/types/transaction';
 import { moneyDecimalsForCurrency, roundMoney } from '@/lib/format';
 import { isUuid } from '@/lib/uuid';
+import { embeddedLineEntryPrice } from '@/lib/investment-actions';
+import type { InvestmentAction } from '@/types/investment';
 
 // A split editor's rows and their conversion to and from the API: the
 // serializers every split surface (transactions, scheduled transactions,
@@ -21,6 +23,18 @@ export interface SplitRow extends CreateSplitData {
   // figure for another parent currency is stale, so it is neither shown nor
   // sent (`receivedAmountToSend`).
   transferTargetFromCurrency?: string;
+}
+
+/**
+ * The category a split's total is signed by: the first line's, when that line
+ * is not a transfer line. A transfer line's category, of any type, says what
+ * the transfer is for, never which way the money runs.
+ */
+export function splitTotalSigningCategoryId(
+  splits: readonly Pick<SplitRow, 'splitType' | 'categoryId'>[],
+): string | undefined {
+  const first = splits[0];
+  return first && first.splitType !== 'transfer' ? first.categoryId || undefined : undefined;
 }
 
 /**
@@ -85,6 +99,7 @@ export function toSplitRows(splits: {
     quantity: number | null;
     price: number | null;
     commission: number;
+    totalAmount?: number | null;
     exchangeRate: number;
   } | null;
   // Scheduled-transaction-split shape
@@ -126,7 +141,10 @@ export function toSplitRows(splits: {
         action: split.investmentTransaction.action as InvestmentSplitDetails['action'],
         securityId: split.investmentTransaction.securityId ?? undefined,
         quantity: Number(split.investmentTransaction.quantity ?? 0),
-        price: Number(split.investmentTransaction.price ?? 0),
+        price: embeddedLineEntryPrice({
+          ...split.investmentTransaction,
+          action: split.investmentTransaction.action as InvestmentAction,
+        }),
         commission: Number(split.investmentTransaction.commission ?? 0),
         // A persisted rate of null is unknown FX, not 1 (issue #1167 R10-F1):
         // coercing it to 1 lets the server bless a synthetic 1 as the current
@@ -224,7 +242,9 @@ export function toCreateSplitData(
 ): CreateSplitData[] {
   return splits.map((split) => ({
     splitKind: split.splitType,
-    categoryId: split.splitType === 'category' ? split.categoryId : undefined,
+    // A category line's category, and a transfer line's of any type, which
+    // the row it links holds too (INV-CATEGORY-002); an investment line none.
+    categoryId: split.splitType === 'investment' ? undefined : split.categoryId,
     transferAccountId: split.splitType === 'transfer' ? split.transferAccountId : undefined,
     investment: split.splitType === 'investment' ? split.investment : undefined,
     amount: split.amount,

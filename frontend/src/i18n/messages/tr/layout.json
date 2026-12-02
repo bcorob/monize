@@ -127,8 +127,12 @@
       "deletedTransaction": "{payee} {amount} işlemi silindi",
       "convertedToTransfer": "{payee} {amount} işlemi transfere dönüştürüldü",
       "convertedToTransaction": "{payee} {amount} transferi işleme dönüştürüldü",
+      "confirmedTransactionAmount": "{payee} {amount} tahmini tutarı onaylandı",
       "bulkUpdatedTransactions": "{count, plural, one {# işlem} other {# işlem}} toplu olarak güncellendi",
       "createdTransfer": "{from}'dan {to}'ya {amount} transfer oluşturuldu",
+      "editedTransfer": "Transfer düzenlendi",
+      "changedTransferStatus": "Transferin durumu değiştirildi",
+      "deletedTransfer": "Transfer silindi",
       "createdInvestmentTransaction": "{action} işlemi oluşturuldu",
       "updatedInvestmentTransaction": "{action} işlemi güncellendi",
       "deletedInvestmentTransaction": "{action} işlemi silindi",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "“{name}” kuralı {count, plural, other {# işlemde}} çalıştırıldı"
     },
     "undonePrefix": "Geri Alındı: {description}",
-    "redonePrefix": "Yeniden Yapıldı: {description}"
+    "redonePrefix": "Yeniden Yapıldı: {description}",
+    "deletedTransactionsLink": "Silinen İşlemler"
   },
   "pageHeader": {
     "helpAriaLabel": "Bu sayfa için yardım",
-    "helpTooltip": "Bu sayfa için yardım"
+    "helpTooltip": "Bu sayfa için yardım",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize yükleniyor",

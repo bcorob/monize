@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@/test/render';
 import { PortfolioSummaryCard } from './PortfolioSummaryCard';
+import type { UiStyle } from '@/lib/ui-styles';
+
+const style = vi.hoisted(() => ({ value: 'standard' as UiStyle }));
+vi.mock('@/hooks/useUiStyle', async (orig) => ({
+  ...(await orig<typeof import('@/hooks/useUiStyle')>()),
+  useUiStyle: () => style.value,
+}));
 
 // Like the real hook, getRate returns null for an unresolved pair -- the card
 // must treat that as unknown, never as an implicit 1:1 (review #1133).
@@ -33,6 +40,7 @@ beforeEach(() => {
     from === (to || mockDefaultCurrency) ? 1 : 2,
   );
   mockDefaultCurrency = 'CAD';
+  style.value = 'standard';
 });
 
 const makeSummary = (overrides?: Record<string, any>) => ({
@@ -400,6 +408,24 @@ describe('PortfolioSummaryCard', () => {
     expect(screen.getByText('$15000.00')).toBeInTheDocument();
   });
 
+  it("reads the server's Total Gain rather than the difference of two readings (issue #2410)", () => {
+    // Value 100.004 and net invested 99.996 read 100.00 each; their difference
+    // of readings is 0.00 and neutral, the server's one rounding 0.01.
+    render(
+      <PortfolioSummaryCard
+        summary={makeSummary({
+          totalPortfolioValue: 100,
+          totalNetInvested: 100,
+          totalGainOverNetInvested: 0.01,
+        })}
+        isLoading={false}
+      />,
+    );
+    const gain = screen.getByText('$0.01');
+    expect(gain.className).toContain('text-green-600');
+    expect(gain.getAttribute('data-sign')).toBe('up');
+  });
+
   it('renders CAGR when available', () => {
     render(<PortfolioSummaryCard summary={makeSummary({ cagr: 10.5 })} isLoading={false} />);
     expect(screen.getByText('+10.50%')).toBeInTheDocument();
@@ -759,6 +785,57 @@ describe('PortfolioSummaryCard', () => {
     });
   });
 
+  describe('each caption follows its own figure (audit #2365 p)', () => {
+    // Only the net invested could not convert: the summary-wide valuationComplete
+    // is false, but the portfolio value, the gain and its percent are known.
+    const netInvestedOnly = () =>
+      makeSummary({
+        totalNetInvested: null,
+        knownNetInvestedSubtotal: 30000,
+        totalGainOverNetInvested: null,
+        knownGainOverNetInvestedSubtotal: 20000,
+        knownPortfolioValueSubtotal: 50000,
+        knownGainLossSubtotal: 5000,
+        knownGainLossPercentSubtotal: 12.5,
+        fxComplete: false,
+        valuationComplete: false,
+        missingRatePairs: ['EUR->CAD'],
+        netInvestedMissingRatePairs: ['EUR->CAD'],
+        portfolioValueMissingRatePairs: [],
+      });
+
+    it('labels the headline a total and shows no gain caption while only net invested is withheld', () => {
+      render(<PortfolioSummaryCard summary={netInvestedOnly()} isLoading={false} />);
+
+      expect(screen.getByText('Total Portfolio Value')).toBeInTheDocument();
+      expect(screen.queryByText('Portfolio Value (partial)')).not.toBeInTheDocument();
+      expect(screen.queryByText('Over priced holdings only')).not.toBeInTheDocument();
+    });
+
+    it('labels the headline partial and captions the gain when the value and the gain are withheld', () => {
+      render(
+        <PortfolioSummaryCard
+          summary={makeSummary({
+            totalPortfolioValue: null,
+            knownPortfolioValueSubtotal: 50000,
+            totalGainLoss: null,
+            knownGainLossSubtotal: 5000,
+            totalGainLossPercent: null,
+            knownGainLossPercentSubtotal: 12.5,
+            pricesComplete: false,
+            valuationComplete: false,
+            unpricedSecurityIds: ['sec-u'],
+            holdings: [{ securityId: 'sec-u', symbol: 'UNPRICED' }],
+          })}
+          isLoading={false}
+        />,
+      );
+
+      expect(screen.getByText('Portfolio Value (partial)')).toBeInTheDocument();
+      expect(screen.getAllByText('Over priced holdings only').length).toBe(2);
+    });
+  });
+
   describe('gain over the priced holdings (A26-M38)', () => {
     // Priced A: value 100,000, cost 80,000. Unpriced B: cost 50,000. The server's
     // gain is +20,000 / +25% over A; value less every cost read -30,000.
@@ -798,6 +875,30 @@ describe('PortfolioSummaryCard', () => {
         ],
         ...overrides,
       });
+
+    it('prints the known subtotal under the partial label when the server withholds the totals (audit #2365 p)', () => {
+      render(
+        <PortfolioSummaryCard
+          summary={partialSummary({
+            totalPortfolioValue: null,
+            knownPortfolioValueSubtotal: 100000,
+            totalHoldingsValue: null,
+            knownHoldingsValueSubtotal: 100000,
+            totalGainLoss: null,
+            knownGainLossSubtotal: 20000,
+            totalGainOverNetInvested: null,
+            knownGainOverNetInvestedSubtotal: 20000,
+          })}
+          isLoading={false}
+        />,
+      );
+
+      // The known subtotal is shown, not a blank, and the gain stays marked partial.
+      expect(screen.getAllByText('$100000.00').length).toBeGreaterThan(0);
+      expect(
+        screen.getByText('+25.00%').closest('[data-testid="partial-total"]'),
+      ).not.toBeNull();
+    });
 
     it('marks the gain and the simple return as partial and prints the server figure', () => {
       render(<PortfolioSummaryCard summary={partialSummary()} isLoading={false} />);
@@ -921,5 +1022,19 @@ describe('PortfolioSummaryCard', () => {
       ).not.toBeInTheDocument();
     });
   });
-});
 
+  describe('value history behind the headline', () => {
+    const backdrop = <div data-testid="value-backdrop" />;
+
+    it.each<UiStyle>(['folio', 'pebble'])('%s draws it inside the Total Portfolio Value block', (ui) => {
+      style.value = ui;
+      render(<PortfolioSummaryCard summary={makeSummary()} isLoading={false} valueBackdrop={backdrop} />);
+      expect(screen.getByTestId('portfolio-headline')).toContainElement(screen.getByTestId('value-backdrop'));
+    });
+
+    it('Standard leaves it out, so its request is never made', () => {
+      render(<PortfolioSummaryCard summary={makeSummary()} isLoading={false} valueBackdrop={backdrop} />);
+      expect(screen.queryByTestId('value-backdrop')).not.toBeInTheDocument();
+    });
+  });
+});

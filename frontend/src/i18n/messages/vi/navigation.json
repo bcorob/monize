@@ -35,12 +35,6 @@
   "more": "Thêm",
   "loggedOut": "Đã đăng xuất thành công",
   "logoutNotConfirmed": "Chỉ đăng xuất trên thiết bị này — máy chủ chưa xác nhận. Xem thông báo trên màn hình đăng nhập.",
-  "search": {
-    "placeholder": "Tìm kiếm giao dịch...",
-    "label": "Tìm kiếm giao dịch",
-    "open": "Mở tìm kiếm",
-    "submit": "Tìm kiếm"
-  },
   "backups": "Sao lưu",
   "sharedExpenses": "Chi phí chung",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Tất cả giao dịch của {name}",
     "searchTransactions": "Tìm giao dịch cho \"{query}\"",
     "searchHelp": "Tìm trong trợ giúp",
-    "keyboardShortcuts": "Phím tắt"
-  }
+    "keyboardShortcuts": "Phím tắt",
+    "quickAdd": {
+      "amount": "Thêm nhanh: {amount}",
+      "payee": "Thêm nhanh: {amount} {payee}",
+      "category": "Thêm nhanh: {amount} {category}",
+      "payeeCategory": "Thêm nhanh: {amount} {payee}, {category}",
+      "transfer": "Thêm nhanh: {amount} từ {from} sang {to}"
+    },
+    "trigger": "Tìm kiếm hoặc chuyển đến"
+  },
+  "quickAdd": "Thêm nhanh",
+  "accountButton": "{name}, cài đặt"
 }

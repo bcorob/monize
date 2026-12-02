@@ -180,7 +180,8 @@
       "saved": "Preferenze salvate",
       "saveFailed": "Impossibile salvare le preferenze",
       "themeSaveFailed": "Impossibile salvare il tema",
-      "colorThemeSaveFailed": "Impossibile salvare il tema colori"
+      "colorThemeSaveFailed": "Impossibile salvare il tema colori",
+      "uiStyleSaveFailed": "Impossibile salvare lo stile dell'interfaccia"
     },
     "browserLocale": "Usa localizzazione del browser (rilevamento automatico)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Chiaro",
       "dark": "Scuro"
     },
+    "uiStyleLabel": "Stile dell'interfaccia",
+    "uiStyleHint": "Modifica tipografia, forme e stile delle tabelle. Funziona con qualsiasi tema colore.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standard",
+        "description": "L'aspetto familiare di Monize."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Ispirato ai libri contabili: titoli con grazie, tabelle rigate, angoli squadrati."
+      },
+      "pebble": {
+        "name": "Ciottolo",
+        "description": "Caratteri in grassetto, blocchi di colore arrotondati e controlli a pillola."
+      }
+    },
     "colorThemeLabel": "Tema colori",
     "colorThemeHint": "Le anteprime usano la tua modalità chiara o scura attuale.",
+    "colorThemeStyleHint": "Vengono mostrati i temi colori pensati per lo stile {style}.",
     "colorThemeOptions": {
       "default": "Predefinito",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Libro mastro",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Alto contrasto",
       "colorblind": "Accessibile per daltonici"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Scegli fino a tre schede per la barra in basso su telefono o tablet. Il pulsante Aggiungi e Altro sono sempre presenti.",
       "slotLabel": "Scheda {number}",
-      "none": "Nessuna"
+      "none": "Nessuna",
+      "addOpensLabel": "Il pulsante + apre",
+      "addOpensOptions": {
+        "quickAdd": "Aggiunta rapida",
+        "fullForm": "Modulo Nuova transazione"
+      },
+      "addOpensHelp": "Vale dove il pulsante + avvia una nuova transazione: nella pagina Transazioni e in una pagina che non ha nulla di proprio da aggiungere. L’aggiunta rapida ha un pulsante Modulo completo per tutto il resto."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Report personalizzati, tag e mappature di importazione",
         "actionHistory": "Cronologia azioni (annulla/ripristina)",
         "rules": "Tutte le regole delle transazioni",
-        "institutions": "Istituti finanziari"
+        "institutions": "Istituti finanziari",
+        "deletedTransactions": "Il registro delle transazioni eliminate"
       },
       "optionalHeading": "Facoltativamente elimina anche:",
       "accountsOption": "Conti",
+      "accountsOptionDetail": "Elimina anche i report di investimento e gli scenari Monte Carlo che indicano un conto.",
       "categoriesOption": "Categorie",
       "payeesOption": "Beneficiari",
       "currencyPreferencesOption": "Preferenze valuta",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Mai"
+    }
+  },
+  "connectedApps": {
+    "heading": "App connesse",
+    "description": "App a cui hai consentito l'accesso al tuo account Monize dalla sua schermata di consenso, come gli assistenti IA connessi tramite MCP. Ogni riga inizia con la destinazione delle autorizzazioni dell'app, perché il nome di un'app è quello che ha scelto lei stessa. Revoca qualsiasi app che non riconosci.",
+    "emptyTitle": "Nessuna app connessa",
+    "emptyDescription": "Quando consenti un'app nella schermata di consenso di Monize, compare qui.",
+    "loadError": "Impossibile caricare le app connesse, quindi questo elenco potrebbe essere incompleto.",
+    "retryButton": "Riprova",
+    "callsItself": "Si definisce «{name}»",
+    "destinationUnknown": "Destinazione sconosciuta",
+    "registrationExpired": "Registrazione scaduta; l'app si registra di nuovo quando si riconnette",
+    "scopes": {
+      "read": "Lettura",
+      "write": "Scrittura"
+    },
+    "connectedOn": "Connessa il {date}",
+    "lastUsed": "Ultimo utilizzo {time}",
+    "notUsedYet": "Non ancora utilizzata",
+    "expiresOn": "L'accesso termina il {date}",
+    "separator": " · ",
+    "revokeButton": "Revoca",
+    "revokeAriaLabel": "Revoca {name}",
+    "revokeModal": {
+      "title": "Revocare questa app?",
+      "message": "«{name}» perde subito l'accesso al tuo account Monize. Per usarla di nuovo, riconnettila dall'app.",
+      "confirmLabel": "Revoca",
+      "revoking": "Revoca in corso..."
+    },
+    "toasts": {
+      "loadFailed": "Impossibile caricare le app connesse",
+      "revoked": "App revocata",
+      "revokeFailed": "Impossibile revocare l'app"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Registrazioni personali delle spese condivise",
         "sharedLedgerLinks": "Transazioni personali collegate",
         "budgetBuckets": "Buste del budget",
-        "budgetPeriodBuckets": "Buste dei periodi del budget"
+        "budgetPeriodBuckets": "Buste dei periodi del budget",
+        "investmentTransactionCharges": "Commissioni e imposte sugli investimenti",
+        "deletedTransactions": "Transazioni eliminate"
+      },
+      "delegationRowsLost": "Voci di accesso condiviso che non è stato possibile ripristinare: {count}. Sono autorizzazioni, oppure preferiti o esclusioni dal patrimonio netto impostati da un altro utente su uno dei tuoi conti. Il conto non è nel backup, oppure la condivisione è stata rimossa. Condividi di nuovo il conto con quell'utente.",
+      "delegationRowsKept": "Voci di accesso condiviso mantenute: {count}. Le persone con cui condividi conti mantengono accesso, preferiti ed esclusioni dal patrimonio netto sui conti ripristinati.",
+      "severedReferences": "Alcune righe puntavano a dati che non sono nel backup. Sono state ripristinate senza quel collegamento:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Trasferimenti da o verso un altro utente che hanno perso la transazione abbinata: {count}. Il lato dell'altro utente non è nel tuo backup.",
+        "accounts_institution_id": "Conti che hanno perso la propria istituzione: {count}. Il backup non la contiene. Scegli di nuovo l'istituzione nel conto.",
+        "budget_categories_bucket_id": "Categorie di budget che hanno perso il proprio gruppo: {count}. Contano come non assegnate.",
+        "other": "Righe che hanno perso un collegamento ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Accesso condiviso",
     "emergencyAccess": "Accesso di emergenza",
     "apiAccess": "Accesso API",
+    "connectedApps": "App connesse",
     "aiSettings": "Impostazioni AI",
     "emailReceipts": "Ricevute via email",
     "backupRestore": "Backup e ripristino",

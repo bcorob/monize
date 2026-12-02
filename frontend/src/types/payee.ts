@@ -52,6 +52,8 @@ export interface Payee {
   isActive: boolean;
   createdAt: string;
   transactionCount?: number;
+  /** Every row the delete guard refuses for (schedules, warranties, ...); the list shows this. */
+  usageCount?: number;
   lastUsedDate?: string | null;
   aliasCount?: number;
   uncategorizedCount?: number;
@@ -73,6 +75,11 @@ export interface PayeeAccountBreakdownRow {
   convertedCurrency?: string;
   /** `total` converted by the server at each row's own rate or date; null without one. */
   convertedTotal?: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `total`; above 0 the panel marks the row.
+   */
+  provisionalCount?: number;
 }
 
 /** The payee's single largest transaction by absolute amount. */

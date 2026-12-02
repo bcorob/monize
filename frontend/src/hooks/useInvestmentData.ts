@@ -24,6 +24,7 @@ import { Transaction } from '@/types/transaction';
 import { Category } from '@/types/category';
 import { Payee } from '@/types/payee';
 import { usePriceRefresh } from '@/hooks/usePriceRefresh';
+import { useOnAutoPriceRefresh } from '@/hooks/useOnAutoPriceRefresh';
 import { useFormModal } from '@/hooks/useFormModal';
 import { createLogger } from '@/lib/logger';
 import { PAGE_SIZE } from '@/lib/constants';
@@ -39,8 +40,10 @@ const logger = createLogger('Investments');
 /**
  * What the page last drew, so a return draws it at once (`page-snapshot.ts`).
  * The accounts are the same whatever is selected; the summary and the first
- * page of the unfiltered register are keyed by the selection that produced
- * them, so a return under another selection waits for its own answer.
+ * page of the unfiltered register carry the selection that produced them, so
+ * a return under another selection waits for its own answer. One entry each,
+ * holding the latest selection's answer: a key per selection kept a full
+ * portfolio summary for every selection the tab had ever seen.
  */
 const ACCOUNTS_SNAPSHOT_KEY = 'investments:accounts';
 interface InvestmentAccountsSnapshot {
@@ -50,13 +53,23 @@ interface InvestmentAccountsSnapshot {
 function selectionKey(accountIds: readonly string[]): string {
   return [...accountIds].sort().join(',');
 }
-const summarySnapshotKey = (accountIds: readonly string[]) =>
-  `investments:summary:${selectionKey(accountIds)}`;
-const transactionsSnapshotKey = (accountIds: readonly string[]) =>
-  `investments:transactions:${selectionKey(accountIds)}`;
+const SUMMARY_SNAPSHOT_KEY = 'investments:summary';
+const TRANSACTIONS_SNAPSHOT_KEY = 'investments:transactions';
 interface InvestmentTransactionsSnapshot {
   data: InvestmentTransaction[];
   pagination: InvestmentTransactionPaginationInfo | null;
+}
+interface SelectionSnapshot<T> {
+  selection: string;
+  value: T;
+}
+/** The stored answer, only when it was produced for this selection. */
+function readSelectionSnapshot<T>(key: string, accountIds: readonly string[]): T | undefined {
+  const stored = readPageSnapshot<SelectionSnapshot<T>>(key);
+  return stored && stored.selection === selectionKey(accountIds) ? stored.value : undefined;
+}
+function writeSelectionSnapshot<T>(key: string, accountIds: readonly string[], value: T): void {
+  writePageSnapshot<SelectionSnapshot<T>>(key, { selection: selectionKey(accountIds), value });
 }
 function rememberAccounts(update: InvestmentAccountsSnapshot): void {
   writePageSnapshot<InvestmentAccountsSnapshot>(ACCOUNTS_SNAPSHOT_KEY, {
@@ -82,9 +95,10 @@ export function useInvestmentData() {
     if (searchParams.get('accountId')) return { accounts: accountsSnapshot };
     return {
       accounts: accountsSnapshot,
-      summary: readPageSnapshot<PortfolioSummary>(summarySnapshotKey(selectedAccountIds)),
-      transactions: readPageSnapshot<InvestmentTransactionsSnapshot>(
-        transactionsSnapshotKey(selectedAccountIds),
+      summary: readSelectionSnapshot<PortfolioSummary>(SUMMARY_SNAPSHOT_KEY, selectedAccountIds),
+      transactions: readSelectionSnapshot<InvestmentTransactionsSnapshot>(
+        TRANSACTIONS_SNAPSHOT_KEY,
+        selectedAccountIds,
       ),
     };
   });
@@ -106,6 +120,11 @@ export function useInvestmentData() {
     openCreate, openEdit, close, isEditing: _isEditing,
     modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef,
   } = useFormModal<InvestmentTransaction>();
+  // The row a new entry is copied from (the register's Duplicate); cleared by
+  // every other way of opening the form.
+  const [duplicatingTransaction, setDuplicatingTransaction] = useState<
+    InvestmentTransaction | undefined
+  >(undefined);
   const [lastPriceUpdate, setLastPriceUpdate] = useState<string | null>(null);
   const [transactionFilters, setTransactionFilters] = useState<TransactionFilters>({});
   // Bumped by every write on either register and by a price refresh that
@@ -225,10 +244,15 @@ export function useInvestmentData() {
   // loading flag here put the summary, the allocation and the holdings back to
   // skeletons a second after they first drew, whenever the automatic price
   // refresh found a new quote.
+  //
+  // `keepOnFailure` is the reload after a price refresh: what is on screen is
+  // still a valuation, an older one, so a request that fails leaves it there
+  // rather than turning the page into "No data" and an empty register.
   const loadAllPortfolioData = useCallback(async (
     accountIds: string[],
     page: number = 1,
     filters: TransactionFilters = {},
+    { keepOnFailure = false }: { keepOnFailure?: boolean } = {},
   ) => {
     const summarySeq = ++summarySeqRef.current;
     const txSeq = ++transactionsSeqRef.current;
@@ -249,13 +273,13 @@ export function useInvestmentData() {
       if (summarySeqRef.current === summarySeq) {
         setPortfolioSummary(summaryData);
         setInitialSummarySettled(true);
-        writePageSnapshot(summarySnapshotKey(accountIds), summaryData);
+        writeSelectionSnapshot(SUMMARY_SNAPSHOT_KEY, accountIds, summaryData);
       }
       if (transactionsSeqRef.current === txSeq) {
         setTransactions(txResponse.data || []);
         setPagination(txResponse.pagination);
         if (isLandingView(page, filters)) {
-          writePageSnapshot<InvestmentTransactionsSnapshot>(transactionsSnapshotKey(accountIds), {
+          writeSelectionSnapshot<InvestmentTransactionsSnapshot>(TRANSACTIONS_SNAPSHOT_KEY, accountIds, {
             data: txResponse.data || [],
             pagination: txResponse.pagination,
           });
@@ -264,40 +288,51 @@ export function useInvestmentData() {
     } catch (error) {
       logger.error('Failed to load portfolio data:', error);
       if (summarySeqRef.current === summarySeq) {
-        setPortfolioSummary(null);
+        if (!keepOnFailure) setPortfolioSummary(null);
         // This request superseded the first summary's, so its answer is the
         // one the summary sections were waiting on.
         setInitialSummarySettled(true);
       }
-      if (transactionsSeqRef.current === txSeq) {
+      if (transactionsSeqRef.current === txSeq && !keepOnFailure) {
         setTransactions([]);
         setPagination(null);
       }
     }
   }, []);
 
+  const reloadAfterPriceRefresh = (lastUpdated?: string) => {
+    // New prices move every figure valued from them, not only the summary
+    // this hook fetches: the value chart and both period-result surfaces
+    // (Value change / Investment result, Portfolio performance) fetch their
+    // own and re-ask only when this key moves.
+    setWriteRefreshKey((key) => key + 1);
+    // Prefer the refresh result's timestamp, which saves a round trip; the
+    // status endpoint answers from the rows' refreshed_at, so a page load
+    // reads the same instant (#2385). Fall back to it if the result didn't
+    // carry one (e.g. when no securities to refresh).
+    if (lastUpdated) {
+      setLastPriceUpdate(lastUpdated);
+    } else {
+      loadPriceStatus();
+    }
+    // Returned so the refresh button keeps spinning until the summary has
+    // been re-valued: the sections keep their previous figures meanwhile,
+    // and the spinner is what says they are about to change.
+    return loadAllPortfolioData(selectedAccountIds, currentPage, transactionFilters, {
+      keepOnFailure: true,
+    });
+  };
+
   const { isRefreshing: isRefreshingPrices, triggerManualRefresh: handleRefreshPrices, triggerAutoRefresh } = usePriceRefresh({
-    onRefreshComplete: (lastUpdated) => {
-      // New prices move every figure valued from them, not only the summary
-      // this hook fetches: the value chart and both period-result surfaces
-      // (Value change / Investment result, Portfolio performance) fetch their
-      // own and re-ask only when this key moves.
-      setWriteRefreshKey((key) => key + 1);
-      // Prefer the refresh result's timestamp: savePriceData UPDATEs existing
-      // rows in place, so the DB-backed lastUpdated (createdAt) wouldn't advance
-      // on same-day refreshes. Fall back to the DB value if the result didn't
-      // carry one (e.g. when no securities to refresh).
-      if (lastUpdated) {
-        setLastPriceUpdate(lastUpdated);
-      } else {
-        loadPriceStatus();
-      }
-      // Returned so the refresh button keeps spinning until the summary has
-      // been re-valued: the sections keep their previous figures meanwhile,
-      // and the spinner is what says they are about to change.
-      return loadAllPortfolioData(selectedAccountIds, currentPage, transactionFilters);
-    },
+    onRefreshComplete: reloadAfterPriceRefresh,
+    // Until the first summary is in: a refresh writing beside it would reload
+    // every valuation on the page while the first ones still run (#1888).
+    holdAutomaticRefresh: isLoading || !initialSummarySettled,
   });
+  // The automatic refresh (the page's own once the first summary is in, then
+  // every 15 minutes while the site is open) reloads the same figures; the
+  // reload runs in the background, so nothing returns to its skeleton.
+  useOnAutoPriceRefresh(reloadAfterPriceRefresh);
 
   const loadPortfolioSummary = useCallback((accountIds: string[]) => {
     const fetchSummary = async () => {
@@ -307,7 +342,7 @@ export function useInvestmentData() {
         const summaryData = await investmentsApi.getPortfolioSummary(ids);
         if (summarySeqRef.current !== seq) return;
         setPortfolioSummary(summaryData);
-        writePageSnapshot(summarySnapshotKey(accountIds), summaryData);
+        writeSelectionSnapshot(SUMMARY_SNAPSHOT_KEY, accountIds, summaryData);
       } catch (error) {
         logger.error('Failed to load portfolio summary:', error);
         if (summarySeqRef.current !== seq) return;
@@ -340,7 +375,7 @@ export function useInvestmentData() {
         setTransactions(txResponse.data || []);
         setPagination(txResponse.pagination);
         if (isLandingView(page, filters)) {
-          writePageSnapshot<InvestmentTransactionsSnapshot>(transactionsSnapshotKey(accountIds), {
+          writeSelectionSnapshot<InvestmentTransactionsSnapshot>(TRANSACTIONS_SNAPSHOT_KEY, accountIds, {
             data: txResponse.data || [],
             pagination: txResponse.pagination,
           });
@@ -540,11 +575,16 @@ export function useInvestmentData() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, router, openEdit]);
 
-  const handleAccountChange = (values: string[]) => {
-    setSelectedAccountIds(values);
-    setCurrentPage(1);
-    setCashCurrentPage(1);
-  };
+  // Stable, as `selectableAccounts` below is: the page hands both to the app
+  // header's collapsed-title switcher, which re-publishes on every new identity.
+  const handleAccountChange = useCallback(
+    (values: string[]) => {
+      setSelectedAccountIds(values);
+      setCurrentPage(1);
+      setCashCurrentPage(1);
+    },
+    [setSelectedAccountIds, setCurrentPage, setCashCurrentPage],
+  );
 
   const handleDeleteTransaction = async (id: string) => {
     // Deleting one leg of a security transfer cascades to its paired leg on
@@ -593,12 +633,24 @@ export function useInvestmentData() {
     }
   };
 
-  const handleNewTransaction = () => openCreate();
-  const handleEditTransaction = (transaction: InvestmentTransaction) => openEdit(transaction);
+  const handleNewTransaction = () => {
+    setDuplicatingTransaction(undefined);
+    openCreate();
+  };
+  const handleEditTransaction = (transaction: InvestmentTransaction) => {
+    setDuplicatingTransaction(undefined);
+    openEdit(transaction);
+  };
+  const handleDuplicateTransaction = (transaction: InvestmentTransaction) => {
+    setDuplicatingTransaction(transaction);
+    openCreate();
+  };
 
   // "Create & New" keeps the form open, so the page only refreshes what it
   // shows behind it -- everything `handleFormSuccess` does bar the close.
   const handleFormCreateAndNew = () => {
+    // The form restarts blank, so the modal stops calling it a duplicate.
+    setDuplicatingTransaction(undefined);
     refreshAfterWrite();
   };
 
@@ -676,9 +728,13 @@ export function useInvestmentData() {
   // whatever order the API returned the accounts in, which can shift between
   // loads and makes the selection dropdown appear to reorder at random.
   // filter() returns a fresh array, so sorting it in place does not mutate state.
-  const selectableAccounts = accounts
-    .filter((a) => a.accountSubType === 'INVESTMENT_BROKERAGE' || !a.accountSubType)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const selectableAccounts = useMemo(
+    () =>
+      accounts
+        .filter((a) => a.accountSubType === 'INVESTMENT_BROKERAGE' || !a.accountSubType)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [accounts],
+  );
 
   return {
     // Accounts
@@ -698,11 +754,12 @@ export function useInvestmentData() {
     transactions, pagination, currentPage,
     transactionFilters, handleFiltersChange,
     handleDeleteTransaction, handleNewTransaction, handleEditTransaction, handleFormSuccess,
+    handleDuplicateTransaction,
     handleFormCreateAndNew,
     handleSecurityClick, goToPage,
 
     // Transaction form modal
-    showTransactionForm, editingTransaction,
+    showTransactionForm, editingTransaction, duplicatingTransaction,
     close, modalProps, setFormDirty, unsavedChangesDialog, formSubmitRef,
     getSelectedBrokerageAccountId,
 

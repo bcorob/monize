@@ -113,6 +113,34 @@ export const REQUIRED_DB_FUNCTIONS: readonly RequiredDbFunction[] = [
       "the currency first-price-symbol gate, which must see every other user's use of a shared coin (INV-CRYPTO-001)",
   },
   {
+    name: "category_held_by_category_row",
+    identity: "public.category_held_by_category_row(uuid)",
+    migration: "20261126214741_category_type_transfer.sql",
+    usedBy:
+      "the category type change and move, which refuse while a category row, a schedule or a setting that takes only an Income or Expense category holds the category (INV-CATEGORY-001)",
+  },
+  {
+    name: "backfill_investment_charge_lines",
+    identity: "public.backfill_investment_charge_lines(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the restore of a backup written before investment charge lines existed, which gives each restored commission its line (INV-CHARGE-001)",
+  },
+  {
+    name: "category_held_as_investment_charge",
+    identity: "public.category_held_as_investment_charge(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the category type change and move, which refuse while an investment charge line holds the category (INV-CHARGE-004)",
+  },
+  {
+    name: "category_held_as_investment_income",
+    identity: "public.category_held_as_investment_income(uuid)",
+    migration: "20261201213205_investment_charges.sql",
+    usedBy:
+      "the category type change and move, which refuse while an investment distribution holds the category as its income category (INV-CHARGE-004)",
+  },
+  {
     name: "currency_codes_referenced_by_user_data",
     identity: "public.currency_codes_referenced_by_user_data(uuid)",
     migration: "137_currency_codes_referenced_by_user.sql",

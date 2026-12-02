@@ -61,7 +61,7 @@ function confirmLineFor(card: PendingAiAction): string {
     (p.tagIcon !== undefined ? `\nIcon: ${p.tagIcon ?? "(cleared)"}` : "");
   switch (card.type) {
     case "delete_tag":
-      return `Delete this tag?\nName: ${p.name}\nIt is removed from ${p.tagCarriedCount ?? 0} transaction(s) and split line(s); nothing else on them changes.`;
+      return `Delete this tag?\nName: ${p.name}\nIt is removed from ${p.tagCarriedCount ?? 0} place(s): transactions, split lines, scheduled transactions and securities; nothing else on them changes.`;
     case "update_tag":
       return `Apply this tag edit?\nTag: ${p.previousName ?? p.name}${p.previousName ? `\nRename to: ${p.name}` : ""}${look}`;
     default:
@@ -119,11 +119,11 @@ export class McpTagsTools {
         title: "Manage tags",
         annotations: WRITE,
         description:
-          "Create, rename, recolour or delete tags. Each item names a tag by " +
-          "`name` (its current name on update/delete); an update needs a " +
-          "change, and an empty color or icon clears it. Deleting a tag " +
-          "removes it from every transaction and split line, and nothing else " +
-          "on them. To tag transactions use manage_transactions.",
+          "Create, rename, recolour or delete tags. `name` is the tag " +
+          "(current name on update/delete); an update needs a change; empty " +
+          "color or icon clears it. Deleting a tag removes it from " +
+          "transactions and split lines only, and is refused while a rule or " +
+          "report names it. To tag transactions use manage_transactions.",
         inputSchema: z.object({
           operation: manageOperation(),
           items: itemsArray(

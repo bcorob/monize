@@ -33,11 +33,11 @@ When viewing reports, you can see totals at the parent level (all "Food & Dining
 
 Navigate to **Tools > Categories** to access the category management page.
 
-![The Categories page: totals for all, income, expense and top-level categories above the category tree, each row with its icon, type, transaction count and actions](images/categories-page.png)
+![The Categories page: totals for all, income, expense and top-level categories above the category tree, each row with its icon, type, count of uses and actions](images/categories-page.png)
 
-Four cards at the top count your **Total Categories**, **Income Categories**, **Expense Categories** and **Top-Level** categories. Below them, **Search categories** finds a category by name (a matching subcategory brings its parent along, and a matching parent brings all of its subcategories), and the **All**, **Expenses** and **Income** buttons narrow the list by type.
+Four cards at the top count your **Total Categories**, **Income Categories**, **Expense Categories** and **Top-Level** categories. Below them, **Search categories** finds a category by name (a matching subcategory brings its parent along, and a matching parent brings all of its subcategories), and the **All**, **Expenses**, **Income** and **Transfer** buttons narrow the list by type.
 
-The list shows each category's icon and colour, its **Name**, its **Type**, its transaction **Count** and its **Description**. Click a column header to sort by it. Click a row to open the category's [detail page](#category-detail-page); click the category's name to see its transactions instead (see [Viewing a Category's Transactions](#viewing-a-categorys-transactions)). **Edit** and **Delete** are at the end of each row (on a phone, press and hold the row, or right-click it, to open its actions).
+The list shows each category's icon and colour, its **Name**, its **Type**, its **Count** (transactions plus every scheduled transaction, budget line, rule or other record that uses it, the same records that make a delete refuse) and its **Description**. Click a column header to sort by it. When you act as a delegate, the **Count** leaves out shared-expense people and postings, which you cannot see; deleting still refuses while they use the record. Click a row to open the category's [detail page](#category-detail-page); click the category's name to see its transactions instead (see [Viewing a Category's Transactions](#viewing-a-categorys-transactions)). **Edit** and **Delete** are at the end of each row (on a phone, press and hold the row, or right-click it, to open its actions).
 
 #### Creating a Category
 
@@ -48,7 +48,7 @@ The list shows each category's icon and colour, its **Name**, its **Type**, its 
 |-------|-------------|
 | **Category Name** | Category name (e.g., "Groceries") |
 | **Parent Category** | Optional parent for nesting; leave it on **No parent (top-level)** for a top-level category |
-| **Type** | **Expense** or **Income**. A subcategory always has its parent's type (**Type inherited from parent**) |
+| **Type** | **Expense**, **Income** or **Transfer**. A subcategory always has its parent's type (**Type inherited from parent**) |
 | **Automatic sign** | Whether an amount you type is given the category's sign (see [Automatic Sign](#automatic-sign)) |
 | **Colour** | A colour for reports and charts, picked from the palette, or none. A subcategory can **Inherit from parent** |
 | **Icon** | An icon drawn beside the category's name, or **No icon** |
@@ -62,16 +62,17 @@ A category's colour and icon appear in the category list, on its detail page, in
 
 #### Editing a Category
 
-Click **Edit** on a category's row, or **Edit** on its detail page, to change any of the fields above, then click **Update Category**. Changing a top-level category's type changes the type of all of its subcategories too. A category cannot be moved under itself or under one of its own subcategories.
+Click **Edit** on a category's row, or **Edit** on its detail page, to change any of the fields above, then click **Update Category**. Changing a top-level category's type changes the type of all of its subcategories too. A category's type cannot be changed, nor the category moved under a parent of another type, while a transaction, a scheduled transaction or a setting (a payee's default, an asset account's category, a loan's interest category) holds it or one of its subcategories and would no longer fit; Monize refuses and nothing changes. A category cannot be moved under itself or under one of its own subcategories.
 
 ![The Edit Category dialog for a subcategory, with its type, colour and automatic sign inherited from its parent](images/categories-edit-dialog.png)
 
 #### Deleting a Category
 
-Click **Delete** on a category's row or detail page. Monize first checks how many transactions and scheduled bills and deposits use the category:
+Click **Delete** on a category's row or detail page. Monize first checks how many records use the category (transactions, scheduled bills and deposits, budgets, rules, reports and more):
 
 - If none do, the dialog says the category can be safely deleted.
-- If some do, choose where they go under **Reassign to:** another category, or **Leave uncategorized**. They are moved before the category is deleted.
+- If transactions or scheduled bills and deposits use it, choose where they go under **Reassign to:** another category, or **Leave uncategorized**. They are moved and the category is deleted in one step. The picker is shown only when there is something to move.
+- If something else still uses the category, the delete is refused and nothing is moved. The dialog lists what uses it, with a link to each kind: budgets, rules, reports, email receipt profiles, payroll deductions, loan accounts and shared-expense postings. Change or remove those, then delete the category again.
 
 ![The delete dialog for a category in use, offering to reassign its transactions to another category](images/categories-delete-dialog.png)
 
@@ -85,7 +86,7 @@ Each category has a detail page with its history and analytics. Click a row on t
 
 ![A category's detail page: spending this year, the monthly average, the monthly totals chart, and the category's key information with the payees that use it as their default](images/categories-detail.png)
 
-The header shows the category's name, icon and type (and **System** for a system category), with **View Transactions**, **Edit** and **Delete**. The name is also a switcher: click it to filter your categories and jump to another without going back to the list. Below it, the page has these tabs:
+The header shows the category's name, icon and type (and **System** for a system category), with **View Transactions**, **Edit** and **Delete**. The name is also a switcher: click it to filter your categories and jump to another without going back to the list. On a phone or tablet, once you scroll the name away, the header bar reads **Categories – *category name*** with a chevron that opens the same menu. Below it, the page has these tabs:
 
 - **Overview**: **Spent This Year** (or **Received This Year** for an income category) compared with the same period last year, the **Monthly Average**, the **Average Transaction**, the number of **Transactions** and the **Last Transaction**; a chart of the monthly totals; **Top Payees** over the last 12 months or all time; the **Subcategories** breakdown with each one's share; the accounts it was **Paid From**; the **Upcoming Scheduled** bills and deposits in the category; a **Tag Breakdown** of the category's spending by the values of a [tag key](tags.md#keyvalue-tags); the category's **Key Information** (type, parent, subcategories, payees, first and largest transaction, the payees that use it as their default category); and its **Seasonality**, the typical cost of each month of the year once there is enough history.
 - **Transactions**: every transaction in the category, editable in place, with **Open in the register** to see them on the Transactions page.
@@ -97,14 +98,17 @@ Amounts in another currency are converted to your default currency, and the page
 
 Click a category's name on the Categories page (or **View Transactions** on its detail page) to open the Transactions page filtered to that category, so you can review every transaction assigned to it without setting up the filter by hand.
 
-### Income vs Expense Categories
+### Income, Expense and Transfer Categories
 
-Each category is marked as either **Income** or **Expense**:
+Each category has one of three types:
 
 - **Income categories** -- Salary, freelance income, investment returns, etc.
 - **Expense categories** -- Groceries, rent, utilities, entertainment, etc.
+- **Transfer categories** -- what a movement between your own accounts was for: Investment Contributions, Credit Card Payments, Savings Contributions and the like.
 
-This classification determines how transactions are counted in reports (income vs. expenses charts).
+Income and Expense determine how transactions are counted in reports (income vs. expenses charts). A Transfer category is neither: a transfer is not income or spending, so it never enters those totals. A Transfer category goes **only on a transfer**; Monize does not offer it on an ordinary transaction or on a split's category line, and refuses it there. The **Import Default Categories** set includes a short **Transfers** group (it applies only while you have no categories; nothing is added to an existing set); you can rename, recolour or delete it like any other, and **Create Your Own** works for Transfer categories too. A subcategory takes its parent's type, so a Transfer category's children are Transfer categories.
+
+Nothing about your existing data changes: your Income and Expense categories, and the categories your transfers already carry, stay as they are.
 
 ### Automatic Sign
 
@@ -112,7 +116,14 @@ With **Automatic sign** on, an amount you type for a transaction in the category
 
 ### Categories on Transfers
 
-Transfers move money between your own accounts, so they are never counted as income or expense. You can still optionally assign a category to a transfer. When you do, the transfer appears under that category in the monthly category breakdown, giving you visibility into where transferred money goes, while remaining excluded from income and expense totals.
+Transfers move money between your own accounts, so they are never counted as income or expense. You can still optionally assign a category to a transfer, and it may be either a **Transfer category** or, as before, an Income or Expense category.
+
+- **One category per transfer.** The category belongs to the transfer as a whole: set, change or remove it on either side and both sides follow. A transfer to another person's account, shared with you, keeps one category for each of you: your change affects your side only.
+- **A split's transfer line can carry a category too**, in the split editor, the same as a transfer entered on its own. Its category line counterpart rules do not change: an ordinary row or a split's category line takes only Income or Expense.
+- **Where it shows.** In the [Monthly & Yearly Breakdown](reports.md#spending-reports) a transfer with a Transfer category appears in the **Transfers** group under that category, as an outgoing and an incoming row; every other transfer stays in its per-account row. A budget line can name a Transfer category (see [Budgets](budgets.md#a-budget-line-on-a-transfer-category)). The category's detail page and the Transactions page filter treat it as a transfer category, and its detail page shows **Outgoing This Year**, **Incoming This Year** and **Net This Year**.
+- **Rules** can set a category of any type on a transfer. A payee's default category is never applied to a transfer.
+
+A transfer that holds an Income or Expense category keeps counting wherever it counted before; Monize does not warn about it or change it.
 
 ### System Categories
 
@@ -128,7 +139,7 @@ Payees represent the people, businesses, or entities you transact with. Every tr
 
 Navigate to **Tools > Payees** to access the payee management page.
 
-![The Payees page: counts of all, active and inactive payees and those without a default category, above the list with each payee's logo, default category, transaction count and last use](images/payees-page.png)
+![The Payees page: counts of all, active and inactive payees and those without a default category, above the list with each payee's logo, default category, count of uses and last use](images/payees-page.png)
 
 Four cards at the top count your **Total Payees**, the **Active** and **Inactive** ones, and those **Without Category**. Below them:
 
@@ -136,7 +147,7 @@ Four cards at the top count your **Total Payees**, the **Active** and **Inactive
 - **Status**: **All**, **Active** or **Inactive**.
 - **Default Category**: **All Payees**, **No Default Category**, or **Uncategorized Txns** (payees that have transactions without a category).
 
-The list shows each payee's logo, **Name**, **Default Category**, transaction **Count**, number of **Aliases**, **Last Used** date, **Created** date, **Status** and **Notes**; which columns fit depends on the width of the screen. A payee with uncategorized transactions shows how many beside its name. Click a column header to sort by it. Click a row to open the payee's [detail page](#payee-detail-page); click the payee's name to see its transactions instead. Each row has **Merge**, **Edit** and **Delete** (**Reactivate** in place of **Merge** for an inactive payee).
+The list shows each payee's logo, **Name**, **Default Category**, **Count** (transactions plus every scheduled transaction, warranty, rule or other record that uses it), number of **Aliases**, **Last Used** date, **Created** date, **Status** and **Notes**; which columns fit depends on the width of the screen. A payee with uncategorized transactions shows how many beside its name. Click a column header to sort by it. When you act as a delegate, the **Count** leaves out shared-expense people and postings, which you cannot see; deleting still refuses while they use the payee. Click a row to open the payee's [detail page](#payee-detail-page); click the payee's name to see its transactions instead. Each row has **Merge**, **Edit** and **Delete** (**Reactivate** in place of **Merge** for an inactive payee).
 
 The **Maintenance** menu beside **+ New Payee** holds the bulk tools: **Auto-Merge Payees**, **Deactivate Unused**, **Auto-Assign Categories**, **Apply Default Categories** and **Payee Lookup settings**, each described below.
 
@@ -172,7 +183,7 @@ When you set or change the default category of a payee that already has transact
 
 #### Deleting a Payee
 
-Click **Delete** on a payee's row and confirm. Only a payee that no transaction or scheduled transaction uses can be deleted; for one that is still in use, [merge](#merging-payees) it into another payee, or [deactivate](#deactivating-unused-payees) it to hide it from the payee lists while keeping its history.
+Click **Delete** on a payee's row and confirm. Only a payee that nothing uses can be deleted. If a transaction, a scheduled transaction, a warranty, a rule, a saved report or another record still uses it, the dialog says **Cannot delete** and lists each kind with a count and a link. For a payee that is still in use, [merge](#merging-payees) it into another payee, or [deactivate](#deactivating-unused-payees) it to hide it from the payee lists while keeping its history.
 
 ### Payee Detail Page
 
@@ -180,7 +191,7 @@ Each payee has a detail page with its history, its contact details and its alias
 
 ![A payee's detail page: spending this year, the average transaction, the monthly totals chart, and the payee's key information with its contact details](images/payees-detail.png)
 
-The header shows the payee's logo and name (the logo links to its website), **Inactive** for a deactivated payee, and **View Transactions**, **Merge**, **Edit** and **Deactivate** (or **Reactivate**). The name is also a switcher: click it to filter your payees and jump to another. Below it, the page has three tabs:
+The header shows the payee's logo and name (the logo links to its website), **Inactive** for a deactivated payee, and **View Transactions**, **Merge**, **Edit** and **Deactivate** (or **Reactivate**). The name is also a switcher: click it to filter your active payees and jump to another (inactive payees are not listed). On a phone or tablet, once you scroll the name away, the header bar reads **Payees – *payee name*** with a chevron that opens the same menu. Below it, the page has three tabs:
 
 - **Overview**: **Spent This Year** (or **Received This Year**) compared with the same period last year, the **Average Transaction**, the number of **Transactions**, the **Last Transaction**, the **Recurring** charge Monize detects (its cadence and usual amount, and whether the price went up or down), and the number of **Uncategorized** transactions (click it to apply the default category to them, or to set one); a chart of the monthly totals; **Top Categories** over the last 12 months or all time; the accounts it was **Paid From**; **Bills & Recurring**, the pattern detected over the last 12 months and the next scheduled bill; the payee's **Key Information** (default category, status, first, last and largest transaction, aliases, website, address, phone, email and notes, with **Look up contact details**); and its **Seasonality**.
 - **Transactions**: every transaction with the payee, editable in place, with **Open in the register**.
@@ -200,6 +211,8 @@ One of the most powerful features of payees is the **default category**. When yo
 4. During [import](importing-transactions.md), the default category is applied automatically when the payee is matched
 
 For example, if you set "Loblaws" with a default category of "Groceries," every new transaction to Loblaws will automatically be categorized as Groceries.
+
+A payee without a default category is not left blank: a new transaction for it starts with the category of the payee's most recent transaction, which you can change before saving. A default category, once set, always takes precedence.
 
 **Maintenance > Apply Default Categories** catches up on the past in one step: it categorizes every uncategorized transaction with its payee's default category, across all payees, after telling you how many transactions and payees it will change. Manually categorized transactions, transfers and split transactions are left unchanged.
 

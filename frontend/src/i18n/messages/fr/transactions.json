@@ -49,7 +49,9 @@
     "editAria": "Modifier la catégorie",
     "collapseAria": "Masquer les informations de la catégorie",
     "show": "Afficher les informations de la catégorie",
-    "amountUnavailable": "Pas de taux"
+    "amountUnavailable": "Pas de taux",
+    "transfer": "Virement",
+    "totalTransferred": "Total viré"
   },
   "accountWidget": {
     "currentBalance": "Solde actuel",
@@ -125,7 +127,9 @@
       "attachments": "Pièces jointes",
       "status": "Statut",
       "statusHelp": "Non rapproché, Encaissé ou Rapproché sont des étapes vers la correspondance avec un relevé bancaire. Annulé annule une transaction mais conserve son enregistrement ; elle ne modifie plus le solde du compte.",
-      "actions": "Actions"
+      "actions": "Actions",
+      "payment": "Paiement",
+      "deposit": "Dépôt"
     },
     "sort": {
       "balanceHiddenHint": "Triez par date pour voir le solde courant",
@@ -150,7 +154,11 @@
       "transferTitle": "Supprimer le virement",
       "transactionTitle": "Supprimer la transaction",
       "transferMessage": "Êtes-vous sûr de vouloir supprimer ce virement ? Les deux transactions liées seront supprimées.",
+      "splitLegTitle": "Retirer le virement de la ventilation",
+      "splitLegMessage": "Ce virement est une ligne d'une opération ventilée {hasPayee, select, true {avec {payee} } other {}}du {date}. La suppression retire uniquement cette ligne et recalcule le total de la ventilation. La ventilation et ses autres lignes sont conservées.",
       "transactionMessage": "Êtes-vous sûr de vouloir supprimer cette transaction ? Cette action est irréversible.",
+      "investmentTitle": "Supprimer la transaction d'investissement",
+      "investmentMessage": "Il s'agit du volet espèces d'une transaction d'investissement. La supprimer supprime aussi la transaction d'investissement, ainsi que son effet sur vos positions. Cette action est irréversible.",
       "success": "Transaction supprimée",
       "transferSuccess": "Virement supprimé",
       "error": "Échec de la suppression de la transaction",
@@ -191,7 +199,26 @@
       "editButton": "Modifier",
       "deleteButton": "Supprimer"
     },
-    "itemNamePlural": "transactions"
+    "itemNamePlural": "transactions",
+    "folio": {
+      "entriesShown": "{count, plural, one {# écriture affichée} other {# écritures affichées}}",
+      "legendCleared": "encaissé",
+      "legendReconciled": "rapproché",
+      "legendRule": "Le trait sous chaque solde compare ce solde au plus élevé de cette page.",
+      "markCleared": "e",
+      "markReconciled": "R"
+    },
+    "pebble": {
+      "inspectorLabel": "Transaction sélectionnée",
+      "balanceAfter": "Solde après",
+      "splits": "Répartition",
+      "yesterday": "Hier"
+    },
+    "dayHeading": {
+      "closingBalance": "Solde en fin de journée",
+      "continuedPrevious": "Suite à la page précédente",
+      "continuedNext": "Suite à la page suivante"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Dupliquer",
     "scheduleRecurring": "Planifier comme récurrente",
     "delete": "Supprimer"
+  },
+  "provisional": {
+    "label": "Montant estimé",
+    "tooltip": "Monize a estimé ce montant au taux de change historique en important le côté de ce virement provenant de l’autre compte. Il reste une estimation jusqu’à l’importation du fichier propre à ce compte ou jusqu’à ce que vous confirmiez le montant.",
+    "confirmAction": "Confirmer le montant",
+    "confirmActionTitle": "Conserver ce montant comme le montant réellement reçu ou payé",
+    "confirmed": "Montant confirmé",
+    "confirmFailed": "Impossible de confirmer le montant"
   },
   "filter": {
     "favourites": "Favoris :",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "S’applique à toute la transaction, lignes masquées comprises : {fields}.",
+      "category": "La catégorie change uniquement pour les lignes correspondantes.",
+      "match": "Dans ce rapport",
+      "hidden": "Masquée dans ce rapport",
+      "exclude": "Exclure la transaction"
+    },
     "banner": {
       "selected": "{count, plural, one {# transaction sélectionnée} other {# transactions sélectionnées}}",
       "selectAllMatching": "Sélectionner les {count} transactions correspondantes",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "L'autre côté de ce virement se trouve dans un compte qui n'est plus partagé avec vous. Son montant, sa date et ses comptes sont verrouillés, mais vous pouvez toujours modifier les détails de cette transaction.",
-    "transferCategoryNote": "Facultatif. Le transfert ne comptera toujours pas comme un revenu ni une dépense, mais cette catégorie lui permet d'apparaître dans la répartition mensuelle par catégorie (par exemple des versements d'investissement mensuels).",
+    "transferCategoryNote": "Facultatif. Le virement ne comptera toujours ni comme un revenu ni comme une dépense. Une catégorie de virement le liste sous cette catégorie dans la ventilation mensuelle par catégorie (par exemple des contributions d'investissement mensuelles) ; une catégorie de revenus ou de dépenses compte comme avant.",
     "amountReceivedNote": "Montant reçu après conversion de devise",
     "splitTransaction": "Répartir la transaction",
     "splitDisabledDuringTour": "Indisponible pendant la visite guidée",
@@ -482,9 +524,32 @@
       "expires": "Expire le {date}",
       "loading": "Chargement des garanties",
       "loadError": "Les garanties de cette transaction n'ont pas pu être chargées.",
-      "empty": "Aucune garantie pour l'instant"
+      "empty": "Aucune garantie pour l'instant",
+      "linkExisting": "Lier une existante",
+      "link": {
+        "title": "Lier une garantie",
+        "help": "Choisissez une garantie existante pour la lier à cette transaction. Une garantie est liée à un seul achat : une garantie liée ailleurs est déplacée ici.",
+        "searchPlaceholder": "Rechercher des garanties",
+        "loadFailed": "Les garanties n'ont pas pu être chargées.",
+        "retry": "Réessayer",
+        "empty": "Aucune autre garantie à lier. Ajoutez-en une à la place.",
+        "emptySearch": "Aucune garantie ne correspond à la recherche.",
+        "bought": "Acheté le {date}",
+        "boughtFrom": "Acheté le {date} chez {vendor}",
+        "linkedElsewhere": "Liée à un autre achat ; la lier la déplace ici.",
+        "linkRow": "Lier {name}",
+        "linkButton": "Lier",
+        "hasMore": "Affichage des {count} premières. Recherchez pour trouver la bonne.",
+        "failed": "La garantie n'a pas pu être liée.",
+        "linked": "Garantie liée",
+        "moveTitle": "Déplacer la garantie",
+        "moveMessage": "« {name} » est liée à un autre achat. La lier à cette transaction à la place ? L'autre achat ne l'affichera plus.",
+        "moveConfirm": "Déplacer ici"
+      }
     },
-    "conversionLockedNote": "Ce virement appartient à une transaction fractionnée ou au compte d'un autre propriétaire ; il ne peut donc rester ici qu'un virement. Modifiez-le depuis la répartition ou supprimez-le et créez l'écriture souhaitée."
+    "conversionLockedNote": "Ce virement appartient à une transaction fractionnée ou au compte d'un autre propriétaire ; il ne peut donc rester ici qu'un virement. Modifiez-le depuis la répartition ou supprimez-le et créez l'écriture souhaitée.",
+    "modeGroupLabel": "Type de transaction",
+    "entryHint": "Tab passe d’un champ à l’autre. Échap ferme."
   },
   "splitEditor": {
     "header": "Détails de la répartition",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Afficher et modifier les montants ventilés en {code}"
     },
     "splitLabel": "Répartition {number}",
+    "accountForSplit": "Compte de la ventilation {number}",
+    "transferCategoryForSplit": "Catégorie de la ventilation {number}",
+    "transferCategoryPlaceholder": "Catégorie (facultatif)",
     "columns": {
       "type": "Type",
       "categoryAccount": "Catégorie / Compte",
@@ -570,7 +638,9 @@
       "message": "Tous les comptes sélectionnés ont un solde nul ; il n'y a donc aucun graphique de solde à afficher."
     },
     "monthlyTotals": {
-      "title": "Totaux mensuels",
+      "titleMonthly": "Totaux mensuels",
+      "titleQuarterly": "Totaux trimestriels",
+      "titleYearly": "Totaux annuels",
       "noData": "Aucune donnée de transaction disponible",
       "monthlyAvg": "Moy. mensuelle",
       "quarterlyAvg": "Moy. trimestrielle",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Virements",
         "split": "Opérations ventilées",
-        "uncategorized": "Sans catégorie"
+        "uncategorized": "Sans catégorie",
+        "provisional": "Montants estimés"
       },
       "has": {
         "attachment": "Possède une pièce jointe",
@@ -696,5 +767,145 @@
         "tag": "Possède une étiquette"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Ajout rapide",
+    "title": "Ajout rapide",
+    "description": "Saisissez ce que vous avez dépensé, reçu ou déplacé, par exemple 84.37 Loblaws courses. Choisissez n’importe quelle partie de l’interprétation pour la modifier.",
+    "inputLabel": "Saisie",
+    "placeholder": "p. ex. 84.37 Loblaws courses",
+    "readAs": "Interprété comme",
+    "memoLabel": "Description :",
+    "reading": "Lecture de la saisie...",
+    "readFailed": "Échec de la lecture de la saisie",
+    "tooLong": "Cette ligne est trop longue pour être lue. Raccourcissez-la pour continuer.",
+    "tryAgain": "Réessayer",
+    "pinRefused": {
+      "title": "Un élément que vous avez choisi n’est plus disponible",
+      "description": "Un compte, un bénéficiaire ou une catégorie choisi sur une pastille a été clôturé ou supprimé depuis. Effacez vos modifications pour relire la saisie.",
+      "clearChanges": "Effacer les modifications"
+    },
+    "fullForm": "Formulaire complet",
+    "save": "Enregistrer",
+    "saveAndNew": "Enregistrer et nouveau",
+    "saveAndNewDescription": "Enregistrez-la et videz la ligne pour la suivante.",
+    "cannotSave": "Cette saisie ne peut pas être enregistrée telle quelle. Utilisez Formulaire complet pour la terminer.",
+    "kinds": {
+      "payment": "Paiement",
+      "deposit": "Dépôt",
+      "transfer": "Virement"
+    },
+    "fields": {
+      "kind": "Type"
+    },
+    "chipName": {
+      "typed": "{field} : {value}",
+      "guessed": "{field} : {value}, deviné",
+      "assumed": "{field} : {value}, non saisi",
+      "missing": "{field} : manquant",
+      "matches": "{field} : {value}, {count, plural, one {# correspondance} other {# correspondances}}",
+      "new": "{field} : {value}, nouveau bénéficiaire"
+    },
+    "need": {
+      "missing": "Manquant",
+      "matches": "{count, plural, one {# correspondance} other {# correspondances}}",
+      "new": "Nouveau"
+    },
+    "cleared": {
+      "payee": "Aucun bénéficiaire",
+      "category": "Aucune catégorie"
+    },
+    "editor": {
+      "alternatives": "Autres correspondances",
+      "done": "Terminé",
+      "categoryPlaceholder": "Sélectionner une catégorie..."
+    },
+    "balance": {
+      "after": "{account} : {current} actuellement, {after} après l’enregistrement",
+      "movesOn": "{account} : {current} actuellement. Le solde change le {date}.",
+      "current": "{account} : {current} actuellement",
+      "nowLabel": "Actuellement",
+      "afterLabel": "Après l’enregistrement",
+      "movesOnNote": "Change le {date}"
+    },
+    "blockers": {
+      "missingAmount": "Saisissez un montant.",
+      "zeroAmount": "Le montant ne peut pas être nul.",
+      "amountPrecision": "Le montant comporte plus de décimales que n’en accepte la devise du compte.",
+      "missingAccount": "Choisissez un compte.",
+      "ambiguousAccount": "Plusieurs comptes correspondent. Choisissez-en un.",
+      "missingToAccount": "Choisissez le compte qui reçoit l’argent.",
+      "sameAccount": "Un virement nécessite deux comptes différents.",
+      "amountTooLarge": "Le montant dépasse ce qu’une transaction peut contenir.",
+      "foreignCurrency": "Le montant est dans une devise autre que celle du compte. Utilisez Formulaire complet pour le saisir.",
+      "crossCurrencyTransfer": "Les deux comptes ont des devises différentes. Utilisez Formulaire complet pour ce virement.",
+      "unknown": "Cette saisie ne peut pas être enregistrée ici. Utilisez Formulaire complet pour la terminer."
+    },
+    "assumedNote": "Le champ en pointillés n’a pas été saisi. Il a été rempli pour vous, vérifiez-le.",
+    "hints": {
+      "enter": "Entrée enregistre",
+      "shiftEnter": "Maj Entrée enregistre et en commence une autre",
+      "tab": "Tab passe d’un champ à l’autre",
+      "esc": "Échap ferme"
+    }
+  },
+  "deleted": {
+    "title": "Transactions supprimées",
+    "subtitle": "Un historique des transactions que vous avez supprimées. Il est en lecture seule.",
+    "columns": {
+      "date": "Date",
+      "account": "Compte",
+      "payee": "Bénéficiaire",
+      "category": "Catégorie",
+      "amount": "Montant",
+      "deletedAt": "Supprimée",
+      "deletedBy": "Supprimée par",
+      "via": "Via",
+      "status": "Statut"
+    },
+    "filters": {
+      "searchPlaceholder": "Rechercher par bénéficiaire, catégorie ou description...",
+      "account": "Compte",
+      "allAccounts": "Tous les comptes",
+      "from": "Supprimées depuis le",
+      "to": "Supprimées jusqu'au",
+      "showReplaced": "Afficher les lignes remplacées par des modifications"
+    },
+    "by": {
+      "self": "Moi",
+      "delegate": "Un délégué",
+      "other": "Un autre utilisateur"
+    },
+    "via": {
+      "app": "Application",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "Assistant IA",
+      "import": "Import",
+      "bank_sync": "Synchronisation bancaire",
+      "system": "Système"
+    },
+    "unknown": "Inconnu",
+    "accountDeleted": "Compte supprimé",
+    "restoredAt": "Restaurée le {date}",
+    "replaced": "Remplacée par une modification",
+    "deletedCaption": "Supprimée le {date} par {by} via {via}",
+    "forbiddenTitle": "Indisponible",
+    "forbiddenBody": "Seul le propriétaire du compte peut voir les transactions supprimées. Revenez à vos propres données pour les voir.",
+    "loadFailedTitle": "Échec du chargement des transactions supprimées",
+    "loadFailedBody": "Vérifiez votre connexion et réessayez.",
+    "tryAgain": "Réessayer",
+    "loading": "Chargement des transactions supprimées...",
+    "emptyTitle": "Aucune transaction supprimée",
+    "emptyBody": "Les transactions que vous supprimez apparaissent ici.",
+    "itemName": "transactions supprimées",
+    "count": "{count, plural, one {# transaction supprimée} other {# transactions supprimées}}",
+    "filteredEmptyTitle": "Aucune transaction supprimée ne correspond à ces filtres",
+    "filteredEmptyBody": "Modifiez ou effacez les filtres pour en voir plus.",
+    "dateRangeHint": "« Supprimées depuis le » ne peut pas être postérieure à « Supprimées jusqu'au ».",
+    "accountsFailed": "Impossible de charger les comptes.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Voir les transactions supprimées"
   }
 }

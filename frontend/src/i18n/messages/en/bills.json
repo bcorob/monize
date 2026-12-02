@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "One or more schedules could not be priced",
     "summaryDueNow": "Due Now",
     "loadingText": "Loading scheduled transactions...",
-    "chartUnavailable": "Chart temporarily unavailable"
+    "chartUnavailable": "Chart temporarily unavailable",
+    "eyebrow": "Recurring"
   },
   "viewTabs": {
     "filterLabel": "Schedule type",
@@ -58,7 +59,9 @@
     "untitledTransaction": "Transaction",
     "tooltipEstimated": "(estimated)",
     "unavailableUnknownEstimates": "This forecast cannot be shown yet: the estimated amount of a bill in it is unknown, and a projected balance builds on every day before it. Enter that occurrence's amount, or turn off Estimate on the bill.",
-    "unknownEstimateItem": "{name}: {reason}"
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanCredits": "This forecast cannot be shown yet: after its next occurrence, how much of a loan payment goes to the loan depends on the loan's balance, which a projected balance cannot work out here. Affected: {names}.",
+    "unavailableCrossCurrencyCredits": "This forecast cannot be shown yet: part of a payment goes to an account in another currency, and the amount that lands there is set when the payment posts, so it cannot be projected in advance. Affected: {names}."
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "Export",
     "exportTitle": "Export bills and deposits to CSV",
     "exported": "{count, plural, one {Exported # schedule} other {Exported # schedules}}"
+  },
+  "outlook": {
+    "title": "Next fourteen days",
+    "stripLabel": "Scheduled bills and deposits over the next fourteen days: money in above the line, money out below it",
+    "today": "Today",
+    "nextUpOn": "Next up, {date}",
+    "daysLabel": "The next fourteen days, one chip per day"
   }
 }

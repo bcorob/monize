@@ -5,10 +5,16 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { HelpLink } from '@/components/help/HelpLink';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
+import { useDateFormat } from '@/hooks/useDateFormat';
 import { formatAccountType } from '@/lib/account-utils';
-import { MnyImportOptionsInput, MnyPreview } from '@/lib/import-mny';
-import { mnyErrorDocsLink } from '@/lib/import-mny-error-docs';
+import { MnyImportOptionsInput, MnyPreview, MnyRename } from '@/lib/import-mny';
+import {
+  BinaryImportFormat,
+  MNY_FORMAT,
+  isStagedFileMissing,
+} from '@/lib/binary-import-format';
 import { MnyBillsPanel } from './MnyBillsPanel';
+import { MnyNameFixesPanel, hasBlankRename } from './MnyNameFixesPanel';
 import { MnyWarningsPanel } from './MnyWarningsPanel';
 import { Th } from '@/components/ui/Table';
 
@@ -32,8 +38,12 @@ interface MnyReviewStepProps {
     key: K,
     value: MnyImportOptionsInput[K],
   ) => void;
+  /** Sets the name a too-long name is imported under. */
+  onSetRename: (rename: MnyRename) => void;
   onBack: () => void;
   onImport: () => void;
+  /** Which file format this is; Money when omitted. */
+  format?: BinaryImportFormat;
 }
 
 /**
@@ -60,17 +70,21 @@ export function MnyReviewStep({
   onToggleBill,
   onSetAllBills,
   onSetOption,
+  onSetRename,
   onBack,
   onImport,
+  format = MNY_FORMAT,
 }: MnyReviewStepProps) {
   const t = useTranslations('import');
   const tc = useTranslations('common');
-  const { formatCurrency } = useNumberFormat();
+  const { formatCurrency, formatNumber } = useNumberFormat();
+  const { formatDate } = useDateFormat();
 
   const { counts, fileCounts } = preview;
   const includedCount = preview.accounts.filter(
     (account) => account.handle === null || !excludedHandles.has(account.handle),
   ).length;
+  const blankRename = hasBlankRename(preview.nameFixes, options.renames);
 
   return (
     // Wider than the rest of the wizard on purpose: this step carries the
@@ -78,18 +92,28 @@ export function MnyReviewStep({
     // warnings panel, and at max-w-4xl every one of them wraps.
     <div className="max-w-6xl mx-auto">
       <h2 className="text-lg font-semibold text-foreground mb-1">
-        {t('mnyReview.heading')}
+        {t(format.copy.reviewHeading)}
       </h2>
       <p className="text-sm text-muted-foreground mb-6">
-        {t('mnyReview.fileSummary', {
+        {t(format.copy.fileSummary, {
           filename: preview.filename,
-          era: t(`mnyReview.era.${preview.era}`),
+          // Each format's sentence names only what it has: a Money era, or a
+          // KMyMoney file-format version.
+          ...(format.showEra
+            ? { era: t(`mnyReview.era.${preview.era}`) }
+            : { fixVersion: preview.kmyFile?.fixVersion ?? t('kmyReview.versionUnknown') }),
           currency: preview.baseCurrency,
         })}
+        {format.copy.reviewAsOf && preview.kmyFile?.asOf && (
+          <>
+            {' '}
+            {t(format.copy.reviewAsOf, { date: formatDate(preview.kmyFile.asOf) })}
+          </>
+        )}
       </p>
 
       {/* What this Money version could not supply */}
-      {preview.missingTables.length > 0 && (
+      {format.showMissingTables && preview.missingTables.length > 0 && (
         <div className="mb-6 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
           <p className="text-sm text-amber-800 dark:text-amber-300">
             {t('mnyReview.missingTables', {
@@ -129,7 +153,7 @@ export function MnyReviewStep({
         />
         {counts.tagsInFile > 0 && (
           <SummaryTile
-            label={t('mnyReview.counts.tags')}
+            label={t(format.copy.countsTags)}
             value={String(counts.tagsToCreate)}
             detail={t('mnyReview.counts.ofTotal', { total: counts.tagsInFile })}
           />
@@ -170,13 +194,29 @@ export function MnyReviewStep({
         </div>
       )}
 
+      {/* Payee aliases and default categories a KMyMoney file's payees bring */}
+      {format.copy.countsPayeeAliases &&
+        format.copy.countsPayeeAliasesDetail &&
+        ((counts.payeeAliasesToCreate ?? 0) > 0 ||
+          (counts.payeeDefaultCategoriesToSet ?? 0) > 0) && (
+          <div className="mb-6">
+            <SummaryTile
+              label={t(format.copy.countsPayeeAliases)}
+              value={formatNumber(counts.payeeAliasesToCreate ?? 0, 0)}
+              detail={t(format.copy.countsPayeeAliasesDetail, {
+                count: counts.payeeDefaultCategoriesToSet ?? 0,
+              })}
+            />
+          </div>
+        )}
+
       {/* Bills: how many rows the file holds versus how many are live series */}
       {fileCounts.bills > 0 && (
         <div className="mb-6">
           <SummaryTile
-            label={t('mnyReview.counts.bills')}
+            label={t(format.copy.countsBills)}
             value={String(counts.billsDetected)}
-            detail={t('mnyReview.counts.billsOfRows', {
+            detail={t(format.copy.countsBillsOfRows, {
               rows: fileCounts.bills,
             })}
           />
@@ -281,7 +321,7 @@ export function MnyReviewStep({
                       )}
                       {account.name !== account.moneyName && (
                         <span className="block text-xs text-muted-foreground">
-                          {t('mnyReview.table.renamedFrom', {
+                          {t(format.copy.renamedFrom, {
                             name: account.moneyName,
                           })}
                         </span>
@@ -334,14 +374,24 @@ export function MnyReviewStep({
         </div>
       </div>
 
+      {/* Names longer than Monize stores, each renamed before the import */}
+      <MnyNameFixesPanel
+        nameFixes={preview.nameFixes}
+        renames={options.renames}
+        onSetRename={onSetRename}
+      />
+
       {/* Bills the import will create, ticked individually */}
       <MnyBillsPanel
         bills={preview.bills}
         selectedHandles={selectedBillHandles}
-        unsupported={preview.missingTables.includes('BILL')}
+        unsupported={
+          format.showMissingTables && preview.missingTables.includes('BILL')
+        }
         skipped={counts.billsSkipped}
         onToggleBill={onToggleBill}
         onSetAllBills={onSetAllBills}
+        format={format}
       />
 
       {/* Options */}
@@ -352,13 +402,13 @@ export function MnyReviewStep({
         <div className="space-y-2">
           <OptionCheckbox
             label={t('mnyReview.options.referencedOnlyPayees')}
-            hint={t('mnyReview.options.referencedOnlyPayeesHint')}
+            hint={t(format.copy.referencedOnlyPayeesHint)}
             checked={options.referencedOnlyPayees ?? true}
             onChange={(value) => onSetOption('referencedOnlyPayees', value)}
           />
           <OptionCheckbox
             label={t('mnyReview.options.referencedOnlyCategories')}
-            hint={t('mnyReview.options.referencedOnlyCategoriesHint')}
+            hint={t(format.copy.referencedOnlyCategoriesHint)}
             checked={options.referencedOnlyCategories ?? true}
             onChange={(value) => onSetOption('referencedOnlyCategories', value)}
           />
@@ -370,7 +420,7 @@ export function MnyReviewStep({
           />
           <OptionCheckbox
             label={t('mnyReview.options.importPrices')}
-            hint={t('mnyReview.options.importPricesHint')}
+            hint={t(format.copy.importPricesHint)}
             checked={options.importPrices ?? true}
             onChange={(value) => onSetOption('importPrices', value)}
           />
@@ -400,7 +450,7 @@ export function MnyReviewStep({
                 {t('mnyReview.options.wipeExistingData')}
               </span>
               <span className="block text-xs text-muted-foreground">
-                {t('mnyReview.options.wipeExistingDataHint')}
+                {t(format.copy.wipeExistingDataHint)}
               </span>
             </span>
           </label>
@@ -416,6 +466,7 @@ export function MnyReviewStep({
       <MnyWarningsPanel
         warnings={preview.warnings}
         heading={t('mnyReview.warningsHeading')}
+        format={format}
       />
 
       {/*
@@ -432,17 +483,17 @@ export function MnyReviewStep({
             {t('mnyReview.startFailedHeading')}
           </h3>
           <p className="mt-1 text-sm text-red-700 dark:text-red-300">
-            {startError.message || t('mnyErrors.mnyImportFailed')}
+            {startError.message || t(format.errorKey('mnyImportFailed'))}
           </p>
           <p className="mt-2 text-sm">
             <HelpLink
-              link={mnyErrorDocsLink(startError.code)}
+              link={format.errorDocsLink(startError.code)}
               className="font-medium text-red-800 underline hover:text-red-900 dark:text-red-300 dark:hover:text-red-100"
             >
               {t('mnyImporting.learnMore')}
             </HelpLink>
           </p>
-          {startError.code === 'mnyStagedFileMissing' && (
+          {isStagedFileMissing(startError.code) && (
             <Button
               variant="outline"
               className="mt-3"
@@ -462,7 +513,7 @@ export function MnyReviewStep({
         <Button
           onClick={onImport}
           isLoading={isLoading}
-          disabled={includedCount === 0}
+          disabled={includedCount === 0 || blankRename}
         >
           {t('mnyReview.startImport')}
         </Button>

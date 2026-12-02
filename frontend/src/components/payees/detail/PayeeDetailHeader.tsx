@@ -1,17 +1,24 @@
 'use client';
 
+import { useContext } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   ArrowTopRightOnSquareIcon,
   ChevronLeftIcon,
 } from '@heroicons/react/24/outline';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { EntitySwitcher } from '@/components/ui/EntitySwitcher';
+import {
+  CollapsingTitleContext,
+  useCollapsingHeaderTitle,
+} from '@/hooks/useCollapsingHeaderTitle';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { parseLocalDate } from '@/lib/utils';
 import { toSafeExternalUrl } from '@/lib/external-url';
 import type { Payee } from '@/types/payee';
 import { PayeeLogo } from '@/components/payees/PayeeLogo';
-import { PayeeSwitcher } from './PayeeSwitcher';
+import { usePayeeSwitcher } from './PayeeSwitcher';
 
 interface PayeeDetailHeaderProps {
   payee: Payee;
@@ -28,9 +35,8 @@ interface PayeeDetailHeaderProps {
   /** Deactivate for an active payee, reactivate for an inactive one. */
   onToggleActive: () => void;
   isTogglePending: boolean;
-  /** Payees the caret beside the name can jump to. */
+  /** Payees the caret beside the name can jump to; inactive ones are left out. */
   payees: readonly Payee[];
-  onSelectPayee: (id: string) => void;
 }
 
 /**
@@ -48,9 +54,16 @@ export function PayeeDetailHeader({
   onToggleActive,
   isTogglePending,
   payees,
-  onSelectPayee,
 }: PayeeDetailHeaderProps) {
   const t = useTranslations('payeeDetail');
+  const tp = useTranslations('payees');
+  const switcher = usePayeeSwitcher(payee.id, payees);
+  // Below `xl`, once the name scrolls behind the app header, the header reads
+  // "Payees - <this payee>" and carries the same caret.
+  const collapses = useContext(CollapsingTitleContext);
+  const titleRef = useCollapsingHeaderTitle<HTMLHeadingElement>(
+    collapses ? { title: tp('page.title'), context: payee.name, switcher } : null,
+  );
   const { formatDate } = useDateFormat();
 
   // Null unless the stored address is really http(s); a link built from an
@@ -66,11 +79,11 @@ export function PayeeDetailHeader({
       : payee.createdAt;
 
   return (
-    <div className="mb-6">
+    <div className="ui-detail-header mb-6">
       <button
         type="button"
         onClick={onBack}
-        className="mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+        className="ui-detail-back mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
       >
         <ChevronLeftIcon className="h-4 w-4" aria-hidden="true" />
         {t('backToPayees')}
@@ -80,16 +93,12 @@ export function PayeeDetailHeader({
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-0 items-center gap-1">
             <PayeeLogo payee={payee} size={28} className="mr-2" />
-            <h1 className="truncate text-2xl font-bold text-gray-900 dark:text-gray-100">
+            <h1 ref={titleRef} className="ui-detail-title truncate text-2xl font-bold text-gray-900 dark:text-gray-100">
               {payee.name}
             </h1>
             {/* Jump straight to another payee instead of going back to the
                 list and clicking again. */}
-            <PayeeSwitcher
-              currentId={payee.id}
-              payees={payees}
-              onSelect={onSelectPayee}
-            />
+            <EntitySwitcher {...switcher} />
             {websiteUrl && (
               // `noopener` is the security control, not decoration: without it
               // the opened page gets a handle on this one via window.opener.
@@ -110,9 +119,9 @@ export function PayeeDetailHeader({
           </div>
 
           {!payee.isActive && (
-            <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+            <Badge className="ui-detail-pill">
               {t('header.inactiveBadge')}
-            </span>
+            </Badge>
           )}
         </div>
 
@@ -139,7 +148,7 @@ export function PayeeDetailHeader({
         </div>
       </div>
 
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+      <p className="ui-detail-meta mt-1 text-sm text-gray-500 dark:text-gray-400">
         {t('header.since', { date: formatDate(sinceDate) })}
       </p>
     </div>

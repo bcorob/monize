@@ -1,15 +1,16 @@
+import { assetValueChangeExclusionSql } from "../../common/asset-value-change-filter.util";
 import { Injectable, Logger } from "@nestjs/common";
+import type { CategoryType } from "../../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../../common/db/scoped-db";
-import { todayInTimezone } from "../../common/date-utils";
-import { getEffectiveTimezoneOfUser } from "../../common/users-by-timezone.util";
+import { userTodayYMD } from "../../common/users-by-timezone.util";
 import { Transaction } from "../../transactions/entities/transaction.entity";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
 import { RecurringCharge } from "../../transactions/recurring-charges.util";
 import { Category } from "../../categories/entities/category.entity";
 import { FxAggregate } from "../../common/fx-aggregate";
 import { roundMoney } from "../../common/round.util";
-import { isNetSpending } from "../../built-in-reports/spending-reports.service";
+import { includesSpendingCategory } from "../../built-in-reports/spending-reports.service";
 import { buildRateIndex } from "../../common/time-series/rate-index.util";
 import {
   convertRateBasis,
@@ -64,6 +65,7 @@ interface SpendingRow {
   month: string;
   categoryId: string;
   categoryName: string;
+  categoryType: CategoryType;
   currencyCode: string;
   net: string;
   txnCount: string;
@@ -104,10 +106,10 @@ export class InsightsAggregatorService {
   ): Promise<SpendingAggregates> {
     // The user's financial today (A26-L29), never a local-midnight Date read
     // back in UTC: the month a person is in follows their own zone.
-    const today = await withScopedDb(this.dataSource, async (manager) => {
-      const timezone = await getEffectiveTimezoneOfUser(manager, userId);
-      return (todayInTimezone(timezone) ?? todayInTimezone("UTC")) as string;
-    });
+    // A cron has no request zone, so it uses the stored one; a request's zone wins.
+    const today = await withScopedDb(this.dataSource, (manager) =>
+      userTodayYMD(manager, userId),
+    );
     const currentMonthStart = `${today.slice(0, 7)}-01`;
     const sixMonthsAgo = firstOfMonthShifted(currentMonthStart, -6);
     const previousMonthStart = firstOfMonthShifted(currentMonthStart, -1);
@@ -126,10 +128,11 @@ export class InsightsAggregatorService {
         userId,
         sixMonthsAgo,
         today,
-        { reportingCurrency: currency },
+        { reportingCurrency: currency, excludeAssetValueChanges: true },
       ),
     ]);
-    const { categorySpending, monthlySpending, missingRatePairs } = spending;
+    const { categorySpending, monthlySpending, monthTotals, missingRatePairs } =
+      spending;
 
     const currentMonth = monthlySpending.find(
       (m) => m.month === currentMonthStart.substring(0, 7),
@@ -142,13 +145,15 @@ export class InsightsAggregatorService {
     const totalSpendingCurrentMonth = currentMonth?.total ?? 0;
     const totalSpendingPreviousMonth = previousMonth?.total ?? 0;
 
-    const completedMonths = monthlySpending.filter(
-      (m) => m.month !== currentMonthStart.substring(0, 7),
+    // A mean over the completed months' folded sum, divided and then rounded
+    // once (docs/specs/report-rounding-and-aggregation.md rule 8).
+    const completed = [...monthTotals].filter(
+      ([month]) => month !== currentMonthStart.substring(0, 7),
     );
+    const completedSum = FxAggregate.sum(completed.map(([, total]) => total));
     const averageMonthlySpending =
-      completedMonths.length > 0
-        ? completedMonths.reduce((sum, m) => sum + m.total, 0) /
-          completedMonths.length
+      completed.length > 0
+        ? roundMoney(completedSum.unroundedSubtotal / completed.length)
         : 0;
 
     const daysElapsedInMonth = Number(today.slice(8, 10));
@@ -189,6 +194,8 @@ export class InsightsAggregatorService {
   ): Promise<{
     categorySpending: CategorySpending[];
     monthlySpending: MonthlySpending[];
+    /** Each month's total before rounding, for a figure built over months. */
+    monthTotals: Map<string, FxAggregate>;
     missingRatePairs: string[];
   }> {
     const rows: SpendingRow[] = await withScopedDb(
@@ -206,6 +213,7 @@ export class InsightsAggregatorService {
           .select("TO_CHAR(t.transactionDate, 'YYYY-MM')", "month")
           .addSelect("cat.id", "categoryId")
           .addSelect("cat.name", "categoryName")
+          .addSelect("cat.categoryType", "categoryType")
           .addSelect("t.currencyCode", "currencyCode")
           .addSelect("SUM(-COALESCE(ts.amount, t.amount))", "net")
           .addSelect("COUNT(DISTINCT t.id)", "txnCount")
@@ -217,6 +225,7 @@ export class InsightsAggregatorService {
           .andWhere("t.isTransfer = false")
           .andWhere("t.parentTransactionId IS NULL")
           .andWhere("(ts.transferAccountId IS NULL OR ts.id IS NULL)")
+          .andWhere(assetValueChangeExclusionSql("t", "ts"))
           .groupBy("TO_CHAR(t.transactionDate, 'YYYY-MM')")
           .addGroupBy("cat.id")
           .addGroupBy("cat.name")
@@ -259,6 +268,9 @@ export class InsightsAggregatorService {
               currency,
               startDate,
               endDate,
+              undefined,
+              // endDate is the user's day (computeAggregates).
+              endDate,
             ),
           );
 
@@ -266,6 +278,7 @@ export class InsightsAggregatorService {
       string,
       {
         name: string;
+        categoryType: CategoryType;
         txnCount: number;
         byMonth: Map<string, FxAggregate>;
       }
@@ -273,6 +286,7 @@ export class InsightsAggregatorService {
     for (const r of rows) {
       const cat = categories.get(r.categoryId) ?? {
         name: r.categoryName,
+        categoryType: r.categoryType,
         txnCount: 0,
         byMonth: new Map<string, FxAggregate>(),
       };
@@ -297,17 +311,20 @@ export class InsightsAggregatorService {
     const months = new Map<
       string,
       {
-        total: number;
+        total: FxAggregate;
         breakdown: Array<{ categoryName: string; total: number }>;
       }
     >();
     for (const [categoryId, cat] of categories) {
-      let overall = 0;
+      // The months fold as aggregates and the category is judged on the sign
+      // of the whole before rounding; a month's total folds its categories the
+      // same way (docs/specs/report-rounding-and-aggregation.md rules 2 and 5).
+      const overall = new FxAggregate();
       for (const agg of cat.byMonth.values()) {
-        overall += agg.knownSubtotal;
+        overall.merge(agg);
         for (const pair of agg.missingPairs) missing.add(pair);
       }
-      if (!isNetSpending(roundMoney(overall))) continue;
+      if (!includesSpendingCategory(overall.sign, cat.categoryType)) continue;
 
       const monthCount = cat.byMonth.size;
       categorySpending.push({
@@ -315,14 +332,20 @@ export class InsightsAggregatorService {
         categoryId,
         currentMonthTotal: cat.byMonth.get(currentMonth)?.knownSubtotal ?? 0,
         previousMonthTotal: cat.byMonth.get(previousMonth)?.knownSubtotal ?? 0,
-        averageMonthlyTotal: monthCount > 0 ? overall / monthCount : 0,
+        averageMonthlyTotal:
+          monthCount > 0
+            ? roundMoney(overall.unroundedSubtotal / monthCount)
+            : 0,
         monthCount,
         transactionCount: cat.txnCount,
       });
       for (const [month, agg] of cat.byMonth) {
-        const entry = months.get(month) ?? { total: 0, breakdown: [] };
+        const entry = months.get(month) ?? {
+          total: new FxAggregate(),
+          breakdown: [],
+        };
         months.set(month, entry);
-        entry.total += agg.knownSubtotal;
+        entry.total.merge(agg);
         entry.breakdown.push({
           categoryName: cat.name,
           total: agg.knownSubtotal,
@@ -339,13 +362,16 @@ export class InsightsAggregatorService {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, data]) => ({
         month,
-        total: roundMoney(data.total),
+        total: data.total.knownSubtotal,
         categoryBreakdown: data.breakdown.sort((a, b) => b.total - a.total),
       }));
 
     return {
       categorySpending,
       monthlySpending,
+      monthTotals: new Map(
+        [...months].map(([month, data]) => [month, data.total]),
+      ),
       missingRatePairs: [...missing].sort(),
     };
   }

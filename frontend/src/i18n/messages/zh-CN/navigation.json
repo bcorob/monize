@@ -35,12 +35,6 @@
   "more": "更多",
   "loggedOut": "已成功退出登录",
   "logoutNotConfirmed": "仅在此设备上退出登录——服务器未确认。请查看登录屏幕上的通知。",
-  "search": {
-    "placeholder": "搜索交易...",
-    "label": "搜索交易",
-    "open": "打开搜索",
-    "submit": "搜索"
-  },
   "backups": "备份",
   "sharedExpenses": "共同支出",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "{name} 的所有交易",
     "searchTransactions": "搜索 \"{query}\" 的交易",
     "searchHelp": "搜索帮助",
-    "keyboardShortcuts": "键盘快捷键"
-  }
+    "keyboardShortcuts": "键盘快捷键",
+    "quickAdd": {
+      "amount": "快速添加：{amount}",
+      "payee": "快速添加：{amount} {payee}",
+      "category": "快速添加：{amount} {category}",
+      "payeeCategory": "快速添加：{amount} {payee}，{category}",
+      "transfer": "快速添加：{amount} 从 {from} 到 {to}"
+    },
+    "trigger": "搜索或跳转到"
+  },
+  "quickAdd": "快速添加",
+  "accountButton": "{name}，设置"
 }

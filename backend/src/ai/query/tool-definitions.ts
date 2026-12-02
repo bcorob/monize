@@ -47,7 +47,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "list_transactions",
     description:
-      "List and aggregate the user's cash transactions. Accepts NAMES for accounts, categories, and payees (resolved internally; no need to call list_accounts/list_categories/list_payees first). Returns a rich summary by default: income/expense/net totals, per-currency totals, an optional grouped breakdown (groupBy), and an optional per-account transfer rollup (transfersOnly). Set includeTransactions=true ONLY when the user explicitly wants the individual transaction rows (this costs many more tokens); otherwise the summary alone answers spending, income, and total questions. For spending by category use groupBy: 'category'; for an income breakdown use direction: 'income' with groupBy. Transfers between the user's own accounts are excluded from income/expense totals. This single tool replaces the former search_transactions, query_transactions, get_transfers, get_spending_by_category, and get_income_summary tools.",
+      "List and aggregate the user's cash transactions. Accepts NAMES for accounts, categories, and payees (resolved internally; no need to call list_accounts/list_categories/list_payees first). Returns a rich summary by default: income/expense/net totals, per-currency totals, an optional grouped breakdown (groupBy), and an optional per-account transfer rollup (transfersOnly). Set includeTransactions=true ONLY when the user explicitly wants the individual transaction rows (this costs many more tokens); otherwise the summary alone answers spending, income, and total questions. For spending by category use groupBy: 'category'; for an income breakdown use direction: 'income' with groupBy. Transfers between the user's own accounts are excluded from income/expense totals. `provisionalCount` is how many amounts in the totals are Monize's estimates of a transfer leg awaiting the other account's import (a row with `amountIsProvisional` true is one); the totals include them, so when it is above 0 say the figure includes estimated amounts. This single tool replaces the former search_transactions, query_transactions, get_transfers, get_spending_by_category, and get_income_summary tools.",
     inputSchema: {
       type: "object",
       properties: {
@@ -69,7 +69,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description:
-            "Filter by account names. Use exact names from the user's account list.",
+            "Exact account names or IDs, including closed accounts. If a name matches several accounts, ask the user which ID to use.",
         },
         categoryNames: {
           type: "array",
@@ -93,9 +93,9 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
         },
         direction: {
           type: "string",
-          enum: ["expenses", "income", "both"],
+          enum: ["expenses", "outgoing", "income", "both"],
           description:
-            "Filter by direction. Must be EXACTLY one of: 'expenses' (outflows/spending), 'income' (inflows/earnings), or 'both' (default). Do not use 'expense', 'all', 'debit', or any variation.",
+            "Grouped expenses net refunds in expense categories. Outgoing sums debits across categories. Cash-flow summary totals are independent.",
         },
         groupBy: {
           type: "string",
@@ -191,15 +191,15 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "list_categories",
     description:
-      "List the user's categories with their hierarchy (parent names) and transaction counts. Use this for questions like 'what categories do I have', 'list my income categories', or 'do I have a category for groceries'. Returns a flat list with each category's parent name so hierarchy is visible without nested JSON. Do not use this to query spending amounts -- use list_transactions with groupBy: 'category' for that.",
+      "List the user's categories with their hierarchy (parent names), type (income, expense or transfer) and transaction counts. Use this for questions like 'what categories do I have', 'list my income categories', or 'do I have a category for groceries'. Returns a flat list with each category's parent name so hierarchy is visible without nested JSON. Do not use this to query spending amounts -- use list_transactions with groupBy: 'category' for that.",
     inputSchema: {
       type: "object",
       properties: {
         type: {
           type: "string",
-          enum: ["expense", "income", "all"],
+          enum: ["expense", "income", "transfer", "all"],
           description:
-            "Filter by category type. 'expense' returns only expense categories, 'income' returns only income categories, 'all' returns both. Defaults to 'all'.",
+            "Filter by category type. 'expense' returns only expense categories, 'income' only income categories, 'transfer' only Transfer categories (they go only on a transfer, and are neither income nor spending), 'all' returns every type. Each category carries its `type`. Defaults to 'all'.",
         },
         search: {
           type: "string",
@@ -212,7 +212,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "compare_periods",
     description:
-      "Compare spending or income between two time periods. Returns a side-by-side comparison showing absolute and percentage changes. Use for questions like 'compare this month vs last month'. If any of the four date fields are omitted, defaults to the previous full month (period1) vs the current month-to-date (period2).",
+      "Compare spending or income between two time periods. Returns a side-by-side comparison showing absolute and percentage changes. Use for questions like 'compare this month vs last month'. If any of the four date fields are omitted, defaults to the previous full month (period1) vs the current month-to-date (period2). Each period's `provisionalCount` is how many amounts in its total are Monize's estimates of a transfer leg awaiting the other account's import; the total includes them, so when it is above 0 say it includes estimated amounts.",
     inputSchema: {
       type: "object",
       properties: {
@@ -253,7 +253,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "get_portfolio_summary",
     description:
-      "Get the user's investment holdings and portfolio performance. Returns each held security (symbol, name, security type, quantity, cost basis, current market value, unrealized gain/loss, and percent return) plus portfolio-wide totals (total holdings value, total cost basis, total portfolio value, total unrealized gain/loss, time-weighted return, CAGR) and asset allocation percentages. Also returns a per-account breakdown (holdingsByAccount) listing the individual positions, cash balance, and rolled-up totals for each investment account, so it answers both overall and per-account holdings questions. Holdings are sorted by market value descending. Use this for questions like 'what stocks do I own', 'how is my portfolio performing', 'what's my asset allocation', 'what do I hold in my TFSA', or 'how much have I made on <symbol>'. Market values come from the latest stored security prices -- they may be a day or two stale if price updates haven't run. Set includeLookThrough=true for exposure questions -- 'how much of my portfolio is in the US / Japan?', 'what's my equity vs fixed income split?', 'am I overweight tech-heavy funds?'. It adds lookThrough.byCountry and lookThrough.byAssetClass: each is a list of { name, value, percentage } plus an unclassified 'Other' value. Funds are split by the breakdown the user maintains on the security; individual stocks are placed by listing exchange (country) and by security type (asset class). Leave it off for ordinary holdings/performance questions -- it costs an extra pass over the holdings.",
+      "Get the user's investment holdings and portfolio performance. Returns each held security (symbol, name, security type, quantity, cost basis, current market value, unrealized gain/loss, and percent return) plus portfolio-wide totals (total holdings value, total cost basis, total portfolio value, total unrealized gain/loss, time-weighted return, CAGR) and asset allocation percentages. A total* field is null when it cannot be worked out; the partial sum is the matching known*Subtotal. Also returns a per-account breakdown (holdingsByAccount) listing the individual positions, cash balance, and rolled-up totals for each investment account, so it answers both overall and per-account holdings questions. Holdings are sorted by market value descending. Use this for questions like 'what stocks do I own', 'how is my portfolio performing', 'what's my asset allocation', 'what do I hold in my TFSA', or 'how much have I made on <symbol>'. Market values come from the latest stored security prices -- they may be a day or two stale if price updates haven't run. Set includeLookThrough=true for exposure questions -- 'how much of my portfolio is in the US / Japan?', 'what's my equity vs fixed income split?', 'am I overweight tech-heavy funds?'. It adds lookThrough.byCountry and lookThrough.byAssetClass: each is a list of { name, value, percentage } plus an unclassified 'Other' value. Funds are split by the breakdown the user maintains on the security; individual stocks are placed by listing exchange (country) and by security type (asset class). Leave it off for ordinary holdings/performance questions -- it costs an extra pass over the holdings.",
     inputSchema: {
       type: "object",
       properties: {
@@ -290,7 +290,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional: filter to specific investment account names. Use exact names from the user's account list.",
+            "Exact account names or IDs, including closed accounts. If a name matches several accounts, ask the user which ID to use.",
         },
         symbols: {
           type: "array",
@@ -354,7 +354,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
           type: "array",
           items: { type: "string" },
           description:
-            "Optional: filter to specific investment account names. Use exact names from the user's account list.",
+            "Exact account names or IDs, including closed accounts. If a name matches several accounts, ask the user which ID to use.",
         },
         symbols: {
           type: "array",
@@ -404,7 +404,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "get_budget_status",
     description:
-      "Get budget status for a specific period. Returns total budgeted vs actual spending, per-category breakdowns, spending velocity, safe daily spend, and health score. Use for questions like 'how am I doing on my budget?', 'which categories am I overspending in?', or 'how much can I still spend this month?'.",
+      "Get budget status for a specific period. Closed months return recordedAtClose amounts with unknown exchange-rate completeness. Current months return total budgeted vs actual spending, per-category breakdowns, spending velocity, safe daily spend, and health score. Use for questions like 'how am I doing on my budget?', 'which categories am I overspending in?', or 'how much can I still spend this month?'.",
     inputSchema: {
       type: "object",
       properties: {
@@ -475,7 +475,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "render_chart",
     description:
-      "Render a chart in the chat so the user can see the data visually. Call this AFTER gathering numbers with another tool (list_transactions, generate_report, compare_periods, etc.). Choose the chart type that fits the data: 'pie' for category breakdowns with 6 or fewer slices, 'bar' for larger breakdowns or period comparisons, 'line' or 'area' for time series (months or weeks). Pass a compact subset of the data (at most 10-15 data points) and aggregate the long tail into an 'Other' bucket. Values must be positive numbers (use absolute values for expenses). Do not narrate the chart's existence in your reply; just render it and summarize the findings.",
+      "Render a chart in the chat so the user can see the data visually. Call this AFTER gathering numbers with another tool (list_transactions, generate_report, compare_periods, etc.). Choose the chart type that fits the data: 'pie' for category breakdowns with 6 or fewer slices, 'bar' for larger breakdowns or period comparisons, 'line' or 'area' for time series (months or weeks). Pass a compact subset of the data (at most 10-15 data points) and aggregate the long tail into an 'Other' bucket. Keep the sign of the source measure. Use a bar chart for breakdowns with negative values; pie slices require non-negative values. Do not narrate the chart's existence in your reply; just render it and summarize the findings.",
     inputSchema: {
       type: "object",
       properties: {
@@ -505,7 +505,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
               value: {
                 type: "number",
                 description:
-                  "Non-negative numeric value for this data point. Use absolute values for expenses.",
+                  "Finite value in the original measure, including negative net spending. Pie slices require non-negative values.",
               },
             },
             required: ["label", "value"],
@@ -524,8 +524,8 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
       "operation = 'create' | 'update' | 'delete'. Provide an 'items' array (1-25 rows). " +
       "create (standard): { accountName, amount, date, payeeName?, categoryName?, description?, createPayeeIfMissing?, originalAmount?, originalCurrencyCode?, exchangeRate? } -- amount is positive for income, negative for expenses. " +
       "Foreign currency (standard create/update, never a transfer): when the user paid in a currency other than the account's (e.g. EUR 100 charged as USD 110 to a USD account), give originalAmount (signed like amount, in the currency paid in) and originalCurrencyCode, plus amount (what the account was actually charged, in the account currency), exchangeRate (account-currency units per 1 unit of originalCurrencyCode, before the account's foreign transaction fee), both, or neither. With amount alone the rate is derived from the two amounts; with exchangeRate alone the amount is computed; with both they must agree (the tool refuses a conflict -- never adjust the user's figures to make them agree); with neither the market rate for the date is used. The card shows which. On update, the transaction's own figures fill in what you omit (its amount stays unless you give a new amount or rate), a new originalCurrencyCode needs its originalAmount, and originalCurrencyCode set to the account's own currency removes the foreign-currency entry. " +
-      "create (transfer): { fromAccountName, toAccountName, amount, date, description?, payeeName?, categoryName?, createPayeeIfMissing?, exchangeRate?, toAmount? } -- an item is a transfer when toAccountName is present; amount is the positive transfer amount (exchangeRate/toAmount only for cross-currency); payeeName is an optional custom label for the transfer, matched to an existing payee (or created if missing, like a normal transaction) and applied to both legs (omit to leave the payee blank; blank transfer payees display as 'Transfer to/from <account>' resolved from the current account name); categoryName is an optional spending category stored on both legs (surfaces the transfer in the monthly category breakdown without counting as income/expense). " +
-      "update: { transactionId, amount?, date?, payeeName?, categoryName?, description?, createPayeeIfMissing?, originalAmount?, originalCurrencyCode?, exchangeRate? } -- provide only the fields to change (at least one); a category-only change is just transactionId + categoryName. First call search_transactions to obtain the transactionId. Transfers are auto-detected and edited correctly; for a transfer, categoryName is stored on both legs and surfaces the transfer in the monthly category breakdown (without making it count as income/expense), and payeeName sets its custom label (matched to an existing payee or created if missing, like a normal transaction). " +
+      "create (transfer): { fromAccountName, toAccountName, amount, date, description?, payeeName?, categoryName?, createPayeeIfMissing?, exchangeRate?, toAmount? } -- an item is a transfer when toAccountName is present; amount is the positive transfer amount (exchangeRate/toAmount only for cross-currency); payeeName is an optional custom label for the transfer, matched to an existing payee (or created if missing, like a normal transaction) and applied to both legs (omit to leave the payee blank; blank transfer payees display as 'Transfer to/from <account>' resolved from the current account name); categoryName is an optional category of any type (a Transfer category of that name first) stored on both legs (a Transfer category lists the transfer in the monthly category breakdown; nothing makes it count as income/expense). " +
+      "update: { transactionId, amount?, date?, payeeName?, categoryName?, description?, createPayeeIfMissing?, originalAmount?, originalCurrencyCode?, exchangeRate? } -- provide only the fields to change (at least one); a category-only change is just transactionId + categoryName. First call search_transactions to obtain the transactionId. Transfers are auto-detected and edited correctly; for a transfer, categoryName is stored on both legs; a Transfer category lists the transfer in the monthly category breakdown (nothing makes it count as income/expense), and payeeName sets its custom label (matched to an existing payee or created if missing, like a normal transaction). " +
       "split transactions (create or update): add a 'splits' array of { categoryName, amount, memo? } (>= 2 lines, category splits only) instead of a single categoryName; the split amounts must sum to the transaction amount (e.g. a -100 expense split -60 Groceries / -40 Household). On create also give accountName, amount, date; on update give transactionId and splits (replaces the whole split set). Updating an EXISTING split transaction: parent fields (date, payeeName, description) work without splits, but changing its categories or its amount requires resending the COMPLETE splits array (the tool errors with instructions otherwise). Read tools return one row per split line (same transaction id, distinct splitId), and always the COMPLETE set for each transaction even when you filtered by category -- so read the current lines first, then resend all of them with your change applied. Several split transactions CAN go in one call: give each item its own complete splits array, and every row is previewed and applied with its own set (up to 25 rows). Replacing a split set keeps each line's tags when the line names its existing splitId (else a line keeps the tags of an existing line with the same category, amount and memo, then the same category; when that match is ambiguous the tool refuses and each line must name its splitId). Tags (update only): addTagNames adds tags (a name the user has no tag for creates it) and removeTagNames removes them; the transaction's other tags stay, and a tag-only item changes nothing else. On a transfer both legs change. A split line's own tags (tagNames on its read row) change only through splitTags: [{ splitId, addTagNames?, removeTagNames? }]; to move a tag between the transaction and a line, remove it from one and add it to the other in the same item. Call list_tags for the user's tag names. Only one proposing tool call is allowed per reply, so send them as ONE call with many items rather than several calls. Never promise cards for transactions you have not proposed. " +
       "delete: { transactionId } -- removes the transaction (and any linked transfer legs / split children). First call search_transactions to obtain the transactionId. " +
       "attachments (create or update): add an 'attachments' array naming files the user attached to their CURRENT chat message, each entry a filename (string) or 1-based position (number); the named files are saved as permanent attachments on the transaction when the card is approved. Only images and PDFs up to 5 MB can be saved (CSV/text chat files cannot). Use this when the user asks to save/attach a receipt or document they just sent -- on create the file lands on the new transaction, on update an attachments-only item is a valid edit. Send attachment items one at a time (a single item), never on transfers or delete. " +
@@ -584,7 +584,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
               categoryName: {
                 type: "string",
                 description:
-                  'Optional category (standard create/update, or transfer create/update -- on a transfer it is stored on both legs). Exact name from the user\'s category list, qualified as "Parent: Child" -- a bare subcategory name shared by two parents is rejected, not guessed.',
+                  'Optional category (standard create/update, or transfer create/update -- on a transfer it is stored on both legs). Exact name from the user\'s category list, qualified as "Parent: Child" -- a bare subcategory name shared by two parents is rejected, not guessed. A standard transaction takes an Income or Expense category only: a Transfer category (type transfer in list_categories) goes only on a transfer and is refused elsewhere. A transfer takes a category of any type, a Transfer category of that name first.',
               },
               description: {
                 type: "string",
@@ -628,7 +628,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
                     categoryName: {
                       type: "string",
                       description:
-                        'Category for this split line. Exact name, qualified as "Parent: Child" for a subcategory (required when the subcategory name is shared by more than one parent).',
+                        'Category for this split line: an Income or Expense category (a Transfer category goes only on a transfer). Exact name, qualified as "Parent: Child" for a subcategory (required when the subcategory name is shared by more than one parent).',
                     },
                     amount: {
                       type: "number",
@@ -922,7 +922,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
     description:
       "Create, update, or delete the user's brokerage/investment-account transactions (any type: buy, sell, dividend, interest, capital gain, return of capital, stock split, transfer in/out, dividend reinvestment, or share add/remove). This does NOT change anything immediately: it shows the user one or more confirmation cards they must explicitly approve before anything is saved. Use it only when the user clearly asks to record, edit, or delete an investment transaction in their latest message. Accepts NAMES for account, funding account, and security -- they are resolved internally (security matched by ticker symbol or name), so you do NOT need to look up IDs first. " +
       "operation = 'create' | 'update' | 'delete'. Provide an 'items' array (1-25 rows). " +
-      "create: { accountName, action, date, security?, quantity?, price?, commission?, accruedInterest?, bondSeriesCode?, fundingAccountName?, description? } -- security is required for BUY, SELL, REDEEM, SPLIT, REINVEST (and the REINVEST_*/CAPITAL_GAIN_* refinements), ADD_SHARES, REMOVE_SHARES, and RETURN_OF_CAPITAL; optional for cash-only INTEREST. price is the per-share price, or the total cash for a DIVIDEND/INTEREST/CAPITAL_GAIN/RETURN_OF_CAPITAL with no quantity. RETURN_OF_CAPITAL is a distribution that pays back part of the cost rather than income: it credits cash like a dividend and reduces the holding's cost basis, so never record it as a DIVIDEND. accruedInterest applies to REDEEM alone: it rides on the same cash movement and is recorded as a linked INTEREST transaction, so never record a second transaction for it. REDEEM of a security linked to a bond program (e.g. EDO): omit price and accruedInterest and name the series with bondSeriesCode when the account holds more than one -- the server fills price (principal returned per bond) and accruedInterest from the redemption split (net of any early-redemption fee), refuses the card when it cannot work the split out, and a price equal to the full payout per bond is split the same way; values you give for both are kept and the card flags a difference from the split. Buys debit, and sells/dividends/interest/capital gains/returns of capital credit, the brokerage's linked cash account automatically -- do not also record a separate cash transaction; fundingAccountName overrides which cash account is used. " +
+      "create: { accountName, action, date, security?, quantity?, price?, commission?, accruedInterest?, bondSeriesCode?, fundingAccountName?, description? } -- security is required for BUY, SELL, REDEEM, SPLIT, REINVEST (and the REINVEST_*/CAPITAL_GAIN_* refinements), ADD_SHARES, REMOVE_SHARES, and RETURN_OF_CAPITAL; optional for cash-only INTEREST. price is the per-share price, or for a DIVIDEND/INTEREST/CAPITAL_GAIN/RETURN_OF_CAPITAL with no quantity the GROSS amount the distribution paid, before fees and taxes. commission on such a distribution is the fees and taxes withheld from it: the cash deposited is price less commission, so a dividend of 100 with 15 withheld is price 100 and commission 15 (85 arrives), and one stated only as the cash that arrived is that amount as price with no commission. RETURN_OF_CAPITAL is a distribution that pays back part of the cost rather than income: it credits cash like a dividend and reduces the holding's cost basis, so never record it as a DIVIDEND. accruedInterest applies to REDEEM alone: it rides on the same cash movement and is recorded as a linked INTEREST transaction, so never record a second transaction for it. REDEEM of a security linked to a bond program (e.g. EDO): omit price and accruedInterest and name the series with bondSeriesCode when the account holds more than one -- the server fills price (principal returned per bond) and accruedInterest from the redemption split (net of any early-redemption fee), refuses the card when it cannot work the split out, and a price equal to the full payout per bond is split the same way; values you give for both are kept and the card flags a difference from the split. Buys debit, and sells/dividends/interest/capital gains/returns of capital credit, the brokerage's linked cash account automatically -- do not also record a separate cash transaction; fundingAccountName overrides which cash account is used. " +
       "update: { transactionId, action?, date?, security?, quantity?, price?, commission?, accruedInterest?, bondSeriesCode?, description? } -- provide only the fields to change (at least one); omitted fields keep their current value; the total and cash impact are recomputed. First call list_investment_transactions to obtain the transactionId. " +
       "delete: { transactionId } -- deleting one leg of a security transfer removes the paired leg too and reverses any linked cash impact. First call list_investment_transactions to obtain the transactionId. " +
       "approvalMode controls the confirmation: by default a batch of 6 or more items shows one card for the whole batch, while 1-5 items show one card per item the user approves separately. Pass 'individual' to force one card per item at any count. Ignored for a single item. Maximum 25 items per call; if the user pastes more, process the first 25 and tell them to send the rest. After calling this tool, briefly tell the user to review and approve the card(s); never claim the change was applied.",
@@ -990,12 +990,12 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
               price: {
                 type: "number",
                 description:
-                  "Price per share (up to 6 decimals). For DIVIDEND/INTEREST/CAPITAL_GAIN/RETURN_OF_CAPITAL with no quantity, the total cash amount. REDEEM of a bond-linked security: omit it; the server sets it to the principal returned per bond.",
+                  "Price per share (up to 6 decimals). For DIVIDEND/INTEREST/CAPITAL_GAIN/RETURN_OF_CAPITAL with no quantity, the gross amount paid, before fees and taxes; the cash deposited is this less the commission. REDEEM of a bond-linked security: omit it; the server sets it to the principal returned per bond.",
               },
               commission: {
                 type: "number",
                 description:
-                  "Commission or fee (up to 4 decimals). Defaults to 0.",
+                  "Commission or fee (up to 4 decimals). Defaults to 0. On a DIVIDEND/INTEREST/CAPITAL_GAIN/RETURN_OF_CAPITAL it is the fees and taxes withheld, taken off the deposit.",
               },
               accruedInterest: {
                 type: "number",
@@ -1465,7 +1465,7 @@ export const FINANCIAL_TOOLS: AiToolDefinition[] = [
   {
     name: "manage_tags",
     description:
-      "Create, rename, recolour or delete the user's tags. This does NOT change anything immediately: it shows the user a confirmation card (or cards) they must approve. operation = 'create' | 'update' | 'delete' with an items array (1-25 rows). create: { name, color?, icon? }. update: { name, newName?, color?, icon? } (name is the tag's current name; at least one change; an empty color or icon clears it). delete: { name } -- the tag is removed from every transaction and split line that carries it, and nothing else on them changes. color is #RRGGBB. Tag names are unique per user regardless of case. To add or remove tags on transactions use manage_transactions (addTagNames / removeTagNames), not this tool. approvalMode: by default 6 or more items show one card for the batch and 1-5 one card each; 'individual' forces one card per item. After calling, briefly tell the user to review and approve the card(s); never claim the change was made.",
+      "Create, rename, recolour or delete the user's tags. This does NOT change anything immediately: it shows the user a confirmation card (or cards) they must approve. operation = 'create' | 'update' | 'delete' with an items array (1-25 rows). create: { name, color?, icon? }. update: { name, newName?, color?, icon? } (name is the tag's current name; at least one change; an empty color or icon clears it). delete: { name } -- the tag is removed from every transaction and split line that carries it, and nothing else on them changes; it is refused while a rule or a saved report names the tag. color is #RRGGBB. Tag names are unique per user regardless of case. To add or remove tags on transactions use manage_transactions (addTagNames / removeTagNames), not this tool. approvalMode: by default 6 or more items show one card for the batch and 1-5 one card each; 'individual' forces one card per item. After calling, briefly tell the user to review and approve the card(s); never claim the change was made.",
     inputSchema: {
       type: "object",
       properties: {

@@ -16,7 +16,10 @@
     "summaryTotal": "Toplam Kategoriler",
     "summaryIncome": "Gelir Kategorileri",
     "summaryExpense": "Gider Kategorileri",
-    "summaryTopLevel": "Üst Düzey"
+    "summaryTopLevel": "Üst Düzey",
+    "eyebrow": "Kategori planı",
+    "filterTransfers": "Transferler ({count})",
+    "summaryTransfer": "Transfer kategorileri"
   },
   "empty": {
     "heading": "Henüz kategori yok",
@@ -69,7 +72,8 @@
     "iconNone": "Simge yok",
     "descriptionLabel": "Açıklama (isteğe bağlı)",
     "submitCreate": "Kategori Oluştur",
-    "submitUpdate": "Kategoriyi Güncelle"
+    "submitUpdate": "Kategoriyi Güncelle",
+    "typeTransfer": "Transfer"
   },
   "list": {
     "emptyHeading": "Kategori bulunamadı",
@@ -83,15 +87,17 @@
     "badgeExpense": "Gider",
     "systemBadge": "(Sistem)",
     "inheritedColorTitle": "Üst kategoriden devralındı",
-    "viewTransactionsTitle": "Bu kategorideki işlemleri görüntüle"
+    "viewTransactionsTitle": "Bu kategorideki işlemleri görüntüle",
+    "badgeTransfer": "Transfer"
   },
   "deleteDialog": {
     "title": "\"{name}\" kategorisini sil",
     "checkingUsage": "Kullanım kontrol ediliyor...",
-    "usedBy": "Bu kategori {count, plural, one {# öğe} other {# öğe}} tarafından kullanılıyor (işlemler ve/veya zamanlanmış faturalar ve mevduatlar).",
+    "usedBy": "Bu kategori {count, plural, one {# kayıtta} other {# kayıtta}} kullanılıyor: işlemler, planlı fatura ve para yatırmalar, bütçeler, kurallar, raporlar ve daha fazlası.",
     "reassignLabel": "Yeniden ata:",
     "leaveUncategorized": "Kategorisiz bırak",
     "safeToDelete": "Bu kategori kullanılmıyor. Güvenle silinebilir.",
+    "usageUnknown": "Bu kategorinin nerede kullanıldığı kontrol edilemedi. Hâlâ kullanılıyorsa silme reddedilir ve hiçbir şey değişmez.",
     "cannotUndo": "Bu işlem geri alınamaz."
   },
   "validation": {

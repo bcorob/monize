@@ -24,10 +24,15 @@ import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { SummaryCard, SummaryIcons } from '@/components/ui/SummaryCard';
+import { Card, CARD_CLASS } from '@/components/ui/Card';
+import { MoneyFigure } from '@/components/ui/MoneyFigure';
+import { BillsOutlook } from '@/components/scheduled-transactions/variants/BillsOutlook';
+import { useBillsOutlook } from '@/components/scheduled-transactions/useBillsOutlook';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { categoriesApi } from '@/lib/categories';
 import { createCategoryFromInput } from '@/lib/category-create';
-import { buildCategoryColorMap } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
+import { buildCategoryColorMap, buildCategoryLabelMap } from '@/lib/categoryUtils';
 import { accountsApi } from '@/lib/accounts';
 import { SelectedLoanOccurrence, ScheduledTransaction, ScheduledTransactionOverride } from '@/types/scheduled-transaction';
 import { Category } from '@/types/category';
@@ -54,6 +59,7 @@ import { loadFutureTransactions } from '@/lib/future-transactions';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { combineTotals, isComplete, sumConverted } from '@/lib/currency-total';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { useFormModal } from '@/hooks/useFormModal';
@@ -136,7 +142,7 @@ function BillsContent() {
   // scroll to the row without opening the post flow that ?postBillId triggers.
   const highlightId = useHighlightParam();
   const linkedBillId = searchParams.get('highlight');
-  const { formatCurrency, formatNumber } = useNumberFormat();
+  const { formatNumber } = useNumberFormat();
   const financialToday = useFinancialToday();
   // The reader's reporting currency and the converter into it. The monthly net
   // spans one currency or none (issue #1247).
@@ -451,9 +457,15 @@ function BillsContent() {
   // row is returned so the dialog can select it, and appended here so it
   // appears in the picker.
   const createCategoryFromTypedName = useCallback(
-    async (name: string): Promise<Category | null> => {
+    async (name: string, holder: CategoryHolder = 'category'): Promise<Category | null> => {
       try {
-        const result = await createCategoryFromInput(name, categories);
+        // Typed on a transfer (a scheduled transfer's occurrence, or a split's
+        // transfer line), the new category is a Transfer one (INV-CATEGORY-001).
+        const result = await createCategoryFromInput(
+          name,
+          categories,
+          holder === 'transfer' ? { type: 'transfer' } : {},
+        );
         if (!result) return null;
         setCategories((prev) => [...prev, ...result.created]);
         toast.success(tsched('form.toasts.categoryCreated', { name: result.displayName }));
@@ -596,6 +608,7 @@ function BillsContent() {
   }, [filteredTransactions, t]);
 
   const categoryColorMap = useMemo(() => buildCategoryColorMap(categories), [categories]);
+  const categoryLabelMap = useMemo(() => buildCategoryLabelMap(categories), [categories]);
 
   // Calculate summary stats in a single pass (exclude transfers from bills/deposits)
   const summary = useMemo(() => {
@@ -673,24 +686,25 @@ function BillsContent() {
     // Converted into ONE currency -- the reader's default, which is also what
     // the card's `formatCurrency` labels a bare amount with -- and a pair with
     // no rate withholds the net rather than shrinking it.
+    // Each rounded once, at the places the card shows the reader's currency in.
+    const places = getDecimalPlacesForCurrency(defaultCurrency);
     const bills = sumConverted(
       billComponents,
       (c) => c.monthly,
       (c) => c.currencyCode,
       convertToDefault,
+      places,
     );
     const deposits = sumConverted(
       depositComponents,
       (c) => c.monthly,
       (c) => c.currencyCode,
       convertToDefault,
+      places,
     );
     // Incompleteness is the union: a complete deposits total beside a partial
     // bills total makes the net partial.
-    const monthlyNet = combineTotals(
-      [deposits, bills],
-      ([depositTotal, billTotal]) => depositTotal - billTotal,
-    );
+    const monthlyNet = combineTotals([deposits, bills], [1, -1]);
 
     return {
       totalBills,
@@ -706,7 +720,7 @@ function BillsContent() {
       monthlyHasUnpriceable: !amountsResolved,
       dueCount,
     };
-  }, [scheduledTransactions, convertToDefault, financialToday]);
+  }, [scheduledTransactions, convertToDefault, defaultCurrency, financialToday]);
 
   /**
    * Why the Monthly Net is withheld, or `undefined` when it is not.
@@ -742,6 +756,8 @@ function BillsContent() {
     [calendarMonth, scheduledTransactions],
   );
 
+  const outlook = useBillsOutlook(scheduledTransactions, accounts, financialToday);
+
   useRetainScrollPosition(!isLoading);
 
   useMobileAddAction(t('page.newButton'), handleCreateNew, {
@@ -755,6 +771,7 @@ function BillsContent() {
         <PageHeader
           title={t('page.title')}
           subtitle={t('page.subtitle')}
+          eyebrow={t('page.eyebrow')}
           help='bills'
           primaryAction={
             <Button onClick={handleCreateNew} {...tourAnchor(TOUR_ANCHORS.billsNewButton)}>
@@ -768,10 +785,13 @@ function BillsContent() {
           <SummaryCard label={t('page.summaryActiveDeposits')} value={summary.totalDeposits} icon={SummaryIcons.plus} />
           <SummaryCard
             label={t('page.summaryMonthlyNet')}
+            lead
             value={
-              summary.monthlyAmountsComplete
-                ? formatCurrency(summary.monthlyNet.value, defaultCurrency)
-                : t('page.summaryAmountUnavailable')
+              summary.monthlyAmountsComplete ? (
+                <MoneyFigure amount={summary.monthlyNet.value} currencyCode={defaultCurrency} display />
+              ) : (
+                t('page.summaryAmountUnavailable')
+              )
             }
             // A withheld figure names its cause, so the reader knows whether to
             // look at a schedule or add a rate (issue #1247 re-audit).
@@ -793,12 +813,15 @@ function BillsContent() {
           />
         </div>
 
+        {/* The fourteen days ahead: Folio's in / out strip, Pebble's next-up block */}
+        <BillsOutlook strip={outlook.strip} next={outlook.next} onPost={handlePost} />
+
         {/* Cash Flow Forecast Chart */}
         <div {...tourAnchor(TOUR_ANCHORS.billsCashFlowForecast)}>
           <ErrorBoundary fallback={
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6 mb-6">
+            <Card padding="md" className="mb-6">
               <p className="text-gray-500 dark:text-gray-400">{t('page.chartUnavailable')}</p>
-            </div>
+            </Card>
           }>
             <CashFlowForecastChart
               scheduledTransactions={scheduledTransactions}
@@ -862,7 +885,7 @@ function BillsContent() {
                 left, Export and the density toggle on the right, directly
                 over the column headers. The list is drawn whole, so the bar
                 carries no pager. */}
-            <div className="bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg overflow-hidden">
+            <div className={`${CARD_CLASS} overflow-hidden`}>
               <ListTopToolbar
                 densityView="bills"
                 viewToggle={<ViewModeToggle value={viewMode} onChange={setViewMode} />}
@@ -898,6 +921,7 @@ function BillsContent() {
                   onPost={handlePost}
                   onRefresh={refreshData}
                   categoryColorMap={categoryColorMap}
+                  categoryLabelMap={categoryLabelMap}
                   highlightId={highlightId}
                 />
               )}

@@ -16,7 +16,10 @@
     "summaryTotal": "[XX-Total Categories-XX]",
     "summaryIncome": "[XX-Income Categories-XX]",
     "summaryExpense": "[XX-Expense Categories-XX]",
-    "summaryTopLevel": "[XX-Top-Level-XX]"
+    "summaryTopLevel": "[XX-Top-Level-XX]",
+    "eyebrow": "[XX-Chart of categories-XX]",
+    "filterTransfers": "[XX-Transfers ({count})-XX]",
+    "summaryTransfer": "[XX-Transfer Categories-XX]"
   },
   "empty": {
     "heading": "[XX-No categories yet-XX]",
@@ -69,7 +72,8 @@
     "iconNone": "[XX-No icon-XX]",
     "descriptionLabel": "[XX-Description (optional)-XX]",
     "submitCreate": "[XX-Create Category-XX]",
-    "submitUpdate": "[XX-Update Category-XX]"
+    "submitUpdate": "[XX-Update Category-XX]",
+    "typeTransfer": "[XX-Transfer-XX]"
   },
   "list": {
     "emptyHeading": "[XX-No categories found-XX]",
@@ -83,15 +87,17 @@
     "badgeExpense": "[XX-Expense-XX]",
     "systemBadge": "[XX-(System)-XX]",
     "inheritedColorTitle": "[XX-Inherited from parent-XX]",
-    "viewTransactionsTitle": "[XX-View transactions in this category-XX]"
+    "viewTransactionsTitle": "[XX-View transactions in this category-XX]",
+    "badgeTransfer": "[XX-Transfer-XX]"
   },
   "deleteDialog": {
     "title": "[XX-Delete \"{name}\"-XX]",
     "checkingUsage": "[XX-Checking usage...-XX]",
-    "usedBy": "[XX-This category is used by {count, plural, one {# item} other {# items}} (transactions and/or scheduled bills & deposits).-XX]",
+    "usedBy": "[XX-This category is used by {count, plural, one {# record} other {# records}}: transactions, scheduled bills & deposits, budgets, rules, reports and more.-XX]",
     "reassignLabel": "[XX-Reassign to:-XX]",
     "leaveUncategorized": "[XX-Leave uncategorized-XX]",
     "safeToDelete": "[XX-This category is not used. It can be safely deleted.-XX]",
+    "usageUnknown": "[XX-Could not check where this category is used. If something still uses it, the delete is refused and nothing changes.-XX]",
     "cannotUndo": "[XX-This action cannot be undone.-XX]"
   },
   "validation": {

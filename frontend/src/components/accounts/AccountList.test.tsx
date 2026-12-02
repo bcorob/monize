@@ -16,6 +16,7 @@ vi.mock('@/lib/accounts', () => ({
     close: vi.fn().mockResolvedValue(undefined),
     reopen: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
+    canDelete: vi.fn().mockResolvedValue({ canDelete: true }),
     update: vi.fn().mockResolvedValue(undefined),
     setDelegateFavourite: vi.fn().mockResolvedValue(undefined),
   },
@@ -371,8 +372,11 @@ describe('AccountList', () => {
       <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
     );
 
-    expect(screen.getByText('$2500.50')).toBeInTheDocument();
-    expect(screen.getByText('$-300.00')).toBeInTheDocument();
+    // The account's row and its group's total both read as the figure.
+    const figure = (text: string) =>
+      screen.getAllByText((_, el) => !!el && el.classList.contains('ui-money') && el.textContent === text);
+    expect(figure('$2500.50').length).toBeGreaterThan(0);
+    expect(figure('$-300.00').length).toBeGreaterThan(0);
   });
 
   it('displays currency code for non-default currency accounts', () => {
@@ -932,6 +936,34 @@ describe('AccountList', () => {
     expect(accountsApi.close).not.toHaveBeenCalled();
   });
 
+  it('shows what still uses the account, linked, when the delete is refused with 409', async () => {
+    const account = createAccount({ canDelete: true });
+    (accountsApi.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          errorCode: 'RECORD_IN_USE',
+          errors: [
+            { kind: 'transactions', count: 4 },
+            { kind: 'loanAccounts', count: 1, ids: ['loan-1'] },
+            { kind: 'bankSyncLinks', count: 1 },
+          ],
+        },
+      },
+    });
+
+    render(
+      <AccountList accounts={[account]} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+    );
+    fireEvent.click(screen.getByText('Delete'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+
+    expect(await screen.findByText(`Cannot delete "${account.name}"`)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '4 transactions' })).toHaveAttribute('href', `/transactions?accountId=${account.id}`);
+    expect(screen.getByRole('link', { name: '1 loan account' })).toHaveAttribute('href', '/accounts/loan-1');
+    expect(mockOnRefresh).not.toHaveBeenCalled();
+  });
+
   it('confirms delete and calls API', async () => {
     const account = createAccount({ canDelete: true });
 
@@ -995,6 +1027,71 @@ describe('AccountList', () => {
     const deleteMock = accountsApi.delete as ReturnType<typeof vi.fn>;
     expect(deleteMock.mock.calls[0][0]).toBe('broker-1');
     expect(deleteMock.mock.calls[1][0]).toBe('cash-1');
+  });
+
+  describe('a pair whose half is refused', () => {
+    const pair = () => [
+      createAccount({
+        id: 'broker-1',
+        name: 'TFSA - Brokerage',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_BROKERAGE',
+        linkedAccountId: 'cash-1',
+        canDelete: true,
+      }),
+      createAccount({
+        id: 'cash-1',
+        name: 'TFSA - Cash',
+        accountType: 'INVESTMENT',
+        accountSubType: 'INVESTMENT_CASH',
+        linkedAccountId: 'broker-1',
+        canDelete: true,
+      }),
+    ];
+    const refusal = {
+      response: {
+        status: 409,
+        data: { errorCode: 'RECORD_IN_USE', errors: [{ kind: 'transactions', count: 2 }] },
+      },
+    };
+    const deleteAll = () => {
+      render(
+        <AccountList accounts={pair()} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      );
+      fireEvent.click(screen.getByText('Delete'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Account' }));
+    };
+    const canDeleteMock = () => accountsApi.canDelete as ReturnType<typeof vi.fn>;
+    afterEach(() => canDeleteMock().mockResolvedValue({ canDelete: true }));
+
+    it.each([
+      ['the brokerage', 'broker-1', 'TFSA - Brokerage'],
+      ['the cash half', 'cash-1', 'TFSA - Cash'],
+    ])('deletes neither half when %s cannot be deleted, and names that half', async (_label, blockedId, name) => {
+      canDeleteMock().mockImplementation(async (id: string) => ({ canDelete: id !== blockedId }));
+      (accountsApi.delete as ReturnType<typeof vi.fn>).mockRejectedValueOnce(refusal);
+
+      deleteAll();
+
+      expect(await screen.findByText(`Cannot delete "${name}"`)).toBeInTheDocument();
+      // Only the blocked half is asked to delete, to obtain its entries.
+      expect(accountsApi.delete).toHaveBeenCalledTimes(1);
+      expect(accountsApi.delete).toHaveBeenCalledWith(blockedId);
+      expect(screen.getByRole('link', { name: '2 transactions' })).toHaveAttribute('href', `/transactions?accountId=${blockedId}`);
+    });
+
+    it('refreshes the list and names the second half when its delete is refused after the first succeeded', async () => {
+      canDeleteMock().mockResolvedValue({ canDelete: true });
+      (accountsApi.delete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(refusal);
+
+      deleteAll();
+
+      expect(await screen.findByText('Cannot delete "TFSA - Cash"')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: '2 transactions' })).toHaveAttribute('href', '/transactions?accountId=cash-1');
+      expect(mockOnRefresh).toHaveBeenCalled();
+    });
   });
 
   it('deletes only the account itself when it has no linked ledger', async () => {
@@ -2193,6 +2290,26 @@ describe('AccountList', () => {
       expect(creditHeaderRow).toBeTruthy();
       expect(chequingHeaderRow!.textContent).toContain('$1750.00');
       expect(creditHeaderRow!.textContent).toContain('$-750.00');
+    });
+
+    it('marks a group total that includes an estimated amount, and no other', () => {
+      const accounts = [
+        createAccount({ id: 'c1', name: 'Cheq A', accountType: 'CHEQUING', currencyCode: 'CAD', provisionalCount: 1 }),
+        createAccount({ id: 's1', name: 'Sav A', accountType: 'SAVINGS', currencyCode: 'CAD', provisionalCount: 0 }),
+        createAccount({ id: 'cc1', name: 'Visa', accountType: 'CREDIT_CARD', currencyCode: 'CAD' }),
+      ];
+
+      render(
+        <AccountList accounts={accounts} onEdit={mockOnEdit} defaultCurrency="CAD" convertToDefault={exchangeMocks.convertToDefault} onRefresh={mockOnRefresh} />
+      );
+
+      const headerOf = (label: string) =>
+        Array.from(document.querySelectorAll<HTMLTableRowElement>('tr[aria-expanded]')).find((tr) =>
+          tr.textContent?.includes(label),
+        )!;
+      expect(headerOf('Chequing').querySelector('[data-testid="provisional-mark"]')).not.toBeNull();
+      expect(headerOf('Savings').querySelector('[data-testid="provisional-mark"]')).toBeNull();
+      expect(headerOf('Credit Card').querySelector('[data-testid="provisional-mark"]')).toBeNull();
     });
 
     it('collapses a group when its header is clicked and hides the rows', () => {

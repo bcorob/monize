@@ -62,6 +62,13 @@ describe("FINANCIAL_TOOLS", () => {
   });
 
   describe("list_transactions", () => {
+    it("says what the provisional count and a provisional row mean", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_transactions")!;
+      expect(tool.description).toContain("`provisionalCount`");
+      expect(tool.description).toContain("`amountIsProvisional`");
+      expect(tool.description).toContain("includes estimated amounts");
+    });
+
     it("has no required fields (dates default to last 30 days)", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_transactions")!;
       expect(tool.inputSchema.required).toBeUndefined();
@@ -89,7 +96,12 @@ describe("FINANCIAL_TOOLS", () => {
         string,
         Record<string, unknown>
       >;
-      expect(props.direction.enum).toEqual(["expenses", "income", "both"]);
+      expect(props.direction.enum).toEqual([
+        "expenses",
+        "outgoing",
+        "income",
+        "both",
+      ]);
     });
 
     it("exposes includeTransactions and transfersOnly flags", () => {
@@ -197,13 +209,13 @@ describe("FINANCIAL_TOOLS", () => {
       expect(tool.inputSchema.required).toBeUndefined();
     });
 
-    it("supports type filter with expense/income/all", () => {
+    it("supports type filter with expense/income/transfer/all", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "list_categories")!;
       const props = tool.inputSchema.properties as Record<
         string,
         Record<string, unknown>
       >;
-      expect(props.type.enum).toEqual(["expense", "income", "all"]);
+      expect(props.type.enum).toEqual(["expense", "income", "transfer", "all"]);
     });
 
     it("exposes an optional search parameter", () => {
@@ -218,6 +230,12 @@ describe("FINANCIAL_TOOLS", () => {
   });
 
   describe("compare_periods", () => {
+    it("says what each period's provisional count means", () => {
+      const tool = FINANCIAL_TOOLS.find((t) => t.name === "compare_periods")!;
+      expect(tool.description).toContain("`provisionalCount`");
+      expect(tool.description).toContain("includes estimated amounts");
+    });
+
     it("has no required fields (defaults to previous month vs current month-to-date)", () => {
       const tool = FINANCIAL_TOOLS.find((t) => t.name === "compare_periods")!;
       expect(tool.inputSchema.required).toBeUndefined();

@@ -1,10 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
 import { PortfolioValueReport } from './PortfolioValueReport';
 import { renderChartFlagDot } from '@/components/investments/portfolio-chart-utils';
 import { chartColors } from '@/lib/chart-colors';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { financialTodayYmd } from '@/lib/financial-today';
+import { endOfMonth, format, startOfMonth, subDays, subMonths } from 'date-fns';
+import { resolveReportPeriod } from '@/lib/report-period';
+import { previousCalendarDay } from '@/components/investments/portfolio-change-baseline';
 
 vi.mock('@/lib/pdf-export', () => ({
   exportToPdf: vi.fn().mockResolvedValue(undefined),
@@ -31,9 +34,9 @@ vi.mock('@/hooks/useExchangeRates', () => ({
   }),
 }));
 
-const STABLE_RESOLVED_RANGE = { start: '2024-01-01', end: '2026-01-01' };
 
 let mockDateRangeValue = '2y';
+let mockOffset = 0;
 const mockSetDateRange = vi.fn();
 // The custom window's dates. A case on the custom range sets both; the
 // resolved range then follows them, as `resolveRangePreset` does for 'custom'.
@@ -42,9 +45,25 @@ let mockCustomEnd = '';
 const mockSetStartDate = vi.fn();
 const mockSetEndDate = vi.fn();
 
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => {
+vi.mock('@/hooks/useReportPeriod', async () => {
+  // The calendar period each preset names today, as the real hook resolves it,
+  // so a preset's dated window has its real length (and so its daily or
+  // monthly sampling).
+  const { resolveReportPeriod } = await vi.importActual<typeof import('@/lib/report-period')>(
+    '@/lib/report-period',
+  );
+  const { format } = await vi.importActual<typeof import('date-fns')>('date-fns');
+  // One object per period, as the real hook's memo gives: a new object every
+  // render would re-run every effect keyed on the window.
+  const periods = new Map<string, { start: string; end: string }>();
+  const periodOf = (range: string, offset: number, today: string) => {
+    const key = `${range}|${offset}|${today}`;
+    if (!periods.has(key)) periods.set(key, resolveReportPeriod(range, offset, { today }));
+    return periods.get(key)!;
+  };
+  return { useReportPeriod: () => {
     const isCustom = mockDateRangeValue === 'custom';
+    const today = format(new Date(), 'yyyy-MM-dd');
     return {
       dateRange: mockDateRangeValue,
       setDateRange: mockSetDateRange,
@@ -52,11 +71,15 @@ vi.mock('@/hooks/useDateRange', () => ({
       setStartDate: mockSetStartDate,
       endDate: mockCustomEnd,
       setEndDate: mockSetEndDate,
-      resolvedRange: isCustom ? mockCustomResolvedRange() : STABLE_RESOLVED_RANGE,
+      resolvedRange: isCustom
+        ? mockCustomResolvedRange()
+        : periodOf(mockDateRangeValue, mockOffset, today),
       isValid: !isCustom || (mockCustomStart !== '' && mockCustomEnd !== ''),
+      offset: mockOffset,
+      periodNav: undefined,
     };
-  },
-}));
+  } };
+});
 
 // Memoized per date pair so the report's load effect sees a stable window.
 let mockCustomRangeCache: { start: string; end: string } | null = null;
@@ -72,6 +95,8 @@ function mockCustomResolvedRange() {
 }
 
 let mockSeriesMode = 'total';
+// The payload a test hands the stacked chart's tooltip element; null renders none.
+let mockTooltipPayload: unknown[] | null = null;
 // Stateful stand-in for the real hook: seed `mockStoredValues` to simulate a
 // previous visit, and read it back to assert what the report persisted.
 const mockStoredValues = new Map<string, unknown>();
@@ -126,7 +151,9 @@ vi.mock('@/components/ui/ExportDropdown', () => ({
   ),
 }));
 
-vi.mock('recharts', () => ({
+vi.mock('recharts', async () => {
+  const { cloneElement, isValidElement } = await import('react');
+  return {
   ResponsiveContainer: ({ children }: any) => <div data-testid="responsive-container">{children}</div>,
   // `data-points` carries the rows the chart was actually handed, so a test can
   // see what is plotted rather than only what the KPI cards say (#1389).
@@ -166,9 +193,16 @@ vi.mock('recharts', () => ({
         </div>
       );
     }
+    if (mockTooltipPayload && isValidElement(content)) {
+      return cloneElement(content as any, {
+        active: true,
+        payload: mockTooltipPayload,
+      });
+    }
     return null;
   },
-}));
+  };
+});
 
 vi.mock('@/components/investments/portfolio-chart-utils', async (importActual) => ({
   ...(await importActual<typeof import('@/components/investments/portfolio-chart-utils')>()),
@@ -305,6 +339,7 @@ describe('PortfolioValueReport', () => {
     // A null store is the pre-load state, where the hook takes the default.
     usePreferencesStore.setState({ preferences: null });
     mockDateRangeValue = '2y';
+    mockOffset = 0;
     mockCustomStart = '';
     mockCustomEnd = '';
     mockSeriesMode = 'total';
@@ -547,7 +582,7 @@ describe('PortfolioValueReport', () => {
     }
   });
 
-  it('draws YTD from the previous year-end close and names the window to the server', async () => {
+  it('draws YTD from the previous year-end close and dates the window to the server', async () => {
     mockDateRangeValue = 'ytd';
     mockGetInvestmentsDaily.mockResolvedValue([
       { date: '2025-12-31', value: 50000 },
@@ -564,11 +599,19 @@ describe('PortfolioValueReport', () => {
     expect(mockGetInvestmentsDaily).toHaveBeenCalledWith(
       expect.objectContaining({ startDate: `${new Date().getFullYear() - 1}-12-31` }),
     );
-    // The figures are the server's `ytd` preset, which opens on the same day.
+    // The figures are asked for the same calendar period, dated: from 1 January,
+    // measured against the 31 December close the chart opens on.
+    const year = new Date().getFullYear();
     await waitFor(() =>
       expect(mockGetPeriodResult).toHaveBeenCalledWith(
-        expect.objectContaining({ period: 'ytd' }),
+        expect.objectContaining({
+          startDate: `${year}-01-01`,
+          baselineDate: `${year - 1}-12-31`,
+        }),
       ),
+    );
+    expect(mockGetPeriodResult).not.toHaveBeenCalledWith(
+      expect.objectContaining({ period: 'ytd' }),
     );
   });
 
@@ -866,8 +909,9 @@ describe('PortfolioValueReport', () => {
     await waitFor(() => {
       expect(screen.getByText('Value Change')).toBeInTheDocument();
     });
-    // The percentage belongs to the result, never to the value change.
-    expect(screen.getByText('-8.3%')).toBeInTheDocument();
+    // The percentage belongs to the result, never to the value change. A
+    // dated window's result is asked once its series has loaded.
+    expect(await screen.findByText('-8.3%')).toBeInTheDocument();
   });
 
   it('handles many monthly data points (>36) for axis ticks', async () => {
@@ -1045,6 +1089,13 @@ describe('PortfolioValueReport', () => {
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<PortfolioValueReport />);
     await waitFor(() => expect(screen.getByTestId('export-csv')).toBeInTheDocument());
+    // 3M is a dated window: its result is asked once the series has loaded.
+    await waitFor(() => expect(mockGetPeriodResult).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.getByText('Investment Result').parentElement!.parentElement!.textContent,
+      ).toContain('5000'),
+    );
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('export-csv'));
@@ -1436,26 +1487,25 @@ describe('PortfolioValueReport', () => {
     });
   });
 
-  it('shows intraday fallback warning icon for 1w range with fallbackToDaily', async () => {
+  it('draws 1W from daily closes, with no intraday request and so no fallback warning', async () => {
+    // 1W is a dated calendar week now: its series is the daily one from the
+    // close before the week opens, never the intraday endpoint, so the
+    // intraday-fallback warning has nothing to report.
     mockDateRangeValue = '1w';
-    mockGetIntradayValue.mockResolvedValue({
-      points: [],
-      interval: '1d',
-      currency: 'CAD',
-      range: '1w',
-      fetchedAt: new Date().toISOString(),
-      skippedSymbols: ['VFV'],
-      fallbackToDaily: true,
-    });
+    const week = resolveReportPeriod('1w', 0, { today: format(new Date(), 'yyyy-MM-dd') });
     mockGetInvestmentsDaily.mockResolvedValue([
-      { date: '2024-06-01', value: 50000 },
+      { date: previousCalendarDay(week.start), value: 50000 },
     ]);
     mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<PortfolioValueReport />);
-    await waitFor(() => {
-      expect(screen.getByTestId('report-intraday-fallback-warning')).toBeInTheDocument();
-    });
+    await waitFor(() =>
+      expect(mockGetInvestmentsDaily).toHaveBeenCalledWith(
+        expect.objectContaining({ startDate: previousCalendarDay(week.start), endDate: week.end }),
+      ),
+    );
+    expect(mockGetIntradayValue).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('report-intraday-fallback-warning')).not.toBeInTheDocument();
   });
 
   it('renders intraday chart points for 1d range without fallback', async () => {
@@ -1541,49 +1591,42 @@ describe('PortfolioValueReport', () => {
   });
 
   describe('mtd range', () => {
-    /** An intraday response carrying `points`, otherwise unremarkable. */
-    const intraday = (
-      points: Array<{ timestamp: string; value: number; sessionClose?: true }>,
-    ) => ({
-      points,
-      interval: '15m',
-      currency: 'CAD',
-      range: '1m',
-      fetchedAt: new Date().toISOString(),
-      skippedSymbols: [],
-      fallbackToDaily: false,
-    });
+    // MTD is a dated calendar period: the 1st up to today, drawn from daily
+    // closes and measured from the close before the month opens (the last
+    // day of the previous month), never the server's rolling preset.
+    const ymd = (d: Date) => format(d, 'yyyy-MM-dd');
+    const monthStart = () => ymd(startOfMonth(new Date()));
+    const priorClose = () => ymd(subDays(startOfMonth(new Date()), 1));
+    const today = () => ymd(new Date());
 
-    it('asks the backend for the mtd series on its own window', async () => {
+    it('asks the daily series for the month, from the close before it opens', async () => {
       mockDateRangeValue = 'mtd';
-      mockGetIntradayValue.mockResolvedValue(
-        intraday([{ timestamp: '2024-01-02T14:30:00Z', value: 50000 }]),
-      );
+      mockGetInvestmentsDaily.mockResolvedValue([{ date: priorClose(), value: 50000 }]);
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       render(<PortfolioValueReport />);
       await waitFor(() => {
-        expect(mockGetIntradayValue).toHaveBeenCalled();
+        expect(mockGetInvestmentsDaily).toHaveBeenCalled();
       });
-      // The server trims the month and opens it on the close it is measured
-      // from; a rolling 1m series cut on the client does not always reach
-      // that close (issue #1461).
-      expect(mockGetIntradayValue).toHaveBeenCalledWith(
-        expect.objectContaining({ range: 'mtd' }),
+      // The series opens on the close the month is measured from, so the
+      // month's first move is inside the chart (issue #1461's concern).
+      expect(mockGetInvestmentsDaily).toHaveBeenCalledWith(
+        expect.objectContaining({ startDate: priorClose(), endDate: today() }),
       );
+      expect(mockGetInvestmentsDaily).not.toHaveBeenCalledWith(
+        expect.objectContaining({ sampling: 'monthEnd' }),
+      );
+      expect(mockGetIntradayValue).not.toHaveBeenCalled();
     });
 
-    it('plots the mtd series as served, opening on the previous session\'s closing point', async () => {
+    it('plots the month as served, opening on the previous month-end close', async () => {
       mockDateRangeValue = 'mtd';
-      mockGetIntradayValue.mockResolvedValue(
-        intraday([
-          // The server's closing point for the last session before the
-          // window: the close the month is measured from.
-          { timestamp: '2023-12-29T20:00:00Z', value: 40000, sessionClose: true },
-          { timestamp: '2024-01-02T14:30:00Z', value: 50000 },
-          { timestamp: '2024-01-10T14:30:00Z', value: 52000 },
-        ]),
-      );
+      mockGetInvestmentsDaily.mockResolvedValue([
+        // The close the month is measured from.
+        { date: priorClose(), value: 40000 },
+        { date: monthStart(), value: 50000 },
+        { date: today(), value: 52000 },
+      ]);
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       render(<PortfolioValueReport />);
@@ -1603,12 +1646,10 @@ describe('PortfolioValueReport', () => {
 
     it('asks for the period result against the close before the month started', async () => {
       mockDateRangeValue = 'mtd';
-      mockGetIntradayValue.mockResolvedValue(
-        intraday([
-          { timestamp: '2024-01-02T14:30:00Z', value: 50000 },
-          { timestamp: '2024-01-10T14:30:00Z', value: 52000 },
-        ]),
-      );
+      mockGetInvestmentsDaily.mockResolvedValue([
+        { date: priorClose(), value: 50000 },
+        { date: today(), value: 52000 },
+      ]);
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       mockGetPeriodResult.mockResolvedValue(
@@ -1621,14 +1662,13 @@ describe('PortfolioValueReport', () => {
 
       // The baseline is the close before the month -- the last day of the
       // previous month, where the series was requested from -- and the server
-      // measures from it: the client picks the dates and nothing else. Never
-      // the day before the first bar on screen: the point the chart opens on
-      // IS that close, and a day before it measured from the wrong session.
+      // measures from it: the client picks the dates and nothing else.
       await waitFor(() =>
         expect(mockGetPeriodResult).toHaveBeenCalledWith(
           expect.objectContaining({
-            startDate: '2024-01-01',
-            baselineDate: '2023-12-31',
+            startDate: monthStart(),
+            endDate: today(),
+            baselineDate: priorClose(),
           }),
         ),
       );
@@ -1644,39 +1684,67 @@ describe('PortfolioValueReport', () => {
       ).not.toContain('+$2000');
     });
 
-    it('asks the per-security breakdown for the mtd series too', async () => {
+    it('asks the per-security breakdown for the same daily window', async () => {
       mockDateRangeValue = 'mtd';
       mockSeriesMode = 'securities';
-      mockGetIntradayBreakdown.mockResolvedValue({
-        series: [{ key: 'sec-1', type: 'security', symbol: 'VFV', name: 'VFV' }],
-        points: [
-          { timestamp: '2023-12-28T14:30:00Z', total: 40000, values: { 'sec-1': 40000 } },
-          { timestamp: '2024-01-02T14:30:00Z', total: 50000, values: { 'sec-1': 50000 } },
-        ],
-        interval: '15m',
-        currency: 'CAD',
-        range: '1m',
-        fetchedAt: new Date().toISOString(),
-        skippedSymbols: [],
-        failedSymbols: [],
-        fallbackToDaily: false,
+      mockGetInvestmentsBreakdown.mockResolvedValue({
+        ...breakdownFixture,
+        granularity: 'daily',
       });
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       render(<PortfolioValueReport />);
       await waitFor(() => {
-        expect(mockGetIntradayBreakdown).toHaveBeenCalled();
+        expect(mockGetInvestmentsBreakdown).toHaveBeenCalled();
       });
-      expect(mockGetIntradayBreakdown).toHaveBeenCalledWith(
-        expect.objectContaining({ range: 'mtd' }),
+      // The same window as the total view: daily, from the prior close.
+      expect(mockGetInvestmentsBreakdown).toHaveBeenCalledWith(
+        expect.objectContaining({
+          granularity: 'daily',
+          startDate: priorClose(),
+          endDate: today(),
+        }),
       );
-      // The same window as the total view, shaped by the server for both.
-      await waitFor(() =>
-        expect(
-          screen.getByText('Highest Value').parentElement!.textContent,
-        ).toContain('$50000'),
-      );
+      expect(mockGetIntradayBreakdown).not.toHaveBeenCalled();
     });
+  });
+
+  it('asks for the whole previous calendar month when 1M is stepped back once', async () => {
+    mockDateRangeValue = '1m';
+    mockOffset = -1;
+    const ymd = (d: Date) => format(d, 'yyyy-MM-dd');
+    const lastMonth = subMonths(new Date(), 1);
+    const periodStart = ymd(startOfMonth(lastMonth));
+    const periodEnd = ymd(endOfMonth(lastMonth));
+    const baseline = ymd(subDays(startOfMonth(lastMonth), 1));
+    mockGetInvestmentsDaily.mockResolvedValue([
+      { date: baseline, value: 50000 },
+      { date: periodEnd, value: 51000 },
+    ]);
+    mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+    mockGetInvestmentAccounts.mockResolvedValue([]);
+    render(<PortfolioValueReport />);
+
+    // The series runs from the close before the month to its last day...
+    await waitFor(() =>
+      expect(mockGetInvestmentsDaily).toHaveBeenCalledWith(
+        expect.objectContaining({ startDate: baseline, endDate: periodEnd }),
+      ),
+    );
+    // ...and the figures are measured over the month itself, from that close.
+    await waitFor(() =>
+      expect(mockGetPeriodResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: periodStart,
+          endDate: periodEnd,
+          baselineDate: baseline,
+        }),
+      ),
+    );
+    expect(mockGetPeriodResult).not.toHaveBeenCalledWith(
+      expect.objectContaining({ period: '1m' }),
+    );
+    expect(mockGetIntradayValue).not.toHaveBeenCalled();
   });
 
   /**
@@ -1737,22 +1805,18 @@ describe('PortfolioValueReport', () => {
     /** Text of the summary card carrying `label`. */
     const card = (label: string) => screen.getByText(label).parentElement!.textContent;
 
-    const intradayWeek = () => ({
-      points: [
-        { timestamp: '2024-06-03T13:30:00Z', value: 50000 },
-        { timestamp: '2024-06-07T20:00:00Z', value: 51000 },
-      ],
-      interval: '15m',
-      currency: 'CAD',
-      range: '1w',
-      fetchedAt: new Date().toISOString(),
-      skippedSymbols: [],
-      fallbackToDaily: false,
-    });
+    /** This calendar week (Monday start, the default), as the report cuts it. */
+    const week = () =>
+      resolveReportPeriod('1w', 0, { today: format(new Date(), 'yyyy-MM-dd') });
+    /** Two daily closes: the one before the week opens, and today's. */
+    const dailyWeek = () => [
+      { date: previousCalendarDay(week().start), value: 50000 },
+      { date: week().end, value: 51000 },
+    ];
 
-    it('names the week to the server rather than dating it', async () => {
+    it('dates the calendar week to the server, from the close before it opens', async () => {
       mockDateRangeValue = '1w';
-      mockGetIntradayValue.mockResolvedValue(intradayWeek());
+      mockGetInvestmentsDaily.mockResolvedValue(dailyWeek());
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       mockGetPeriodResult.mockResolvedValue(
@@ -1768,13 +1832,26 @@ describe('PortfolioValueReport', () => {
         expect(screen.getByText('Value Change')).toBeInTheDocument();
       });
 
-      // The week is NAMED, not dated: the server resolves it from the same
-      // arithmetic the performance card's 1W row uses.
+      // The week is the calendar week the caption names, DATED: from its first
+      // day, measured against the close before it -- where the daily series
+      // the chart draws opens. Not the server's rolling 1W preset, and not
+      // intraday.
       await waitFor(() =>
         expect(mockGetPeriodResult).toHaveBeenCalledWith(
-          expect.objectContaining({ period: '1w' }),
+          expect.objectContaining({
+            startDate: week().start,
+            endDate: week().end,
+            baselineDate: previousCalendarDay(week().start),
+          }),
         ),
       );
+      expect(mockGetInvestmentsDaily).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: previousCalendarDay(week().start),
+          endDate: week().end,
+        }),
+      );
+      expect(mockGetIntradayValue).not.toHaveBeenCalled();
       await waitFor(() => expect(card('Value Change')).toContain('+$2000'));
       // Not the move between the two points plotted, which is the figure the
       // report used to derive for itself.
@@ -1784,7 +1861,7 @@ describe('PortfolioValueReport', () => {
 
     it('reports every figure as unknown when the server cannot answer', async () => {
       mockDateRangeValue = '1w';
-      mockGetIntradayValue.mockResolvedValue(intradayWeek());
+      mockGetInvestmentsDaily.mockResolvedValue(dailyWeek());
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
       mockGetPeriodResult.mockRejectedValue(new Error('period result unavailable'));
@@ -1800,10 +1877,11 @@ describe('PortfolioValueReport', () => {
       expect(screen.getAllByTestId('unknown-amount').length).toBeGreaterThan(0);
     });
 
-    it('names a long range too, rather than sending the window it drew', async () => {
+    it('dates a long range too, over the calendar months the button names', async () => {
+      const twoYears = resolveReportPeriod('2y', 0, { today: format(new Date(), 'yyyy-MM-dd') });
       mockGetInvestmentsSampled.mockResolvedValue([
-        { date: '2024-06-01', value: 50000 },
-        { date: '2024-07-01', value: 55000 },
+        { date: previousCalendarDay(twoYears.start), value: 50000 },
+        { date: twoYears.end, value: 55000 },
       ]);
       mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
       mockGetInvestmentAccounts.mockResolvedValue([]);
@@ -1813,9 +1891,23 @@ describe('PortfolioValueReport', () => {
       });
 
       await waitFor(() => expect(card('Value Change')).toContain('+$5000'));
-      // 2Y draws from the day before the anniversary; the figure is measured
-      // over the two years the button names.
+      // 2Y is the 24 calendar months ending this one, month-end sampled and
+      // drawn from the close before its first month; the figure is measured
+      // over exactly those months, from that close.
+      expect(mockGetInvestmentsSampled).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: previousCalendarDay(twoYears.start),
+          endDate: twoYears.end,
+        }),
+      );
       expect(mockGetPeriodResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: twoYears.start,
+          endDate: twoYears.end,
+          baselineDate: previousCalendarDay(twoYears.start),
+        }),
+      );
+      expect(mockGetPeriodResult).not.toHaveBeenCalledWith(
         expect.objectContaining({ period: '2y' }),
       );
     });
@@ -2097,29 +2189,28 @@ describe('PortfolioValueReport', () => {
     expect(screen.getByText(/MSFT/)).toBeInTheDocument();
   });
 
-  it('falls back to the daily breakdown with a warning for the 1w range', async () => {
+  it('asks the daily breakdown for 1W directly, with no intraday request', async () => {
+    // The per-security view of a calendar week is the daily breakdown over the
+    // same dated window as the total view; the intraday breakdown, and its
+    // fallback warning, are not involved.
     mockSeriesMode = 'securities';
     mockDateRangeValue = '1w';
-    mockGetIntradayBreakdown.mockResolvedValue({
-      ...intradayBreakdownFixture,
-      series: [],
-      points: [],
-      range: '1w',
-      interval: '5m',
-      skippedSymbols: ['VFV'],
-      fallbackToDaily: true,
-    });
+    const week = resolveReportPeriod('1w', 0, { today: format(new Date(), 'yyyy-MM-dd') });
     mockGetInvestmentsBreakdown.mockResolvedValue({ ...breakdownFixture, granularity: 'daily' });
     mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
     mockGetInvestmentAccounts.mockResolvedValue([]);
     render(<PortfolioValueReport />);
-    await waitFor(() => {
-      expect(screen.getByTestId('report-intraday-fallback-warning')).toBeInTheDocument();
-    });
-    // 1W fell back to the daily-snapshot breakdown.
-    expect(mockGetInvestmentsBreakdown).toHaveBeenCalledWith(
-      expect.objectContaining({ granularity: 'daily' }),
+    await waitFor(() =>
+      expect(mockGetInvestmentsBreakdown).toHaveBeenCalledWith(
+        expect.objectContaining({
+          granularity: 'daily',
+          startDate: previousCalendarDay(week.start),
+          endDate: week.end,
+        }),
+      ),
     );
+    expect(mockGetIntradayBreakdown).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('report-intraday-fallback-warning')).not.toBeInTheDocument();
   });
 
   // One valuation scope across the whole report: the INVESTED value (securities,
@@ -2242,6 +2333,136 @@ describe('PortfolioValueReport', () => {
     });
   });
 
+  describe('the by-security breakdown reads what the server knows (issue #2414)', () => {
+    // A month the server could not price: AAPL's band is absent, so it is
+    // unknown there, not a zero; the other bands it did send are figures.
+    const unpricedMonth = {
+      granularity: 'monthEnd' as const,
+      currency: 'CAD',
+      series: [
+        { key: 'sec-1', type: 'security' as const, symbol: 'AAPL', name: 'Apple Inc.' },
+        { key: 'other', type: 'other' as const, symbol: null, name: '' },
+        { key: 'cash', type: 'cash' as const, symbol: null, name: '' },
+      ],
+      points: [
+        {
+          date: '2024-06-01',
+          total: 700,
+          values: { other: 200, cash: 500 },
+          pricesComplete: false,
+          unpricedSecurityIds: ['sec-1'],
+          missingRatePairs: [],
+        },
+        {
+          date: '2024-07-01',
+          total: 1700,
+          values: { 'sec-1': 900, other: 300, cash: 500 },
+          pricesComplete: true,
+          unpricedSecurityIds: [],
+          missingRatePairs: [],
+        },
+      ],
+    };
+
+    afterEach(() => {
+      mockTooltipPayload = null;
+    });
+
+    it('writes an unknown band and its total as N/A in the CSV, never as 0', async () => {
+      mockSeriesMode = 'securities';
+      mockGetInvestmentsBreakdown.mockResolvedValue(unpricedMonth);
+      mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<PortfolioValueReport />);
+      await waitFor(() => expect(screen.getByTestId('area-chart')).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId('export-csv')); });
+
+      const sections = mockExportCsvSections.mock.calls.at(-1)![1];
+      const rows = sections.at(-1).rows as unknown[][];
+      const june = rows.find((r) => r.includes(200))!;
+      // [date, AAPL, other, cash, total]
+      expect(june.slice(1)).toEqual(['N/A', 200, 500, 'N/A']);
+      const july = rows.find((r) => r.includes(900))!;
+      expect(july.slice(1)).toEqual([900, 300, 500, 1200]);
+    });
+
+    it('marks only the bands the point names, where it names them', async () => {
+      // June is short only of a price for sec-9, which has no band of its own
+      // and so sits in Other: Other is unknown, while AAPL, absent because it
+      // was not held, is a known zero.
+      mockSeriesMode = 'securities';
+      mockGetInvestmentsBreakdown.mockResolvedValue({
+        ...unpricedMonth,
+        points: [
+          {
+            ...unpricedMonth.points[0],
+            values: { cash: 500 },
+            unpricedSecurityIds: ['sec-9'],
+          },
+          unpricedMonth.points[1],
+        ],
+      });
+      mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<PortfolioValueReport />);
+      await waitFor(() => expect(screen.getByTestId('area-chart')).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId('export-csv')); });
+
+      const sections = mockExportCsvSections.mock.calls.at(-1)![1];
+      const rows = sections.at(-1).rows as unknown[][];
+      const june = rows.find((r) => r.includes(500) && !r.includes(900))!;
+      // [date, AAPL, other, cash, total]
+      expect(june.slice(1)).toEqual([0, 'N/A', 500, 'N/A']);
+    });
+
+    it('marks an unknown band unknown in the table rather than printing $0.00', async () => {
+      mockSeriesMode = 'securities';
+      mockGetInvestmentsBreakdown.mockResolvedValue(unpricedMonth);
+      mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      render(<PortfolioValueReport />);
+      await waitFor(() => expect(screen.getByTitle('Table')).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTitle('Table')); });
+      await waitFor(() => expect(screen.getByText('AAPL')).toBeInTheDocument());
+      const juneRow = screen.getByText('$200.00').closest('tr')!;
+      expect(within(juneRow).getAllByTestId('unknown-amount')).toHaveLength(2);
+      expect(within(juneRow).queryByText('$0.00')).not.toBeInTheDocument();
+    });
+
+    it("totals the tooltip with the point's own figure, unknown where the server has none", async () => {
+      mockSeriesMode = 'securities';
+      mockGetInvestmentsBreakdown.mockResolvedValue(unpricedMonth);
+      mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      // The incomplete month draws no band, so the bands it hands the tooltip are null.
+      mockTooltipPayload = [
+        { name: 'AAPL', value: null, payload: { name: 'Jun 2024', total: null } },
+        { name: 'Cash', value: null, payload: { name: 'Jun 2024', total: null } },
+      ];
+      const { container } = render(<PortfolioValueReport />);
+      await waitFor(() => expect(screen.getByTestId('area-chart')).toBeInTheDocument());
+      const tooltip = container.querySelector('.max-h-72') as HTMLElement;
+      expect(within(tooltip).getByTestId('unknown-amount')).toBeInTheDocument();
+      expect(tooltip.textContent).not.toContain('$0.00');
+    });
+
+    it("prints the point's own total in the tooltip, not the bands added up again", async () => {
+      mockSeriesMode = 'securities';
+      mockGetInvestmentsBreakdown.mockResolvedValue(unpricedMonth);
+      mockGetPortfolioSummary.mockResolvedValue(emptyPortfolio);
+      mockGetInvestmentAccounts.mockResolvedValue([]);
+      mockTooltipPayload = [
+        { name: 'AAPL', value: 900, payload: { name: 'Jul 2024', total: 1700 } },
+        { name: 'Cash', value: 500, payload: { name: 'Jul 2024', total: 1700 } },
+      ];
+      const { container } = render(<PortfolioValueReport />);
+      await waitFor(() => expect(screen.getByTestId('area-chart')).toBeInTheDocument());
+      const tooltip = container.querySelector('.max-h-72') as HTMLElement;
+      expect(tooltip.textContent).toContain('$1700.00');
+      expect(tooltip.textContent).not.toContain('$1400.00');
+    });
+  });
+
   describe('a per-account breakdown row the server could not value', () => {
     const accountRow = (overrides: Record<string, unknown> = {}) => ({
       accountId: 'acc-1',
@@ -2348,8 +2569,9 @@ describe('PortfolioValueReport', () => {
     const kpi = (label: string) =>
       screen.getByText(label).parentElement!.textContent;
 
+    // 1D on today is the intraday window (1W is a dated daily week).
     it('plots it as null and withholds the extremes', async () => {
-      mockDateRangeValue = '1w';
+      mockDateRangeValue = '1d';
       mockGetIntradayValue.mockResolvedValue({
         points: [
           { timestamp: '2024-01-02T14:30:00Z', value: 9400, securitiesValue: 9400, fxComplete: true, pricesComplete: true, cashComplete: true },
@@ -2358,7 +2580,7 @@ describe('PortfolioValueReport', () => {
         ],
         interval: '15m',
         currency: 'CAD',
-        range: '1w',
+        range: '1d',
         fetchedAt: new Date().toISOString(),
         skippedSymbols: [],
         failedSymbols: [],
@@ -2379,7 +2601,7 @@ describe('PortfolioValueReport', () => {
     });
 
     it('withholds the extremes of the by-security intraday breakdown', async () => {
-      mockDateRangeValue = '1w';
+      mockDateRangeValue = '1d';
       mockSeriesMode = 'securities';
       mockGetIntradayBreakdown.mockResolvedValue({
         series: [{ key: 'sec-1', type: 'security', symbol: 'VFV', name: 'VFV' }],
@@ -2390,7 +2612,7 @@ describe('PortfolioValueReport', () => {
         ],
         interval: '15m',
         currency: 'CAD',
-        range: '1w',
+        range: '1d',
         fetchedAt: new Date().toISOString(),
         skippedSymbols: [],
         failedSymbols: [],

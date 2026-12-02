@@ -18,11 +18,11 @@ import { investmentsApi } from '@/lib/investments';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useReportData } from '@/hooks/useReportData';
-import { usePriceRefresh } from '@/hooks/usePriceRefresh';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { resolveRangePreset } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { usePortfolioRangeWindow } from '@/hooks/usePortfolioRangeWindow';
 import { usePortfolioPeriodResult } from '@/hooks/usePortfolioPeriodResult';
 import {
@@ -39,7 +39,7 @@ import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { PartialTotal } from '@/components/ui/PartialTotal';
-import { portfolioPartialTotal } from '@/lib/net-worth-completeness';
+import { summaryFigure } from '@/lib/portfolio-headline';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { WidgetCard, WidgetConfigRow, WidgetMessage } from './WidgetCard';
@@ -62,9 +62,28 @@ const DAILY_RANGES = new Set(['1w', 'mtd', '3m', '6m', 'ytd']);
 interface PortfolioValueWidgetProps {
   accounts: Account[];
   isLoading: boolean;
+  /**
+   * Bumped by the dashboard when a price refresh wrote new prices (the
+   * automatic one on load, Top Movers' button or this widget's), so the value,
+   * the series and the period result are asked again.
+   */
+  refreshKey?: number;
+  /**
+   * The dashboard's price refresh, scoped to the given securities. Run through
+   * the page so a refresh started here reloads every widget priced from it,
+   * this one through `refreshKey`.
+   */
+  onRefresh: (scopeSecurityIds?: string[]) => void;
+  isRefreshing: boolean;
 }
 
-export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidgetProps) {
+export function PortfolioValueWidget({
+  accounts,
+  isLoading,
+  refreshKey = 0,
+  onRefresh,
+  isRefreshing,
+}: PortfolioValueWidgetProps) {
   const t = useTranslations('dashboard');
   const { formatCurrency, formatCurrencyAxis, formatSignedPercent } = useNumberFormat();
   const { defaultCurrency } = useExchangeRates();
@@ -85,9 +104,10 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
   );
 
   const isDaily = DAILY_RANGES.has(config.range);
+  const today = useFinancialToday();
   const baseWindow = useMemo(
-    () => resolveRangePreset(config.range, { alignment: isDaily ? 'day' : 'month' }),
-    [config.range, isDaily],
+    () => resolveRangePreset(config.range, { alignment: isDaily ? 'day' : 'month', today }),
+    [config.range, isDaily, today],
   );
 
   const accountIdsCsv =
@@ -101,7 +121,11 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
     base: baseWindow,
   });
 
-  const { data: series, isLoading: dataLoading, reload: reloadSeries } = useReportData(() => {
+  // What the series asks for, without the refresh key: a reload after a price
+  // refresh keeps the chart already drawn until the new one lands.
+  const seriesKey = JSON.stringify([start, end, accountIdsCsv ?? null, defaultCurrency, isDaily]);
+
+  const { data: series, dataKey: seriesDataKey, isLoading: dataLoading } = useReportData(() => {
     const params = {
       startDate: start || undefined,
       endDate: end,
@@ -132,26 +156,17 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
               : null,
         })),
       );
-  }, [start, end, accountIdsCsv, defaultCurrency, isDaily]);
+  }, [start, end, accountIdsCsv, defaultCurrency, isDaily, refreshKey], { requestKey: seriesKey });
 
   // Fetch the same valuation the Investments page's summary is built on so the
   // header shows live "Total Portfolio Value" (holdings + cash, from current
   // prices), rather than the last point of the historical snapshot series.
   // Scope it to the widget's configured accounts so it stays in sync with the
   // chart.
-  const { data: summary, reload: reloadSummary } = useReportData(
+  const { data: summary } = useReportData(
     () => investmentsApi.getPortfolioValuation(config.accountIds),
-    [accountIdsCsv],
+    [accountIdsCsv, refreshKey],
   );
-
-  const reloadValueData = useCallback(() => {
-    reloadSeries();
-    reloadSummary();
-  }, [reloadSeries, reloadSummary]);
-
-  const { isRefreshing, triggerManualRefresh } = usePriceRefresh({
-    onRefreshComplete: reloadValueData,
-  });
 
   const handleRefresh = useCallback(() => {
     // Scope the price refresh to the holdings this widget shows when an account
@@ -160,10 +175,11 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
       config.accountIds.length > 0 && summary
         ? [...new Set(summary.holdings.map((h) => h.securityId))]
         : undefined;
-    void triggerManualRefresh(scope);
-  }, [config.accountIds, summary, triggerManualRefresh]);
+    onRefresh(scope);
+  }, [config.accountIds, summary, onRefresh]);
 
-  const totalPortfolioValue = summary?.totalPortfolioValue ?? null;
+  // A withheld total shows as its known subtotal, under the partial marker.
+  const valueTotal = summary ? summaryFigure(summary, 'portfolioValue') : null;
   // The headline is a subtotal whenever the server says a holding has no price
   // or a currency no rate (`valuationComplete === false`; absent is no
   // information). It stays on screen under the marker, which names the missing
@@ -184,6 +200,7 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
     hasSeries: (series?.length ?? 0) > 0,
     accountIds: accountIdsCsv,
     displayCurrency: defaultCurrency,
+    reloadKey: refreshKey,
   });
 
   // The opening point is dated by the session its close came from, which is
@@ -204,7 +221,10 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
               parsed,
               isDaily || boundary ? 'MMM d' : 'MMM yyyy',
             ),
-            value: row.value === null ? null : Math.round(row.value),
+            // The server's figure as it arrives: the tooltip prints it at the
+            // currency's places, so a whole-unit value would read
+            // "$1,235.00" for 1,234.56.
+            value: row.value,
           };
         }),
         openingSession,
@@ -254,7 +274,7 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
     </>
   );
 
-  const loading = isLoading || dataLoading;
+  const loading = isLoading || (dataLoading && seriesDataKey !== seriesKey);
 
   const refreshButton = (
     <button
@@ -305,13 +325,13 @@ export function PortfolioValueWidget({ accounts, isLoading }: PortfolioValueWidg
       <div className="mb-2 flex items-center justify-end gap-2" data-testid="portfolio-figures">
         {isMobile && refreshButton}
         <div className="flex flex-col items-end gap-0.5">
-          {totalPortfolioValue !== null && (
+          {valueTotal !== null && (
             <span className="whitespace-nowrap text-sm font-semibold text-gray-900 dark:text-gray-100">
               <PartialTotal
-                total={portfolioPartialTotal(totalPortfolioValue, summary)}
+                total={valueTotal}
                 displayCurrency={defaultCurrency}
               >
-                {formatCurrency(totalPortfolioValue, defaultCurrency)}
+                {formatCurrency(valueTotal.value, defaultCurrency)}
               </PartialTotal>
             </span>
           )}

@@ -180,7 +180,8 @@
       "saved": "Einstellungen gespeichert",
       "saveFailed": "Einstellungen konnten nicht gespeichert werden",
       "themeSaveFailed": "Design konnte nicht gespeichert werden",
-      "colorThemeSaveFailed": "Farbdesign konnte nicht gespeichert werden"
+      "colorThemeSaveFailed": "Farbdesign konnte nicht gespeichert werden",
+      "uiStyleSaveFailed": "UI-Stil konnte nicht gespeichert werden"
     },
     "browserLocale": "Browser-Gebietsschema verwenden (automatisch erkennen)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Hell",
       "dark": "Dunkel"
     },
+    "uiStyleLabel": "UI-Stil",
+    "uiStyleHint": "Ändert Typografie, Formen und Tabellenstil. Funktioniert mit jedem Farbthema.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standard",
+        "description": "Das vertraute Monize-Aussehen."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Von Kontobüchern inspiriert: Serifenüberschriften, Tabellen mit Linien, eckige Ecken."
+      },
+      "pebble": {
+        "name": "Kiesel",
+        "description": "Kräftige Schrift, abgerundete Farbflächen und pillenförmige Bedienelemente."
+      }
+    },
     "colorThemeLabel": "Farbdesign",
     "colorThemeHint": "Vorschauen verwenden Ihren aktuellen hellen oder dunklen Modus.",
+    "colorThemeStyleHint": "Es werden die Farbdesigns für den Stil {style} angezeigt.",
     "colorThemeOptions": {
       "default": "Standard",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Hauptbuch",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Hoher Kontrast",
       "colorblind": "Farbenblind-sicher"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Wählen Sie bis zu drei Tabs für die Leiste am unteren Rand von Smartphone oder Tablet. Die Schaltfläche zum Hinzufügen und „Mehr“ sind immer vorhanden.",
       "slotLabel": "Tab {number}",
-      "none": "Keiner"
+      "none": "Keiner",
+      "addOpensLabel": "Die Schaltfläche + öffnet",
+      "addOpensOptions": {
+        "quickAdd": "Schnellerfassung",
+        "fullForm": "Formular „Neue Buchung“"
+      },
+      "addOpensHelp": "Gilt dort, wo die Schaltfläche + eine neue Buchung beginnt: auf der Seite „Buchungen“ und auf Seiten, die selbst nichts hinzuzufügen haben. Die Schnellerfassung hat eine Schaltfläche „Vollständiges Formular“ für alles Weitere."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Benutzerdefinierte Berichte, Tags und Importzuordnungen",
         "actionHistory": "Aktionsverlauf (Rückgängig/Wiederholen)",
         "rules": "Alle Transaktionsregeln",
-        "institutions": "Finanzinstitute"
+        "institutions": "Finanzinstitute",
+        "deletedTransactions": "Die Aufzeichnung gelöschter Transaktionen"
       },
       "optionalHeading": "Optional auch löschen:",
       "accountsOption": "Konten",
+      "accountsOptionDetail": "Löscht auch die Anlageberichte und Monte-Carlo-Szenarien, die ein Konto nennen.",
       "categoriesOption": "Kategorien",
       "payeesOption": "Zahlungsempfänger",
       "currencyPreferencesOption": "Währungseinstellungen",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Nie"
+    }
+  },
+  "connectedApps": {
+    "heading": "Verbundene Apps",
+    "description": "Apps, denen Sie über den Zustimmungsbildschirm Zugriff auf Ihr Monize-Konto erlaubt haben, etwa über MCP verbundene KI-Assistenten. Jede Zeile beginnt mit dem Ziel, an das die Autorisierungen der App gehen, denn der Name einer App ist nur das, was sie sich selbst gegeben hat. Widerrufen Sie jede App, die Sie nicht kennen.",
+    "emptyTitle": "Keine verbundenen Apps",
+    "emptyDescription": "Wenn Sie auf dem Zustimmungsbildschirm von Monize eine App zulassen, erscheint sie hier.",
+    "loadError": "Verbundene Apps konnten nicht geladen werden, daher ist diese Liste möglicherweise unvollständig.",
+    "retryButton": "Erneut versuchen",
+    "callsItself": "Nennt sich „{name}“",
+    "destinationUnknown": "Ziel unbekannt",
+    "registrationExpired": "Registrierung abgelaufen; die App registriert sich beim erneuten Verbinden neu",
+    "scopes": {
+      "read": "Lesen",
+      "write": "Schreiben"
+    },
+    "connectedOn": "Verbunden am {date}",
+    "lastUsed": "Zuletzt verwendet {time}",
+    "notUsedYet": "Noch nicht verwendet",
+    "expiresOn": "Zugriff endet am {date}",
+    "separator": " · ",
+    "revokeButton": "Widerrufen",
+    "revokeAriaLabel": "{name} widerrufen",
+    "revokeModal": {
+      "title": "Diese App widerrufen?",
+      "message": "„{name}“ verliert sofort den Zugriff auf Ihr Monize-Konto. Um sie erneut zu nutzen, verbinden Sie sie erneut über die App.",
+      "confirmLabel": "Widerrufen",
+      "revoking": "Wird widerrufen..."
+    },
+    "toasts": {
+      "loadFailed": "Verbundene Apps konnten nicht geladen werden",
+      "revoked": "App widerrufen",
+      "revokeFailed": "App konnte nicht widerrufen werden"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Persönliche Buchungen gemeinsamer Ausgaben",
         "sharedLedgerLinks": "Verknüpfte persönliche Transaktionen",
         "budgetBuckets": "Budget-Töpfe",
-        "budgetPeriodBuckets": "Budget-Periodentöpfe"
+        "budgetPeriodBuckets": "Budget-Periodentöpfe",
+        "investmentTransactionCharges": "Anlagegebühren und -steuern",
+        "deletedTransactions": "Gelöschte Transaktionen"
+      },
+      "delegationRowsLost": "Einträge für geteilten Zugriff, die nicht wiederhergestellt werden konnten: {count}. Es sind Freigaben oder Favoriten bzw. Nettovermögen-Ausschlüsse, die ein anderer Nutzer für eines Ihrer Konten gesetzt hat. Das Konto ist nicht in der Sicherung, oder die Freigabe wurde entfernt. Geben Sie das Konto für diesen Nutzer erneut frei.",
+      "delegationRowsKept": "Einträge für geteilten Zugriff, die erhalten blieben: {count}. Personen, für die Sie Konten freigeben, behalten Zugriff, Favoriten und Nettovermögen-Ausschlüsse auf den wiederhergestellten Konten.",
+      "severedReferences": "Einige Zeilen verwiesen auf Daten, die nicht in der Sicherung sind. Sie wurden ohne diese Verknüpfung wiederhergestellt:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Überweisungen von oder zu einem anderen Nutzer, die ihre Gegenbuchung verloren haben: {count}. Die Seite des anderen Nutzers ist nicht in Ihrer Sicherung.",
+        "accounts_institution_id": "Konten, die ihr Institut verloren haben: {count}. Die Sicherung enthält es nicht. Wählen Sie das Institut am Konto erneut aus.",
+        "budget_categories_bucket_id": "Budgetkategorien, die ihren Bucket verloren haben: {count}. Sie gelten als nicht zugeordnet.",
+        "other": "Zeilen, die eine Verknüpfung verloren haben ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Gemeinsamer Zugriff",
     "emergencyAccess": "Notfallzugang",
     "apiAccess": "API-Zugang",
+    "connectedApps": "Verbundene Apps",
     "aiSettings": "KI-Einstellungen",
     "emailReceipts": "E-Mail-Belege",
     "backupRestore": "Backup & Wiederherstellung",

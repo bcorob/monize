@@ -3,6 +3,9 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { sumConverted, type ConvertedTotal } from '@/lib/currency-total';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { sumProvisionalCounts } from '@/lib/provisional-amount';
+import { MoneyFigure } from '@/components/ui/MoneyFigure';
+import { TABLE_CLASS, TABLE_BODY_CLASS } from '@/components/ui/Table';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Account, AccountType } from '@/types/account';
@@ -14,7 +17,9 @@ import { moneyDecimalsForCurrency, roundMoney } from '@/lib/format';
 import { useAuthStore } from '@/store/authStore';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import toast from 'react-hot-toast';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { accountInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import {
   AccountRow,
   buildAccountActions,
@@ -208,11 +213,12 @@ function GroupHeaderLabel({
 function GroupHeaderTotal({
   total,
   displayCurrency,
-  format,
+  provisionalCount,
 }: {
   total: ConvertedTotal;
   displayCurrency: string;
-  format: (value: number, currencyCode?: string) => string;
+  /** The estimates inside the group's balances, marked beside the total. */
+  provisionalCount: number;
 }) {
   return (
     <span
@@ -222,8 +228,8 @@ function GroupHeaderTotal({
           : 'text-red-600 dark:text-red-400'
       }`}
     >
-      <PartialTotal total={total} displayCurrency={displayCurrency}>
-        {format(total.value, displayCurrency)}
+      <PartialTotal total={total} displayCurrency={displayCurrency} provisionalCount={provisionalCount}>
+        <MoneyFigure amount={total.value} currencyCode={displayCurrency} />
       </PartialTotal>
     </span>
   );
@@ -254,6 +260,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [accountToClose, setAccountToClose] = useState<Account | null>(null);
   const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
+  const [inUse, setInUse] = useState<{ account: Account; entries: RecordInUseEntry[] } | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   // Optimistic favourite state so toggling the star does not trigger a full
@@ -594,7 +601,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     // A group total is partial when one of its accounts has no rate to the
     // display currency; `sumConverted` keeps the subtotal and the missing pairs
     // together so the header can mark it instead of quietly under-reporting.
-    const totals = new Map<AccountGroupType, ConvertedTotal>();
+    const totals = new Map<AccountGroupType, ConvertedTotal & { provisionalCount: number }>();
     for (const { type, accounts: groupAccounts } of groupedAccounts) {
       // Sum over each entity's underlying ledgers (a brokerage pair is primary
       // plus its cash sub-account) so the arithmetic is exactly what it was
@@ -630,6 +637,8 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
       totals.set(type, {
         ...converted,
         excludedCount: converted.excludedCount + unknownCount,
+        // Every member's balance is in the total, so every member's estimates.
+        provisionalCount: sumProvisionalCounts(members),
       });
     }
     return totals;
@@ -639,7 +648,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
   // indices so AccountRow alternation continues to look right across groups.
   const renderItems = useMemo(() => {
     type Item =
-      | { kind: 'header'; type: AccountGroupType; count: number; total: ConvertedTotal; isCollapsed: boolean }
+      | { kind: 'header'; type: AccountGroupType; count: number; total: ConvertedTotal; provisionalCount: number; isCollapsed: boolean }
       | { kind: 'row'; logical: LogicalAccount; index: number };
     const items: Item[] = [];
     let rowIndex = 0;
@@ -652,6 +661,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
         // what `countLogicalAccounts` counted when these were two rows.
         count: groupAccounts.length,
         total: groupTotals.get(type) ?? EMPTY_CONVERTED_TOTAL,
+        provisionalCount: groupTotals.get(type)?.provisionalCount ?? 0,
         isCollapsed,
       });
       if (!isCollapsed) {
@@ -740,15 +750,35 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
     if (!accountToDelete) return;
 
     setIsDeleting(true);
+    // The half a refusal names, so the dialog and its links use that id.
+    let current = accountToDelete;
+    let deletedAny = false;
     try {
       // Both ledgers of a pair go, brokerage first. The server unlinks the
-      // partner rather than cascading, so if the second call fails the
-      // survivor is an ordinary cash account -- the least bad failure shape,
-      // and one every surface already handles.
+      // partner rather than cascading, so a failure of the second call leaves
+      // an ordinary cash account.
+      let halves = [accountToDelete];
       const cashHalf = logicalById.get(accountToDelete.id)?.cash;
-      await accountsApi.delete(accountToDelete.id);
       if (cashHalf) {
-        await accountsApi.delete(cashHalf.id);
+        halves = [accountToDelete, cashHalf];
+        // Ask about both before deleting either, so a refusal leaves the pair
+        // whole. The DELETE of the blocked half writes nothing; it only
+        // returns the entries the dialog shows.
+        const checks = await Promise.all(halves.map((h) => accountsApi.canDelete(h.id)));
+        const blockedAt = checks.findIndex((c) => !c.canDelete);
+        if (blockedAt >= 0) {
+          current = halves[blockedAt];
+          await accountsApi.delete(current.id);
+          // It was deletable after all (a change since the check): carry on
+          // with the other half.
+          deletedAny = true;
+          halves = halves.filter((_, i) => i !== blockedAt);
+        }
+      }
+      for (const half of halves) {
+        current = half;
+        await accountsApi.delete(half.id);
+        deletedAny = true;
       }
       // Deleting a brokerage removes its holdings from the portfolio, so the
       // account list is not the only cached view that just went stale.
@@ -758,7 +788,22 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
       setAccountToDelete(null);
       onRefresh();
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toast.deleteFailed')));
+      // A half may already be gone: the list must not keep showing it, nor
+      // the dialog keep offering to delete it again.
+      if (deletedAny) {
+        invalidateBalanceCaches();
+        onRefresh();
+      }
+      const entries = getRecordInUseEntries(error);
+      if (entries || deletedAny) {
+        setDeleteDialogOpen(false);
+        setAccountToDelete(null);
+      }
+      if (entries) {
+        setInUse({ account: current, entries });
+      } else {
+        toast.error(getErrorMessage(error, t('toast.deleteFailed')));
+      }
     } finally {
       setIsDeleting(false);
     }
@@ -896,7 +941,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
               names itself with the label of the field it sorts by. */}
         <DensityToggleBar view="accounts" />
         <div ref={setTableWrapper} className={`overflow-x-auto ${ACCOUNT_TABLE_CONTAINER}`}>
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className={TABLE_CLASS}>
           {/* The one column is always sorted by something, and `aria-sort`
                   is the only place that direction is announced -- the arrow in
                   each button's label is a glyph, not a state. */}
@@ -1005,12 +1050,12 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
             </tr>
             )}
           </thead>
-          <tbody className="bg-white dark:bg-gray-900 divide-y divide-gray-200 dark:divide-gray-700">
+          <tbody className={`bg-white dark:bg-gray-900 ${TABLE_BODY_CLASS}`}>
             {renderItems.map((item) =>
               item.kind === 'header' ? (
                 <tr
                   key={`group-${item.type}`}
-                  className="group bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer select-none"
+                  className="ui-ledger-group group bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer select-none"
                   onClick={() => toggleGroup(item.type)}
                   aria-expanded={!item.isCollapsed}
                 >
@@ -1045,7 +1090,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                           <GroupHeaderTotal
                             total={item.total}
                             displayCurrency={defaultCurrency}
-                            format={formatCurrencyBase}
+                            provisionalCount={item.provisionalCount}
                           />
                         </span>
                       </div>
@@ -1069,7 +1114,7 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
                     <GroupHeaderTotal
                       total={item.total}
                       displayCurrency={defaultCurrency}
-                      format={formatCurrencyBase}
+                      provisionalCount={item.provisionalCount}
                     />
                   </td>
                   <td
@@ -1199,6 +1244,12 @@ export function AccountList({ accounts, institutions, brokerageMarketValues, unp
         variant="danger"
         onConfirm={handleDeleteConfirm}
         onCancel={handleDeleteCancel}
+      />
+
+      <RecordInUseDialog
+        inUse={inUse && { name: inUse.account.name, entries: inUse.entries }}
+        hrefFor={(entry) => (inUse ? accountInUseHref(inUse.account.id, entry) : undefined)}
+        onClose={() => setInUse(null)}
       />
     </div>
   );

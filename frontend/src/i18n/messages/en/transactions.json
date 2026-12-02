@@ -49,7 +49,9 @@
     "editAria": "Edit category",
     "collapseAria": "Hide category info",
     "show": "Show category info",
-    "amountUnavailable": "No rate"
+    "amountUnavailable": "No rate",
+    "transfer": "Transfer",
+    "totalTransferred": "Total transferred"
   },
   "accountWidget": {
     "currentBalance": "Current Balance",
@@ -125,7 +127,9 @@
       "attachments": "Attachments",
       "status": "Status",
       "statusHelp": "Unreconciled, Cleared or Reconciled are steps toward matching a bank statement. Void cancels a transaction but keeps its record; it no longer moves the account balance.",
-      "actions": "Actions"
+      "actions": "Actions",
+      "payment": "Payment",
+      "deposit": "Deposit"
     },
     "sort": {
       "balanceHiddenHint": "Sort by date to see the running balance",
@@ -148,9 +152,13 @@
     },
     "delete": {
       "transferTitle": "Delete Transfer",
+      "splitLegTitle": "Remove Transfer from Split",
       "transactionTitle": "Delete Transaction",
       "transferMessage": "Are you sure you want to delete this transfer? Both linked transactions will be deleted.",
+      "splitLegMessage": "This transfer is one line of a split transaction {hasPayee, select, true {with {payee} } other {}}dated {date}. Deleting it removes only this line and re-totals the split. The split and its other lines stay.",
       "transactionMessage": "Are you sure you want to delete this transaction? This action cannot be undone.",
+      "investmentTitle": "Delete Investment Transaction",
+      "investmentMessage": "This is the cash side of an investment transaction. Deleting it deletes the investment transaction too, along with its effect on your holdings. This action cannot be undone.",
       "success": "Transaction deleted",
       "transferSuccess": "Transfer deleted",
       "error": "Failed to delete transaction",
@@ -191,7 +199,26 @@
       "editButton": "Edit",
       "deleteButton": "Delete"
     },
-    "itemNamePlural": "transactions"
+    "itemNamePlural": "transactions",
+    "folio": {
+      "entriesShown": "{count, plural, one {# entry shown} other {# entries shown}}",
+      "legendCleared": "cleared",
+      "legendReconciled": "reconciled",
+      "legendRule": "The rule under each balance is that balance against the highest on this page.",
+      "markCleared": "c",
+      "markReconciled": "R"
+    },
+    "pebble": {
+      "inspectorLabel": "Selected transaction",
+      "balanceAfter": "Balance after",
+      "splits": "Splits",
+      "yesterday": "Yesterday"
+    },
+    "dayHeading": {
+      "closingBalance": "Balance at end of day",
+      "continuedPrevious": "Continues on the previous page",
+      "continuedNext": "Continues on the next page"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Duplicate",
     "scheduleRecurring": "Schedule as Recurring",
     "delete": "Delete"
+  },
+  "provisional": {
+    "label": "Estimated amount",
+    "tooltip": "Monize estimated this amount at the historical exchange rate when it imported the other account's side of this transfer. It stays an estimate until this account's own file is imported or you confirm the amount.",
+    "confirmAction": "Confirm amount",
+    "confirmActionTitle": "Keep this amount as the actual amount received or paid",
+    "confirmed": "Amount confirmed",
+    "confirmFailed": "Failed to confirm the amount"
   },
   "filter": {
     "favourites": "Favourites:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Applies to the entire transaction, including hidden lines: {fields}.",
+      "category": "The category changes only on matching lines.",
+      "match": "In this report",
+      "hidden": "Hidden in this report",
+      "exclude": "Exclude transaction"
+    },
     "banner": {
       "selected": "{count, plural, one {# transaction selected} other {# transactions selected}}",
       "selectAllMatching": "Select all {count} matching transactions",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "The other side of this transfer is in an account that's no longer shared with you. Its amount, date, and accounts are locked, but you can still edit this transaction's own details.",
-    "transferCategoryNote": "Optional. The transfer still won't count as income or expense, but this category lets it appear in the monthly category breakdown (e.g. monthly investment contributions).",
+    "transferCategoryNote": "Optional. The transfer still won't count as income or expense. A Transfer category lists it under that category in the monthly category breakdown (e.g. monthly investment contributions); an Income or Expense category keeps counting as before.",
     "amountReceivedNote": "Amount received after currency conversion",
     "splitTransaction": "Split Transaction",
     "splitDisabledDuringTour": "Not available during the guided tour",
@@ -482,9 +524,32 @@
       "expires": "Expires {date}",
       "loading": "Loading warranties",
       "loadError": "The warranties for this transaction could not be loaded.",
-      "empty": "No warranties yet"
+      "empty": "No warranties yet",
+      "linkExisting": "Link Existing",
+      "link": {
+        "title": "Link a Warranty",
+        "help": "Choose a warranty you already have to link it to this transaction. A warranty links to one purchase, so one linked elsewhere moves here.",
+        "searchPlaceholder": "Search warranties",
+        "loadFailed": "The warranties could not be loaded.",
+        "retry": "Try Again",
+        "empty": "No other warranties to link. Add one instead.",
+        "emptySearch": "No warranties match the search.",
+        "bought": "Bought {date}",
+        "boughtFrom": "Bought {date} from {vendor}",
+        "linkedElsewhere": "Linked to another purchase; linking moves it here.",
+        "linkRow": "Link {name}",
+        "linkButton": "Link",
+        "hasMore": "Showing the first {count}. Search to find the one you want.",
+        "failed": "The warranty could not be linked.",
+        "linked": "Warranty linked",
+        "moveTitle": "Move Warranty",
+        "moveMessage": "\"{name}\" is linked to another purchase. Link it to this transaction instead? The other purchase stops listing it.",
+        "moveConfirm": "Move Here"
+      }
     },
-    "conversionLockedNote": "This transfer belongs to a split transaction or to another owner's account, so it can only stay a transfer here. Change it from the split or delete it and create the entry you want."
+    "conversionLockedNote": "This transfer belongs to a split transaction or to another owner's account, so it can only stay a transfer here. Change it from the split or delete it and create the entry you want.",
+    "modeGroupLabel": "Kind of transaction",
+    "entryHint": "Tab steps through the fields. Esc closes."
   },
   "splitEditor": {
     "header": "Split Details",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Show and edit split amounts in {code}"
     },
     "splitLabel": "Split {number}",
+    "accountForSplit": "Account for split {number}",
+    "transferCategoryForSplit": "Category for split {number}",
+    "transferCategoryPlaceholder": "Category (optional)",
     "columns": {
       "type": "Type",
       "categoryAccount": "Category / Account",
@@ -570,7 +638,9 @@
       "message": "All selected accounts have a zero balance, so there's no balance chart to show."
     },
     "monthlyTotals": {
-      "title": "Monthly Totals",
+      "titleMonthly": "Monthly Totals",
+      "titleQuarterly": "Quarterly Totals",
+      "titleYearly": "Yearly Totals",
       "noData": "No transaction data available",
       "monthlyAvg": "Monthly Avg",
       "quarterlyAvg": "Quarterly Avg",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Transfers",
         "split": "Split transactions",
-        "uncategorized": "Uncategorized"
+        "uncategorized": "Uncategorized",
+        "provisional": "Estimated amounts"
       },
       "has": {
         "attachment": "Has an attachment",
@@ -696,5 +767,145 @@
         "tag": "Has a tag"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Quick Add",
+    "title": "Quick Add",
+    "description": "Type what you spent, received or moved, such as 84.37 Loblaws groceries. Choose any part of the reading to change it.",
+    "inputLabel": "Entry",
+    "placeholder": "e.g. 84.37 Loblaws groceries",
+    "readAs": "Read As",
+    "memoLabel": "Description:",
+    "reading": "Reading the entry...",
+    "readFailed": "Failed to read the entry",
+    "tooLong": "This line is too long to read. Shorten it to continue.",
+    "tryAgain": "Try Again",
+    "pinRefused": {
+      "title": "Something you chose is no longer available",
+      "description": "An account, payee or category picked on a chip has been closed or deleted since. Clear your changes to read the entry again.",
+      "clearChanges": "Clear Changes"
+    },
+    "fullForm": "Full Form",
+    "save": "Save",
+    "saveAndNew": "Save & New",
+    "saveAndNewDescription": "Save it and clear the line for the next one.",
+    "cannotSave": "This entry cannot be saved as it stands. Use Full Form to finish it.",
+    "kinds": {
+      "payment": "Payment",
+      "deposit": "Deposit",
+      "transfer": "Transfer"
+    },
+    "fields": {
+      "kind": "Type"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, guessed",
+      "assumed": "{field}: {value}, not typed",
+      "missing": "{field}: missing",
+      "matches": "{field}: {value}, {count, plural, other {# matches}}",
+      "new": "{field}: {value}, new payee"
+    },
+    "need": {
+      "missing": "Missing",
+      "matches": "{count, plural, other {# matches}}",
+      "new": "New"
+    },
+    "cleared": {
+      "payee": "No payee",
+      "category": "No category"
+    },
+    "editor": {
+      "alternatives": "Other Matches",
+      "done": "Done",
+      "categoryPlaceholder": "Select category..."
+    },
+    "balance": {
+      "after": "{account}: {current} now, {after} after saving",
+      "movesOn": "{account}: {current} now. The balance moves on {date}.",
+      "current": "{account}: {current} now",
+      "nowLabel": "Now",
+      "afterLabel": "After saving",
+      "movesOnNote": "Moves on {date}"
+    },
+    "blockers": {
+      "missingAmount": "Type an amount.",
+      "zeroAmount": "The amount cannot be zero.",
+      "amountPrecision": "The amount has more decimal places than the account's currency is entered in.",
+      "missingAccount": "Choose an account.",
+      "ambiguousAccount": "More than one account matches. Choose one.",
+      "missingToAccount": "Choose the account the money goes to.",
+      "sameAccount": "A transfer needs two different accounts.",
+      "amountTooLarge": "The amount is larger than a transaction can hold.",
+      "foreignCurrency": "The amount is in a currency other than the account's. Use Full Form to enter it.",
+      "crossCurrencyTransfer": "The two accounts hold different currencies. Use Full Form for this transfer.",
+      "unknown": "This entry cannot be saved here. Use Full Form to finish it."
+    },
+    "assumedNote": "The dashed field was not typed. It was filled in for you, so check it.",
+    "hints": {
+      "enter": "Enter saves",
+      "shiftEnter": "Shift Enter saves and starts another",
+      "tab": "Tab steps through the fields",
+      "esc": "Esc closes"
+    }
+  },
+  "deleted": {
+    "title": "Deleted Transactions",
+    "subtitle": "A record of the transactions you deleted. It is read-only.",
+    "columns": {
+      "date": "Date",
+      "account": "Account",
+      "payee": "Payee",
+      "category": "Category",
+      "amount": "Amount",
+      "deletedAt": "Deleted",
+      "deletedBy": "Deleted By",
+      "via": "Via",
+      "status": "Status"
+    },
+    "filters": {
+      "searchPlaceholder": "Search by payee, category or description...",
+      "account": "Account",
+      "allAccounts": "All accounts",
+      "from": "Deleted From",
+      "to": "Deleted To",
+      "showReplaced": "Show rows replaced by edits"
+    },
+    "by": {
+      "self": "Me",
+      "delegate": "A delegate",
+      "other": "Another user"
+    },
+    "via": {
+      "app": "App",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AI assistant",
+      "import": "Import",
+      "bank_sync": "Bank sync",
+      "system": "System"
+    },
+    "unknown": "Unknown",
+    "accountDeleted": "Deleted account",
+    "restoredAt": "Restored {date}",
+    "replaced": "Replaced by an edit",
+    "deletedCaption": "Deleted {date} by {by} via {via}",
+    "forbiddenTitle": "Not available",
+    "forbiddenBody": "Only the account owner can see deleted transactions. Switch back to your own data to see them.",
+    "loadFailedTitle": "Failed to load deleted transactions",
+    "loadFailedBody": "Check your connection and try again.",
+    "tryAgain": "Try Again",
+    "loading": "Loading deleted transactions...",
+    "emptyTitle": "No deleted transactions",
+    "emptyBody": "Transactions you delete appear here.",
+    "itemName": "deleted transactions",
+    "count": "{count, plural, one {# deleted transaction} other {# deleted transactions}}",
+    "filteredEmptyTitle": "No deleted transactions match these filters",
+    "filteredEmptyBody": "Change or clear the filters to see more.",
+    "dateRangeHint": "Deleted From must not be later than Deleted To.",
+    "accountsFailed": "Accounts could not be loaded.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "View deleted transactions"
   }
 }

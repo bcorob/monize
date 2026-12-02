@@ -6,13 +6,16 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { Input } from '@/components/ui/Input';
 import { AccountMapping } from '@/lib/import';
+import type { AccountSelectOption } from '@/lib/account-utils';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type ImportStep = 'upload' | 'selectAccount' | 'mapCategories' | 'mapSecurities' | 'mapAccounts' | 'review' | 'complete';
 
 interface MapAccountsStepProps {
   accountMappings: AccountMapping[];
   handleAccountMappingChange: (index: number, field: keyof AccountMapping, value: string) => void;
-  accountOptions: Array<{ value: string; label: string }>;
+  accountOptions: AccountSelectOption[];
   accountTypeOptions: Array<{ value: string; label: string }>;
   currencyOptions: Array<{ value: string; label: string }>;
   defaultCurrency: string;
@@ -37,7 +40,7 @@ export function MapAccountsStep({
   const t = useTranslations('import');
   return (
     <div className="max-w-4xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('mapAccounts.heading')}
         </h2>
@@ -59,7 +62,7 @@ export function MapAccountsStep({
                 {mapping.originalName}
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <Select
+                <AccountSelect
                   label={t('mapAccounts.mapToExisting')}
                   options={accountOptions}
                   value={mapping.accountId || ''}

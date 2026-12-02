@@ -49,7 +49,9 @@
     "editAria": "編輯分類",
     "collapseAria": "隱藏分類資訊",
     "show": "顯示分類資訊",
-    "amountUnavailable": "無匯率"
+    "amountUnavailable": "無匯率",
+    "transfer": "轉帳",
+    "totalTransferred": "轉帳總額"
   },
   "accountWidget": {
     "currentBalance": "目前結餘",
@@ -125,7 +127,9 @@
       "attachments": "附件",
       "status": "狀態",
       "statusHelp": "未對帳、已結清或已對帳是與銀行對帳單核對的幾個階段。作廢會取消一筆交易，但保留其記錄；它不再影響帳戶餘額。",
-      "actions": "動作"
+      "actions": "動作",
+      "payment": "付款",
+      "deposit": "存款"
     },
     "sort": {
       "balanceHiddenHint": "依日期排序即可查看餘額",
@@ -150,7 +154,11 @@
       "transferTitle": "刪除轉帳",
       "transactionTitle": "刪除交易",
       "transferMessage": "確定要刪除此轉帳嗎？兩筆連結的交易都將被刪除。",
+      "splitLegTitle": "從拆分中移除轉帳",
+      "splitLegMessage": "此轉帳是 {date} 拆分交易{hasPayee, select, true {（{payee}）} other {}}的一列。刪除只會移除這一列，並重新計算拆分合計。拆分及其其他列會保留。",
       "transactionMessage": "確定要刪除此交易嗎？此操作無法復原。",
+      "investmentTitle": "刪除投資交易",
+      "investmentMessage": "這是一筆投資交易的現金部分。刪除它也會刪除該投資交易及其對您持股的影響。此操作無法復原。",
       "success": "交易已刪除",
       "transferSuccess": "轉帳已刪除",
       "error": "刪除交易失敗",
@@ -191,7 +199,26 @@
       "editButton": "編輯",
       "deleteButton": "刪除"
     },
-    "itemNamePlural": "筆交易"
+    "itemNamePlural": "筆交易",
+    "folio": {
+      "entriesShown": "{count, plural, other {顯示 # 筆記錄}}",
+      "legendCleared": "已結清",
+      "legendReconciled": "已對帳",
+      "legendRule": "每個結餘下方的線條表示該結餘與本頁最高結餘的比較。",
+      "markCleared": "結",
+      "markReconciled": "對"
+    },
+    "pebble": {
+      "inspectorLabel": "所選交易",
+      "balanceAfter": "交易後結餘",
+      "splits": "分割明細",
+      "yesterday": "昨天"
+    },
+    "dayHeading": {
+      "closingBalance": "日終餘額",
+      "continuedPrevious": "接上一頁",
+      "continuedNext": "接下一頁"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "複製",
     "scheduleRecurring": "設為固定排程",
     "delete": "刪除"
+  },
+  "provisional": {
+    "label": "估算金額",
+    "tooltip": "Monize 在匯入此轉帳另一帳戶一側時，依歷史匯率估算了此金額。在匯入此帳戶自己的檔案或您確認金額之前，它仍是估算值。",
+    "confirmAction": "確認金額",
+    "confirmActionTitle": "將此金額保留為實際收到或支付的金額",
+    "confirmed": "金額已確認",
+    "confirmFailed": "無法確認金額"
   },
   "filter": {
     "favourites": "最愛：",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "以下操作適用於整筆交易，包括隱藏的明細：{fields}。",
+      "category": "僅變更符合條件的明細的類別。",
+      "match": "報表中顯示",
+      "hidden": "報表中隱藏",
+      "exclude": "從選取範圍排除此交易"
+    },
     "banner": {
       "selected": "{count, plural, one {已選 # 筆交易} other {已選 # 筆交易}}",
       "selectAllMatching": "選取所有 {count} 筆符合交易",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "此轉帳的另一方位於不再與您分享的科目中。其金額、日期和科目已鎖定，但您仍可以編輯此交易本身的詳細資訊。",
-    "transferCategoryNote": "選填。此轉帳仍不計為收入或支出，但此類別可讓它顯示在每月類別明細中（例如每月投資繳款）。",
+    "transferCategoryNote": "選填。轉帳仍不計為收入或支出。選擇轉帳類別後，它會顯示在每月類別明細中該類別之下（例如每月投資提撥）；收入或支出類別仍照原方式計算。",
     "amountReceivedNote": "貨幣換算後的收到金額",
     "splitTransaction": "分割交易",
     "splitDisabledDuringTour": "導覽引導期間無法使用",
@@ -482,9 +524,32 @@
       "expires": "{date} 到期",
       "loading": "正在載入保固",
       "loadError": "無法載入此交易的保固。",
-      "empty": "尚無保固"
+      "empty": "尚無保固",
+      "linkExisting": "連結現有保固",
+      "link": {
+        "title": "連結保固",
+        "help": "選擇一份現有的保固，將其連結到此交易。一份保固只能連結一筆購買，因此已連結到其他交易的保固會移到這裡。",
+        "searchPlaceholder": "搜尋保固",
+        "loadFailed": "無法載入保固。",
+        "retry": "重試",
+        "empty": "沒有其他可連結的保固。請改為新增一份。",
+        "emptySearch": "沒有符合搜尋的保固。",
+        "bought": "購於 {date}",
+        "boughtFrom": "{date} 購於 {vendor}",
+        "linkedElsewhere": "已連結到另一筆購買；連結後會移到這裡。",
+        "linkRow": "連結 {name}",
+        "linkButton": "連結",
+        "hasMore": "僅顯示前 {count} 筆。請搜尋以找到所需保固。",
+        "failed": "無法連結保固。",
+        "linked": "已連結保固",
+        "moveTitle": "移動保固",
+        "moveMessage": "「{name}」已連結到另一筆購買。要改為連結到此交易嗎？另一筆購買將不再列出它。",
+        "moveConfirm": "移到這裡"
+      }
     },
-    "conversionLockedNote": "此轉帳屬於拆分交易或其他擁有者的帳戶，因此在此只能保留為轉帳。請從拆分中變更，或刪除後新建所需的項目。"
+    "conversionLockedNote": "此轉帳屬於拆分交易或其他擁有者的帳戶，因此在此只能保留為轉帳。請從拆分中變更，或刪除後新建所需的項目。",
+    "modeGroupLabel": "交易類型",
+    "entryHint": "按 Tab 在欄位間切換，按 Esc 關閉。"
   },
   "splitEditor": {
     "header": "分割詳情",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "以 {code} 顯示和編輯拆分金額"
     },
     "splitLabel": "分割 {number}",
+    "accountForSplit": "分割 {number} 的帳戶",
+    "transferCategoryForSplit": "拆分 {number} 的類別",
+    "transferCategoryPlaceholder": "類別（選填）",
     "columns": {
       "type": "類型",
       "categoryAccount": "類別 / 科目",
@@ -570,7 +638,9 @@
       "message": "所選帳戶的餘額皆為零，因此沒有可顯示的餘額圖表。"
     },
     "monthlyTotals": {
-      "title": "每月總計",
+      "titleMonthly": "每月總計",
+      "titleQuarterly": "每季總計",
+      "titleYearly": "每年總計",
       "noData": "無可用的交易資料",
       "monthlyAvg": "月平均",
       "quarterlyAvg": "季平均",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "轉帳",
         "split": "分割交易",
-        "uncategorized": "未分類"
+        "uncategorized": "未分類",
+        "provisional": "估算金額"
       },
       "has": {
         "attachment": "有附件",
@@ -696,5 +767,145 @@
         "tag": "有標籤"
       }
     }
+  },
+  "quickAdd": {
+    "button": "快速新增",
+    "title": "快速新增",
+    "description": "輸入你花費、收到或轉移的內容，例如 84.37 Loblaws 雜貨。選擇辨識結果的任一部分即可修改。",
+    "inputLabel": "輸入",
+    "placeholder": "例如 84.37 Loblaws 雜貨",
+    "readAs": "辨識為",
+    "memoLabel": "描述：",
+    "reading": "正在辨識輸入...",
+    "readFailed": "辨識輸入失敗",
+    "tooLong": "這一行太長，無法辨識。請縮短後繼續。",
+    "tryAgain": "重試",
+    "pinRefused": {
+      "title": "你選擇的某項已無法使用",
+      "description": "在標籤上選擇的科目、收款人或類別此後已被關閉或刪除。清除變更以重新辨識輸入。",
+      "clearChanges": "清除變更"
+    },
+    "fullForm": "完整表單",
+    "save": "儲存",
+    "saveAndNew": "儲存並新增",
+    "saveAndNewDescription": "儲存後清空輸入列，準備下一筆。",
+    "cannotSave": "此項目無法依現狀儲存。請使用「完整表單」完成。",
+    "kinds": {
+      "payment": "付款",
+      "deposit": "存款",
+      "transfer": "轉帳"
+    },
+    "fields": {
+      "kind": "類型"
+    },
+    "chipName": {
+      "typed": "{field}：{value}",
+      "guessed": "{field}：{value}，推測",
+      "assumed": "{field}：{value}，未輸入",
+      "missing": "{field}：缺少",
+      "matches": "{field}：{value}，{count, plural, other {# 個符合}}",
+      "new": "{field}：{value}，新收款人"
+    },
+    "need": {
+      "missing": "缺少",
+      "matches": "{count, plural, other {# 個符合}}",
+      "new": "新增"
+    },
+    "cleared": {
+      "payee": "無收款人",
+      "category": "無類別"
+    },
+    "editor": {
+      "alternatives": "其他符合項目",
+      "done": "完成",
+      "categoryPlaceholder": "選擇類別..."
+    },
+    "balance": {
+      "after": "{account}：目前 {current}，儲存後 {after}",
+      "movesOn": "{account}：目前 {current}。餘額將於 {date} 變動。",
+      "current": "{account}：目前 {current}",
+      "nowLabel": "目前",
+      "afterLabel": "儲存後",
+      "movesOnNote": "{date} 變動"
+    },
+    "blockers": {
+      "missingAmount": "請輸入金額。",
+      "zeroAmount": "金額不能為零。",
+      "amountPrecision": "金額的小數位數超過了科目幣別可輸入的位數。",
+      "missingAccount": "請選擇科目。",
+      "ambiguousAccount": "有多個科目符合。請選擇一個。",
+      "missingToAccount": "請選擇收款科目。",
+      "sameAccount": "轉帳需要兩個不同的科目。",
+      "amountTooLarge": "金額超出了單筆交易可容納的範圍。",
+      "foreignCurrency": "金額的幣別與科目不同。請使用「完整表單」輸入。",
+      "crossCurrencyTransfer": "兩個科目的幣別不同。請使用「完整表單」辦理此筆轉帳。",
+      "unknown": "此項目無法在此儲存。請使用「完整表單」完成。"
+    },
+    "assumedNote": "虛線欄位不是您輸入的，而是自動填寫的，請檢查。",
+    "hints": {
+      "enter": "Enter 儲存",
+      "shiftEnter": "Shift Enter 儲存並繼續新增",
+      "tab": "Tab 在欄位間切換",
+      "esc": "Esc 關閉"
+    }
+  },
+  "deleted": {
+    "title": "已刪除的交易",
+    "subtitle": "你刪除的交易記錄。此頁面唯讀。",
+    "columns": {
+      "date": "日期",
+      "account": "帳戶",
+      "payee": "收款方",
+      "category": "類別",
+      "amount": "金額",
+      "deletedAt": "刪除時間",
+      "deletedBy": "刪除者",
+      "via": "途徑",
+      "status": "狀態"
+    },
+    "filters": {
+      "searchPlaceholder": "依收款方、類別或說明搜尋...",
+      "account": "帳戶",
+      "allAccounts": "所有帳戶",
+      "from": "刪除起始日",
+      "to": "刪除截止日",
+      "showReplaced": "顯示被編輯取代的列"
+    },
+    "by": {
+      "self": "我",
+      "delegate": "代理人",
+      "other": "其他使用者"
+    },
+    "via": {
+      "app": "應用程式",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AI 助理",
+      "import": "匯入",
+      "bank_sync": "銀行同步",
+      "system": "系統"
+    },
+    "unknown": "未知",
+    "accountDeleted": "已刪除的帳戶",
+    "restoredAt": "已於 {date} 還原",
+    "replaced": "已被編輯取代",
+    "deletedCaption": "{date} 由 {by} 透過 {via} 刪除",
+    "forbiddenTitle": "無法使用",
+    "forbiddenBody": "只有帳戶擁有者可以查看已刪除的交易。請切換回你自己的資料來查看。",
+    "loadFailedTitle": "無法載入已刪除的交易",
+    "loadFailedBody": "請檢查網路連線後重試。",
+    "tryAgain": "重試",
+    "loading": "正在載入已刪除的交易...",
+    "emptyTitle": "沒有已刪除的交易",
+    "emptyBody": "你刪除的交易會顯示在這裡。",
+    "itemName": "筆已刪除的交易",
+    "count": "{count, plural, other {# 筆已刪除的交易}}",
+    "filteredEmptyTitle": "沒有符合這些篩選條件的已刪除交易",
+    "filteredEmptyBody": "變更或清除篩選條件以查看更多。",
+    "dateRangeHint": "「刪除起始日」不能晚於「刪除截止日」。",
+    "accountsFailed": "無法載入帳戶。",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "檢視已刪除的交易"
   }
 }

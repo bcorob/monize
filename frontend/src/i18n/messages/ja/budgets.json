@@ -6,14 +6,14 @@
       "WANT": "欲しいもの",
       "SAVING": "貯蓄"
     },
-    "target": "目標：{percent}%",
-    "budgeted": "予算：{percent}%（{amount}）"
+    "target": "目標：{percent}",
+    "budgeted": "予算：{percent}（{amount}）"
   },
   "categoryForm": {
     "editTitle": "編集：{name}",
     "budgetAmount": "予算額",
     "rolloverType": "繰越タイプ",
-    "rolloverTypeTooltip": "このカテゴリの未使用予算はリセットされず、次の期間に繰り越されます。超過支出は負債として繰り越されることはなく、繰越上限が積み立てられる額を制限します。",
+    "rolloverTypeTooltip": "支出カテゴリの予算が余った場合は、翌期の予算に加算されます。予算を超過した場合は、その分が翌期の予算から差し引かれます。繰越上限は余剰額にのみ適用されます。",
     "rolloverCap": "繰越上限（任意）",
     "rolloverCapPlaceholder": "上限なし",
     "flexGroup": "フレックスグループ（任意）",
@@ -62,7 +62,9 @@
     "onPace": "ペース通り",
     "rollover": "繰越：{type}",
     "remaining": "{amount} 残",
-    "over": "{amount} 超過"
+    "over": "{amount} 超過",
+    "leftWord": "残り",
+    "overWord": "超過"
   },
   "categoryTrend": {
     "title": "カテゴリトレンド",
@@ -132,11 +134,12 @@
       "carriedIn": "繰越入：",
       "carriedOut": "繰越出："
     },
+    "noPositiveFunding": "利用率は予算額が正の場合のみ計算できます。",
     "overallUsage": "予算全体の使用状況",
     "expenseCategories": "支出カテゴリ",
     "incomeCategories": "収入カテゴリ",
     "categorySublabel": "{count} カテゴリ",
-    "rolloverBadge": "+{amount} 繰越",
+    "rolloverBadge": "{amount} 繰越",
     "underBudgetLabel": "{amount} 予算以下",
     "overBudgetLabel": "{amount} 予算超過",
     "carriedForward": "{amount} 繰越",
@@ -149,8 +152,8 @@
     "projected": "{label}（予測）"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% 使用済み",
-    "paceMarkerTitle": "予想ペース：{percent}%"
+    "ariaLabel": "{percent} 使用済み",
+    "paceMarkerTitle": "予想ペース：{percent}"
   },
   "scenarioPlanner": {
     "title": "仮定シナリオプランナー",
@@ -163,7 +166,12 @@
     "savingsChange": "貯蓄変化",
     "original": "元の値：{amount}"
   },
+  "partialSpent": {
+    "reason": "{pairs} の為替レートがないため、これらの通貨での支出は集計されていません。通貨ページでレートを追加してください。",
+    "known": "これまでに換算できた支出: {amount}。"
+  },
   "summaryCards": {
+    "ariaLabel": "予算合計",
     "totalBudget": "予算合計",
     "spent": "支出",
     "remaining": "残額",
@@ -290,6 +298,7 @@
       "income": "収入",
       "expenses": "支出",
       "transfers": "振替 / 貯蓄",
+      "transferCategories": "振替カテゴリ",
       "transfersIn": "入金振替（収入）",
       "trendMedian": "トレンド / 中央値",
       "amount": "金額"
@@ -340,7 +349,7 @@
     "estimatedFromAnalysis": "分析からの推定：{amount}/月",
     "defaultRolloverType": "デフォルト繰越タイプ",
     "rolloverHint": "これはすべてのカテゴリのデフォルトを設定します。予算作成後に個々のカテゴリをカスタマイズできます。",
-    "rolloverTooltip": "カテゴリの未使用予算はリセットされず、次の期間に繰り越されます。超過支出は負債として繰り越されることはなく、繰越上限がカテゴリに積み立てられる額を制限します。",
+    "rolloverTooltip": "支出カテゴリの予算が余った場合は、翌期の予算に加算されます。予算を超過した場合は、その分が翌期の予算から差し引かれます。繰越上限は余剰額にのみ適用されます。",
     "rolloverOptions": {
       "NONE": "なし -- 毎期間リセット",
       "MONTHLY": "毎月 -- 毎月繰り越す",
@@ -529,6 +538,7 @@
   },
   "pages": {
     "list": {
+      "eyebrow": "予算帳",
       "title": "予算",
       "subtitle": "予算を管理して支出を追跡する",
       "newBudget": "+ 新規予算",
@@ -668,8 +678,8 @@
       "targetTypeTooltip": "割合の目標は予算の収入に対する割合です。収入連動予算ではその期間に受け取った収入、そうでなければ基準収入、それもなければ収入カテゴリの金額が基準になります。固定金額は毎期間同じです。",
       "targetPercent": "収入の割合",
       "targetAmount": "1期間あたりの金額",
-      "carryOver": "残りを繰り越す",
-      "carryOverTooltip": "期間の終了時にバケットに残った金額は次の期間に加算されます。使いすぎたバケットは何も繰り越されません。",
+      "carryOver": "残高を繰り越す",
+      "carryOverTooltip": "バケットの残高がプラスの場合は次回の配分額に加算され、マイナスの場合は差し引かれます。繰越上限はプラスの残高にのみ適用されます。",
       "carryCap": "繰越上限（任意）",
       "carryCapPlaceholder": "上限なし",
       "save": "保存",
@@ -753,5 +763,13 @@
     "carriedOut": "繰越先",
     "targetPercent": "収入の {percent}",
     "targetAmount": "1期間あたり {amount}"
+  },
+  "funding": {
+    "actualIncome": "実際の収入",
+    "transferFunding": "振替による資金",
+    "totalFunding": "予算の資金合計",
+    "hint": "振替による資金は、ご自身の口座から移された資金です。予算の資金にはなりますが、レポート上は収入ではありません。",
+    "thisPeriod": "今期",
+    "parts": "実際の収入 {income}、振替による資金 {transfers}"
   }
 }

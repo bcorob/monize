@@ -29,6 +29,7 @@ import { categoriesApi } from '@/lib/categories';
 import { investmentsApi } from '@/lib/investments';
 import { exchangeRatesApi, CurrencyInfo } from '@/lib/exchange-rates';
 import { buildCategoryTree } from '@/lib/categoryUtils';
+import { categoriesForHolder } from '@/lib/category-type';
 import { getErrorMessage } from '@/lib/errors';
 import { Account, AccountType } from '@/types/account';
 import { Category } from '@/types/category';
@@ -51,6 +52,12 @@ import {
 } from '@/app/import/import-utils';
 import { useMnyImport } from '@/hooks/useMnyImport';
 import {
+  BinaryImportFormat,
+  BinaryImportFormatId,
+  KMY_FORMAT,
+  MNY_FORMAT,
+} from '@/lib/binary-import-format';
+import {
   matchFilenameToAccount,
   buildCategoryMappings,
   buildAccountMappings,
@@ -59,16 +66,46 @@ import {
   getCategoryPath,
 } from '@/app/import/import-matching';
 import { preferredCurrency } from '@/lib/default-currency';
+import { readXmlHead, sniffXmlImportKind } from '@/lib/xml-import-sniff';
+import { accountSelectOption } from '@/lib/account-utils';
+import { withCategoryIcons } from '@/components/categories/CategoryPickerIcon';
+import { mapWithConcurrency } from '@/lib/helpers/map-with-concurrency';
 
 const logger = createLogger('Import');
 
-function detectFileType(fileName: string): ImportFileType {
-  const ext = fileName.toLowerCase().split('.').pop() || '';
+/** Files whose duplicate check may be in flight at once. */
+const DUPLICATE_CHECK_CONCURRENCY = 3;
+
+/** What `detectFileType` makes of a file: an import type, or an `.xml` that is neither KMyMoney nor OFX. */
+export type DetectedFileType = ImportFileType | 'unrecognizedXml';
+
+/**
+ * Routes a file to its importer. Everything but `.xml` is decided by extension;
+ * an `.xml` is decided by what its first bytes say it is, because KMyMoney's
+ * plain XML and an OFX 2.x statement share the extension
+ * (`lib/xml-import-sniff.ts`). Asynchronous for that read, so every caller
+ * awaits it. An `.xml` that is neither is `unrecognizedXml`, never guessed.
+ */
+export async function detectFileType(file: File): Promise<DetectedFileType> {
+  const ext = file.name.toLowerCase().split('.').pop() || '';
   if (ext === 'ofx' || ext === 'qfx') return 'ofx';
   if (ext === 'csv') return 'csv';
   // Checked before anything reads the file: a .mny is a Jet database, and the
   // QIF fallback would hand its bytes to File.text().
   if (ext === 'mny') return 'mny';
+  // A .kmy is gzip XML (or plain XML); the KMyMoney backend sniffs it.
+  if (ext === 'kmy') return 'kmy';
+  if (ext === 'xml') {
+    // A gzip file saved as .xml routes to KMyMoney too, and the backend decides.
+    switch (sniffXmlImportKind(await readXmlHead(file))) {
+      case 'kmymoney':
+        return 'kmy';
+      case 'ofx':
+        return 'ofx';
+      default:
+        return 'unrecognizedXml';
+    }
+  }
   // .qif, and Quicken for Mac's .qmtf transfer file, which is QIF under
   // another extension.
   return 'qif';
@@ -102,17 +139,25 @@ export function useImportWizard() {
   const [step, setStep] = useState<ImportStep>('upload');
   // Microsoft Money imports run on their own state machine: no account
   // selection, no category mapping, but a password prompt and a polled job.
+  // A KMyMoney file runs the same state machine against its own client, so the
+  // wizard holds one hook per format and acts on the one `binaryFormatId` names.
   const mny = useMnyImport();
+  const kmy = useMnyImport(KMY_FORMAT.client);
+  const [binaryFormatId, setBinaryFormatId] =
+    useState<BinaryImportFormatId>('mny');
+  const binaryFormat: BinaryImportFormat =
+    binaryFormatId === 'kmy' ? KMY_FORMAT : MNY_FORMAT;
+  const binary = binaryFormatId === 'kmy' ? kmy : mny;
   // Destructured because the hook returns a fresh object each render while its
-  // callbacks are stable; depending on `mny` itself would defeat every
+  // callbacks are stable; depending on `binary` itself would defeat every
   // useCallback below it.
   const {
-    upload: uploadMny,
     retryWithPassword: retryMnyWithPassword,
     start: startMny,
-    reset: resetMny,
     options: mnyOptions,
-  } = mny;
+  } = binary;
+  const { upload: uploadMny, reset: resetMny } = mny;
+  const { upload: uploadKmy, reset: resetKmy } = kmy;
   const [mnyFileName, setMnyFileName] = useState('');
   const [showMnyWipeConfirm, setShowMnyWipeConfirm] = useState(false);
   const [importFiles, setImportFiles] = useState<ImportFileData[]>([]);
@@ -411,8 +456,16 @@ export function useImportWizard() {
     try {
 
       // Detect file types and enforce same type
-      const detectedTypes = fileArray.map((f) => detectFileType(f.name));
-      const uniqueTypes = [...new Set(detectedTypes)];
+      const detectedTypes = await Promise.all(fileArray.map((f) => detectFileType(f)));
+      const unrecognized = fileArray.filter((_, i) => detectedTypes[i] === 'unrecognizedXml');
+      if (unrecognized.length > 0) {
+        toast.error(
+          t('toasts.unrecognizedXml', { count: unrecognized.length, names: unrecognized.map((f) => f.name).join(', ') }),
+        );
+        setIsLoading(false);
+        return;
+      }
+      const uniqueTypes = [...new Set(detectedTypes as ImportFileType[])];
       if (uniqueTypes.length > 1) {
         toast.error(t('toasts.mixedFileTypes'));
         setIsLoading(false);
@@ -421,18 +474,28 @@ export function useImportWizard() {
 
       const detectedFileType = uniqueTypes[0];
       setFileType(detectedFileType);
+      // A new file starts the wizard's binary state over, whatever its type: a
+      // refused .kmy must not leave its error on the upload step of a later
+      // .mny or CSV, and a previous file's staged upload is discarded rather
+      // than left to the retention sweep.
+      resetMny();
+      resetKmy();
 
-      if (detectedFileType === 'mny') {
-        // One file only: a Money file is a whole profile, not a statement.
+      if (detectedFileType === 'mny' || detectedFileType === 'kmy') {
+        const format = detectedFileType === 'kmy' ? KMY_FORMAT : MNY_FORMAT;
+        // One file only: a Money or KMyMoney file is a whole profile, not a
+        // statement.
         if (fileArray.length > 1) {
-          toast.error(t('toasts.mnySingleFileOnly'));
+          toast.error(t(format.copy.singleFileOnly));
           setIsLoading(false);
           return;
         }
         const file = fileArray[0];
+        setBinaryFormatId(format.id);
         setMnyFileName(file.name);
         // The File goes up as multipart. Nothing reads it as text.
-        if (await uploadMny(file)) {
+        const upload = format.id === 'kmy' ? uploadKmy : uploadMny;
+        if (await upload(file)) {
           setStep('mnyReview');
         }
         setIsLoading(false);
@@ -527,6 +590,7 @@ export function useImportWizard() {
         const allTransferAccounts: Set<string> = new Set();
         const allSecs: Set<string> = new Set();
         let detectedFormat: DateFormat | null = null;
+        let detectedConclusive = false;
 
         for (const file of fileArray) {
           const content = await file.text();
@@ -534,8 +598,11 @@ export function useImportWizard() {
             ? await importApi.parseOfx(content)
             : await importApi.parseQif(content);
 
-          if (!detectedFormat && parsed.detectedDateFormat) {
+          // The batch's order is the first file's, unless a later file's dates prove one
+          // (a file of only ambiguous dates says nothing).
+          if (parsed.detectedDateFormat && (!detectedFormat || (!detectedConclusive && parsed.dateFormatConclusive))) {
             detectedFormat = parsed.detectedDateFormat;
+            detectedConclusive = parsed.dateFormatConclusive === true;
           }
 
           parsed.categories.forEach((cat) => allCats.add(cat));
@@ -558,7 +625,13 @@ export function useImportWizard() {
         }
 
         if (detectedFormat) setDateFormat(detectedFormat);
-        const newCatMappings = buildCategoryMappings(allCats, categories, accounts);
+        // A file's category lands on category rows: it is matched among
+        // Income and Expense categories only (INV-CATEGORY-001).
+        const newCatMappings = buildCategoryMappings(
+          allCats,
+          categoriesForHolder(categories, 'category'),
+          accounts,
+        );
         const newAccMappings = buildAccountMappings(allTransferAccounts, accounts, defaultCurrency);
         const newSecMappings = buildSecurityMappings(allSecs, securities, defaultCurrency);
         setImportFiles(fileDataArray);
@@ -583,7 +656,7 @@ export function useImportWizard() {
     } finally {
       setIsLoading(false);
     }
-  }, [accounts, categories, securities, defaultCurrency, preselectedAccountId, t, uploadMny]);
+  }, [accounts, categories, securities, defaultCurrency, preselectedAccountId, t, uploadMny, uploadKmy, resetMny, resetKmy]);
 
   /** The file input's change event, reduced to the files it carries. */
   const handleFileSelect = useCallback(
@@ -729,7 +802,12 @@ export function useImportWizard() {
       const isInvestment = fileDataArray.some((f) => f.parsedData?.accountType === 'INVESTMENT');
 
       if (detectedFormat) setDateFormat(detectedFormat);
-      const newCatMappings = buildCategoryMappings(allCats, categories, accounts);
+      // Matched among Income and Expense categories only (INV-CATEGORY-001).
+      const newCatMappings = buildCategoryMappings(
+        allCats,
+        categoriesForHolder(categories, 'category'),
+        accounts,
+      );
       const newAccMappings = buildAccountMappings(allTransferAccounts, accounts, defaultCurrency);
       const newSecMappings = isInvestment
         ? buildSecurityMappings(allSecs, securities, defaultCurrency)
@@ -999,7 +1077,9 @@ export function useImportWizard() {
       categoryMappings: catMappings,
       accountMappings: accMappings,
       securityMappings: secMappings,
-      dateFormat,
+      // A QIF file is read under its own order when its dates prove one, else under the batch's.
+      dateFormat:
+        fileData.parsedData?.dateFormatConclusive === true ? fileData.parsedData.detectedDateFormat : dateFormat,
       ...decisions,
     };
   };
@@ -1010,26 +1090,31 @@ export function useImportWizard() {
    * the import must not run as if there were none.
    */
   const findDuplicateReview = async (): Promise<ImportDuplicateReviewFile[]> => {
-    const review: ImportDuplicateReviewFile[] = [];
-    for (const [fileIndex, fileData] of importFiles.entries()) {
-      if (fileData.parsedData?.accountType === 'INVESTMENT') continue;
-      const body = importRequestFor(fileData, categoryMappings, accountMappings, securityMappings);
-      const answer =
-        fileType === 'csv'
-          ? await importApi.findCsvDuplicates(body as ImportCsvRequest)
-          : fileType === 'ofx'
-            ? await importApi.findOfxDuplicates(body as ImportOfxRequest)
-            : await importApi.findQifDuplicates(body as ImportQifRequest);
-      if (answer.rows.length === 0) continue;
-      review.push({
-        fileIndex,
-        fileName: fileData.fileName,
-        accountName: accounts.find((a) => a.id === fileData.selectedAccountId)?.name ?? '',
-        currencyCode: answer.currencyCode,
-        rows: answer.rows,
-      });
-    }
-    return review;
+    // The files are checked a few at a time rather than one after another;
+    // each request carries a whole file, so the fan-out stays bounded.
+    const checked = await mapWithConcurrency(
+      [...importFiles.entries()],
+      DUPLICATE_CHECK_CONCURRENCY,
+      async ([fileIndex, fileData]): Promise<ImportDuplicateReviewFile | null> => {
+        if (fileData.parsedData?.accountType === 'INVESTMENT') return null;
+        const body = importRequestFor(fileData, categoryMappings, accountMappings, securityMappings);
+        const answer =
+          fileType === 'csv'
+            ? await importApi.findCsvDuplicates(body as ImportCsvRequest)
+            : fileType === 'ofx'
+              ? await importApi.findOfxDuplicates(body as ImportOfxRequest)
+              : await importApi.findQifDuplicates(body as ImportQifRequest);
+        if (answer.rows.length === 0) return null;
+        return {
+          fileIndex,
+          fileName: fileData.fileName,
+          accountName: accounts.find((a) => a.id === fileData.selectedAccountId)?.name ?? '',
+          currencyCode: answer.currencyCode,
+          rows: answer.rows,
+        };
+      },
+    );
+    return checked.filter((file): file is ImportDuplicateReviewFile => file !== null);
   };
 
   /**
@@ -1091,6 +1176,7 @@ export function useImportWizard() {
 
       if (isBulkImport) {
         const fileResults: BulkImportResult['fileResults'] = [];
+        let totalCategoriesNotFitting = 0;
         let totalImported = 0;
         let totalSkipped = 0;
         let totalErrors = 0;
@@ -1117,8 +1203,10 @@ export function useImportWizard() {
               errors: result.errors,
               errorMessages: result.errorMessages,
               loanAccountsNeedingSetup: result.loanAccountsNeedingSetup,
+              categoriesNotFitting: result.categoriesNotFitting,
             });
 
+            totalCategoriesNotFitting += result.categoriesNotFitting ?? 0;
             totalImported += result.imported;
             totalSkipped += result.skipped;
             totalErrors += result.errors;
@@ -1190,6 +1278,7 @@ export function useImportWizard() {
 
         setBulkImportResult({
           totalImported, totalSkipped, totalErrors, categoriesCreated, accountsCreated, payeesCreated, securitiesCreated, fileResults,
+          ...(totalCategoriesNotFitting > 0 ? { categoriesNotFitting: totalCategoriesNotFitting } : {}),
           loanAccountsNeedingSetup: allLoanAccountsNeedingSetup.length > 0 ? allLoanAccountsNeedingSetup : undefined,
         });
         setStep('complete');
@@ -1221,23 +1310,29 @@ export function useImportWizard() {
     }
   };
 
+  // A file's category lands on ordinary rows and split category lines (a
+  // transfer names its account instead), so a mapping offers Income and
+  // Expense only; a Transfer category would be left off every row it reached
+  // (INV-CATEGORY-001).
   const categoryOptions = useMemo(() => {
     const options = [{ value: '', label: 'Skip (no category)' }];
-    const tree = buildCategoryTree(categories);
+    const tree = buildCategoryTree(categoriesForHolder(categories, 'category'));
     tree.forEach(({ category }) => {
       options.push({ value: category.id, label: getCategoryPath(category, categories) });
     });
-    return options;
+    return withCategoryIcons(options, categories);
   }, [categories]);
 
   // Every category, not only the top-level ones: a QIF path three or four
-  // levels deep is suggested under its deepest existing level.
+  // levels deep is suggested under its deepest existing level. Income and
+  // Expense only: a child takes its parent's type, and a file's category goes
+  // on category rows (INV-CATEGORY-001).
   const parentCategoryOptions = useMemo(() => {
     const options = [{ value: '', label: 'No parent (top-level)' }];
-    buildCategoryTree(categories).forEach(({ category }) => {
+    buildCategoryTree(categoriesForHolder(categories, 'category')).forEach(({ category }) => {
       options.push({ value: category.id, label: getCategoryPath(category, categories) });
     });
-    return options;
+    return withCategoryIcons(options, categories);
   }, [categories]);
 
   const getAccountOptions = () => {
@@ -1248,7 +1343,7 @@ export function useImportWizard() {
       { value: '', label: 'Skip (no transfer)' },
       ...transferableAccounts
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((a) => ({ value: a.id, label: `${a.name} (${formatAccountType(a.accountType, tc)})` })),
+        .map((a) => accountSelectOption(a, `${a.name} (${formatAccountType(a.accountType, tc)})`)),
     ];
   };
 
@@ -1352,11 +1447,12 @@ export function useImportWizard() {
 
   const handleMnyDone = useCallback(() => {
     resetMny();
+    resetKmy();
     setMnyFileName('');
     setShowMnyWipeConfirm(false);
     setImportFiles([]);
     setStep('upload');
-  }, [resetMny]);
+  }, [resetMny, resetKmy]);
 
   return {
     step, setStep,
@@ -1391,8 +1487,10 @@ export function useImportWizard() {
     handleSaveColumnMapping,
     handleLoadColumnMapping,
     handleDeleteColumnMapping,
-    // Microsoft Money (.mny)
-    mny, mnyFileName, handleMnyPasswordSubmit, handleMnyStart, handleMnyDone,
+    // Microsoft Money (.mny) and KMyMoney (.kmy, .xml): `binary` is the hook of
+    // the file in the wizard, `binaryFormat` its descriptor; `mny` and `kmy`
+    // are each format's own hook.
+    mny, kmy, binary, binaryFormat, mnyFileName, handleMnyPasswordSubmit, handleMnyStart, handleMnyDone,
     showMnyWipeConfirm, handleMnyImportClick, handleMnyWipeConfirm,
     cancelMnyWipeConfirm: () => setShowMnyWipeConfirm(false),
   };

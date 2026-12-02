@@ -1,3 +1,4 @@
+import { userTodayYMD } from "../common/users-by-timezone.util";
 import { Injectable, Logger } from "@nestjs/common";
 import { DataSource, FindOptionsWhere, In, LessThanOrEqual } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
@@ -14,7 +15,12 @@ import {
   AccountHoldings,
   AllocationItem,
 } from "./portfolio.service";
-import { roundMoney } from "../common/round.util";
+import {
+  MONEY_SCALE,
+  moneyDecimalsFor,
+  roundMoney,
+  sumMoney,
+} from "../common/round.util";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import { investmentRowRateInto } from "./investment-row-fx.util";
 import {
@@ -23,13 +29,10 @@ import {
   resolveIndexedRate,
 } from "../common/time-series/rate-index.util";
 import { parseTag } from "../tags/tag-key-value.util";
-import {
-  formatDateYMD,
-  formatDateYMDLocal,
-  todayYMD,
-} from "../common/date-utils";
+import { formatDateYMD, todayYMD } from "../common/date-utils";
 import { mapWithConcurrency } from "../common/concurrency.util";
 import { FxAggregate } from "../common/fx-aggregate";
+import { reportFigure, reportPlacesOfCodes } from "../common/report-figure";
 import {
   BondValuationService,
   SecurityValueByAccount,
@@ -71,6 +74,31 @@ const LIVE_FX_FETCH_CONCURRENCY = 6;
  */
 export type { ReplayedBasisGap };
 
+/**
+ * The parts of an account's net invested, in its own currency: its cash plus
+ * what it bought, less what it sold and the income it took. The one spelling
+ * of the formula: the account's figure (`netInvestedFigure`) and the
+ * portfolio's total fold the same parts.
+ */
+export function netInvestedParts(
+  cashBalance: number,
+  flows: { buys: number; sells: number; income: number } | undefined,
+): number[] {
+  const { buys, sells, income } = flows ?? { buys: 0, sells: 0, income: 0 };
+  return [cashBalance, buys, -sells, -income];
+}
+
+/**
+ * An account's net invested read once at `places`, its currency's money
+ * precision, from the exact sum of its parts
+ * (docs/specs/report-rounding-and-aggregation.md rule 2).
+ */
+function netInvestedFigure(parts: readonly number[], places: number): number {
+  const sum = new FxAggregate();
+  for (const part of parts) sum.addConverted(part);
+  return sum.knownSubtotalAt(places);
+}
+
 /** A position rebuilt from its transactions: what is held, and what it cost. */
 export interface ReplayedLot {
   /** Units the transaction history accounts for. */
@@ -108,6 +136,9 @@ export interface ReplayedLot {
 }
 
 export type DailyRateIndex = Map<string, Array<{ date: string; rate: number }>>;
+
+/** The day a daily index was built against; `resolveDailyRate` reads it. */
+const dailyIndexToday = new WeakMap<DailyRateIndex, string>();
 
 /**
  * Per-request spot-rate cache keyed `"FROM->TO"`. `null` is a cached *absence*:
@@ -563,12 +594,14 @@ export class PortfolioCalculationService {
     defaultCurrency: string,
     startDate: string,
     endDate: string,
+    today: string = todayYMD(),
   ): Promise<DailyRateIndex> {
     const needed = new Set<string>();
     for (const c of currencies) {
       if (c && c !== defaultCurrency) needed.add(c);
     }
     const index: DailyRateIndex = new Map();
+    dailyIndexToday.set(index, today);
     if (needed.size === 0) return index;
 
     // Load one age bound before the window opens, anchored at today when the
@@ -576,7 +609,7 @@ export class PortfolioCalculationService {
     // Those are exactly the observations any date in [startDate, endDate] can
     // be priced by, so widening or narrowing the chart cannot change a bar's
     // rate -- which loading only the window itself did (issue #1390).
-    const anchor = startDate < todayYMD() ? startDate : todayYMD();
+    const anchor = startDate < today ? startDate : today;
     const floor = new Date(`${anchor}T00:00:00.000Z`);
     floor.setUTCDate(floor.getUTCDate() - FX_MAX_RATE_AGE_DAYS);
     const rows = await this.exchangeRateService.getRateHistory(
@@ -636,8 +669,12 @@ export class PortfolioCalculationService {
     to: string,
     dateStr: string,
   ): number | undefined {
-    const resolved = resolveFxRate(from, to, dateStr, (f, t) =>
-      index.get(`${f}->${t}`),
+    const resolved = resolveFxRate(
+      from,
+      to,
+      dateStr,
+      (f, t) => index.get(`${f}->${t}`),
+      { today: dailyIndexToday.get(index) ?? todayYMD() },
     );
     return resolved.rate === null ? undefined : resolved.rate;
   }
@@ -711,8 +748,15 @@ export class PortfolioCalculationService {
     effectiveBalances: Map<string, number>,
     defaultCurrency: string,
     rateCache: FxRateCache,
+    places: number,
   ): Promise<{
+    /** The cash, read once at `places`, the reporting currency's own. */
     total: number;
+    /**
+     * The cash as the aggregate `total` reads, for a caller that folds it into
+     * the portfolio value or divides it before anything is rounded.
+     */
+    aggregate: FxAggregate;
     fxComplete: boolean;
     missingRatePairs: string[];
   }> {
@@ -740,7 +784,8 @@ export class PortfolioCalculationService {
       );
     }
     return {
-      total: cash.knownSubtotal,
+      total: cash.knownSubtotalAt(places),
+      aggregate: cash,
       fxComplete: cash.isComplete,
       missingRatePairs: cash.missingPairs,
     };
@@ -776,7 +821,7 @@ export class PortfolioCalculationService {
       buys: string;
       sells: string;
       income: string;
-    }[] = await withScopedDb(this.dataSource, (m) =>
+    }[] = await withScopedDb(this.dataSource, async (m) =>
       m.query(
         `SELECT account_id,
                 COALESCE(SUM(CASE WHEN action = 'BUY' THEN total_amount * exchange_rate ELSE 0 END), 0) as buys,
@@ -785,7 +830,7 @@ export class PortfolioCalculationService {
          FROM investment_transactions
          WHERE user_id = $1
            AND account_id = ANY($2)
-           AND transaction_date <= CURRENT_DATE
+           AND transaction_date <= $5::date
            AND status != 'VOID'
          GROUP BY account_id`,
         [
@@ -802,6 +847,7 @@ export class PortfolioCalculationService {
             InvestmentAction.RETURN_OF_CAPITAL,
           ],
           CASH_INCOME_ACTIONS,
+          await userTodayYMD(m, userId),
         ],
       ),
     );
@@ -832,6 +878,7 @@ export class PortfolioCalculationService {
     const result = new Map<string, number | null>();
     if (accountIds.length === 0) return result;
     return withScopedDb(this.dataSource, async (m) => {
+      const today = await userTodayYMD(m, userId);
       // The amount is in the security's currency (the account's for a row with
       // no security) and its own rate takes it into the settlement account's:
       // the funding account, else the linked cash account, else the account --
@@ -864,7 +911,7 @@ export class PortfolioCalculationService {
             AND a.account_sub_type = $5
           WHERE it.user_id = $1
             AND it.account_id = ANY($2)
-            AND it.transaction_date <= CURRENT_DATE
+            AND it.transaction_date <= $6::date
             AND it.status != 'VOID'
           GROUP BY it.account_id, it.transaction_date, 3, 4, it.exchange_rate`,
         [
@@ -879,6 +926,7 @@ export class PortfolioCalculationService {
           CASH_INCOME_ACTIONS,
           // Only a brokerage settles in its linked cash account.
           AccountSubType.INVESTMENT_BROKERAGE,
+          today,
         ],
       );
       for (const accountId of accountIds) result.set(accountId, 0);
@@ -897,6 +945,8 @@ export class PortfolioCalculationService {
         reportingCurrency,
         days[0],
         days[days.length - 1],
+        undefined,
+        today,
       );
       const rateOn = (from: string, to: string, date: string) =>
         resolveIndexedRate(index, from, to, date).rate;
@@ -1062,12 +1112,12 @@ export class PortfolioCalculationService {
     withRelations = true,
   ): Promise<InvestmentTransaction[]> {
     if (holdingsAccountIds.length === 0) return Promise.resolve([]);
-    return withScopedDb(this.dataSource, (m) =>
+    return withScopedDb(this.dataSource, async (m) =>
       m.getRepository(InvestmentTransaction).find({
         where: {
           userId,
           accountId: In(holdingsAccountIds),
-          transactionDate: LessThanOrEqual(formatDateYMDLocal(new Date())),
+          transactionDate: LessThanOrEqual(await userTodayYMD(m, userId)),
           status: NON_VOID_INVESTMENT_STATUS,
         },
         ...(withRelations && { relations: ["security", "account"] }),
@@ -1635,7 +1685,13 @@ export class PortfolioCalculationService {
         transactions.filter((t) => t.securityId).map((t) => t.securityId!),
       ),
     ];
-    const allPrices = await this.getAllPricesForSecurities(securityIds);
+    // Every price the fold looks up is on a boundary (the day before a period
+    // through its end) or a transfer inside a period, so the closes it needs
+    // are those that answer "on or before" for a date in this window.
+    const allPrices = await this.getAllPricesForSecurities(securityIds, {
+      from: periods[0].priceLookupStart,
+      to: periods[periods.length - 1].periodEnd,
+    });
 
     // Group transactions by (account, security)
     type GroupKey = string;
@@ -1672,7 +1728,38 @@ export class PortfolioCalculationService {
       group.txs.push(tx);
     }
 
-    // Cache FX rates: (securityCurrency -> accountCurrency, on a given date).
+    // Every account-currency boundary and transfer asks for its own date's rate
+    // from the security's currency into the account's. That history is loaded
+    // once per account currency for the window, as the reporting fold below
+    // loads its own, rather than looked up a date at a time: a daily report
+    // over a year asked one query per boundary date per pair.
+    const accountPairs = new Map<string, Set<string>>();
+    for (const group of groups.values()) {
+      const from = group.securityCurrencyCode;
+      const to = group.accountCurrencyCode;
+      if (!from || !to || from === to) continue;
+      const froms = accountPairs.get(to) ?? new Set<string>();
+      froms.add(from);
+      accountPairs.set(to, froms);
+    }
+    const accountIndexes = new Map<
+      string,
+      { froms: Set<string>; index: RateIndex }
+    >();
+    for (const [to, froms] of accountPairs) {
+      accountIndexes.set(to, {
+        froms,
+        index: await this.exchangeRateService.getRateIndex(
+          froms,
+          to,
+          periods[0].priceLookupStart,
+          periods[periods.length - 1].periodEnd,
+        ),
+      });
+    }
+
+    // Cache FX rates: (securityCurrency -> accountCurrency, on a given date),
+    // for a pair no loaded index covers.
     const fxCache = new Map<string, number | null>();
     // `null` when the pair has no rate. This used to end `: 1`, valuing a
     // foreign security's period start and end as though its currency were the
@@ -1695,6 +1782,10 @@ export class PortfolioCalculationService {
     ): Promise<number | null> => {
       if (!from || !to) return null;
       if (from === to) return 1;
+      const indexed = accountIndexes.get(to);
+      if (indexed?.froms.has(from)) {
+        return resolveIndexedRate(indexed.index, from, to, onDate).rate;
+      }
       const cacheKey = `${from}->${to}@${onDate}`;
       const cached = fxCache.get(cacheKey);
       if (cached !== undefined) return cached;
@@ -2196,6 +2287,8 @@ export class PortfolioCalculationService {
     defaultCurrency: string,
     rateCache: FxRateCache,
     getLatestPrices: (securityIds: string[]) => Promise<Map<string, number>>,
+    /** The reporting currency's places, which every total below is read at. */
+    places: number,
   ): Promise<{
     holdings: Holding[];
     holdingsWithValues: HoldingWithMarketValue[];
@@ -2232,11 +2325,31 @@ export class PortfolioCalculationService {
     gainCostBasis: number;
     gainMarketValue: number;
     /**
+     * `gainMarketValue` less `gainCostBasis`, taken before either is rounded
+     * and rounded once (docs/specs/report-rounding-and-aggregation.md rule 2),
+     * so it is the single rounding of the gain, never the difference of two
+     * readings.
+     */
+    gainLoss: number;
+    /**
      * The converted cost of the holdings left out of the gain because they have
      * no value. The knownSubtotal of what converted; a holding whose cost could
      * not be converted is named by `missingRatePairs`.
      */
     unpricedCostBasis: number;
+    /**
+     * The aggregates the figures above are read from, for a caller that folds
+     * them into a total of its own (the portfolio value: cash and holdings,
+     * one rounding) or divides them (the gain's percentage) before anything is
+     * rounded (docs/specs/report-rounding-and-aggregation.md rules 2 and 8).
+     */
+    aggregates: {
+      costBasis: FxAggregate;
+      holdingsValue: FxAggregate;
+      gainCost: FxAggregate;
+      gainValue: FxAggregate;
+      unpricedCost: FxAggregate;
+    };
   }> {
     let holdings: Holding[] = [];
     if (holdingsAccountIds.length > 0) {
@@ -2491,15 +2604,26 @@ export class PortfolioCalculationService {
     return {
       holdings,
       holdingsWithValues,
-      totalCostBasis: costBasisTotal.knownSubtotal,
-      totalHoldingsValue: holdingsValueTotal.knownSubtotal,
+      totalCostBasis: costBasisTotal.knownSubtotalAt(places),
+      totalHoldingsValue: holdingsValueTotal.knownSubtotalAt(places),
       fxComplete: missingRatePairs.length === 0,
       missingRatePairs,
       pricesComplete: unpricedSecurityIds.size === 0,
       unpricedSecurityIds: [...unpricedSecurityIds].sort(),
-      gainCostBasis: gainCostTotal.knownSubtotal,
-      gainMarketValue: gainValueTotal.knownSubtotal,
-      unpricedCostBasis: unpricedCostTotal.knownSubtotal,
+      gainCostBasis: gainCostTotal.knownSubtotalAt(places),
+      gainMarketValue: gainValueTotal.knownSubtotalAt(places),
+      gainLoss: FxAggregate.difference(
+        gainValueTotal,
+        gainCostTotal,
+      ).knownSubtotalAt(places),
+      unpricedCostBasis: unpricedCostTotal.knownSubtotalAt(places),
+      aggregates: {
+        costBasis: costBasisTotal,
+        holdingsValue: holdingsValueTotal,
+        gainCost: gainCostTotal,
+        gainValue: gainValueTotal,
+        unpricedCost: unpricedCostTotal,
+      },
     };
   }
 
@@ -2539,11 +2663,16 @@ export class PortfolioCalculationService {
    * conversion path -- so a portfolio can be complete at the top while a JPY
    * account's own total is missing EUR->JPY entirely, and a consumer reading the
    * nested figure has no way to know from the global flag.
+   *
+   * Each figure is read once at `places`, the account currency's money
+   * precision (`buildHoldingsByAccount` says why not its display places), and
+   * the gain's percentage divides the unrounded figures (rule 8).
    */
   private async accountTotals(
     accountHoldings: HoldingWithMarketValue[],
     accountCurrency: string,
     rateCache: FxRateCache,
+    places: number,
   ): Promise<{
     totalCostBasis: number;
     totalMarketValue: number;
@@ -2621,21 +2750,25 @@ export class PortfolioCalculationService {
       );
     }
 
-    const totalCostBasis = costBasisAgg.knownSubtotal;
-    const totalMarketValue = marketValueAgg.knownSubtotal;
+    const totalCostBasis = costBasisAgg.knownSubtotalAt(places);
+    const totalMarketValue = marketValueAgg.knownSubtotalAt(places);
     // Value less cost of the SAME holdings (A26-M38): the unpriced holdings' cost
     // is not charged against a value that never included them.
-    const gainCostBasis = gainCostAgg.knownSubtotal;
-    const totalGainLoss = gainValueAgg.knownSubtotal - gainCostBasis;
+    const gainCostBasis = gainCostAgg.knownSubtotalAt(places);
+    // Value less cost before either is rounded, rounded once
+    // (docs/specs/report-rounding-and-aggregation.md rule 2).
+    const gain = FxAggregate.difference(gainValueAgg, gainCostAgg);
 
     return {
       totalCostBasis,
       totalMarketValue,
-      totalGainLoss,
+      totalGainLoss: gain.knownSubtotalAt(places),
       totalGainLossPercent:
-        gainCostBasis > 0 ? (totalGainLoss / gainCostBasis) * 100 : 0,
+        gainCostBasis > 0
+          ? (gain.unroundedSubtotal / gainCostAgg.unroundedSubtotal) * 100
+          : 0,
       gainCostBasis,
-      unpricedCostBasis: unpricedCostAgg.knownSubtotal,
+      unpricedCostBasis: unpricedCostAgg.knownSubtotalAt(places),
       fxComplete: missingRatePairs.length === 0,
       missingRatePairs,
       pricesComplete: unpriced.size === 0,
@@ -2663,6 +2796,22 @@ export class PortfolioCalculationService {
       holdingsByAccountMap.set(holding.accountId, existing);
     }
 
+    // Each account's figures are read once at its own currency's money
+    // precision (four for a fiat code, a coin's own places), not at its
+    // display places: the client still adds them to the stored cash balance
+    // and to each other (the Investments page's account groups and headline,
+    // the Accounts page), and a sum of two-place readings sits a cent off the
+    // sum read once. They move to the display places with those sums, in
+    // stage 3 (docs/specs/report-rounding-and-aggregation.md section 6).
+    const placesByCurrency = await reportPlacesOfCodes(
+      this.dataSource,
+      [...categorised.brokerageAccounts, ...categorised.standaloneAccounts].map(
+        (account) => account.currencyCode,
+      ),
+    );
+    const placesOf = (code: string): number =>
+      moneyDecimalsFor(placesByCurrency.get(code));
+
     const holdingsByAccount: AccountHoldings[] = [];
 
     // Process brokerage accounts (paired with cash accounts)
@@ -2685,6 +2834,7 @@ export class PortfolioCalculationService {
         accountHoldings,
         brokerageAccount.currencyCode,
         rateCache,
+        placesOf(brokerageAccount.currencyCode),
       );
 
       // Get display name (remove the localized " - Brokerage" suffix if present)
@@ -2699,8 +2849,6 @@ export class PortfolioCalculationService {
         sells: 0,
         income: 0,
       };
-      const accountNetInvested =
-        cashBalance + flows.buys - flows.sells - flows.income;
 
       holdingsByAccount.push({
         accountId: brokerageAccount.id,
@@ -2721,7 +2869,10 @@ export class PortfolioCalculationService {
         pricesComplete: acctTotals.pricesComplete,
         unpricedSecurityIds: acctTotals.unpricedSecurityIds,
         valuationComplete: acctTotals.valuationComplete,
-        netInvested: roundMoney(accountNetInvested),
+        netInvested: netInvestedFigure(
+          netInvestedParts(cashBalance, flows),
+          placesOf(brokerageAccount.currencyCode),
+        ),
       });
     }
 
@@ -2736,6 +2887,7 @@ export class PortfolioCalculationService {
         accountHoldings,
         standaloneAccount.currencyCode,
         rateCache,
+        placesOf(standaloneAccount.currencyCode),
       );
 
       const standaloneCashBalance =
@@ -2746,11 +2898,6 @@ export class PortfolioCalculationService {
         sells: 0,
         income: 0,
       };
-      const standaloneNetInvested =
-        standaloneCashBalance +
-        standaloneFlows.buys -
-        standaloneFlows.sells -
-        standaloneFlows.income;
 
       holdingsByAccount.push({
         accountId: standaloneAccount.id,
@@ -2771,7 +2918,10 @@ export class PortfolioCalculationService {
         pricesComplete: acctTotals.pricesComplete,
         unpricedSecurityIds: acctTotals.unpricedSecurityIds,
         valuationComplete: acctTotals.valuationComplete,
-        netInvested: roundMoney(standaloneNetInvested),
+        netInvested: netInvestedFigure(
+          netInvestedParts(standaloneCashBalance, standaloneFlows),
+          placesOf(standaloneAccount.currencyCode),
+        ),
       });
     }
 
@@ -2787,6 +2937,11 @@ export class PortfolioCalculationService {
 
   /**
    * Build the portfolio allocation breakdown from sorted holdings and cash.
+   *
+   * `totalCashValue` is the cash's unrounded value in the reporting currency.
+   * Each slice's value is read once at `places`, the reporting currency's own,
+   * from the exact sum of its holdings, and each share divides the unrounded
+   * values (docs/specs/report-rounding-and-aggregation.md rule 8, section 6).
    */
   async buildAllocation(
     sortedHoldings: HoldingWithMarketValue[],
@@ -2794,6 +2949,7 @@ export class PortfolioCalculationService {
     totalCashValue: number,
     defaultCurrency: string,
     rateCache: FxRateCache,
+    places: number,
   ): Promise<AllocationItem[]> {
     const allocation: AllocationItem[] = [];
     const colors = [
@@ -2815,7 +2971,7 @@ export class PortfolioCalculationService {
         name: string;
         symbol: string;
         currencyCode: string;
-        value: number;
+        value: FxAggregate;
       }
     >();
 
@@ -2836,19 +2992,21 @@ export class PortfolioCalculationService {
       if (convertedValue === null) continue;
       const existing = consolidated.get(holding.securityId);
       if (existing) {
-        existing.value += convertedValue;
+        existing.value.addConverted(convertedValue);
       } else {
+        const value = new FxAggregate();
+        value.addConverted(convertedValue);
         consolidated.set(holding.securityId, {
           name: holding.name,
           symbol: holding.symbol,
           currencyCode: holdingCurrency,
-          value: convertedValue,
+          value,
         });
       }
     }
 
     const consolidatedItems = [...consolidated.values()].sort(
-      (a, b) => b.value - a.value,
+      (a, b) => b.value.unroundedSubtotal - a.value.unroundedSubtotal,
     );
 
     // Percentages are measured against the sum of the slices actually drawn
@@ -2856,10 +3014,10 @@ export class PortfolioCalculationService {
     // value. Using the net value would let a negative cash balance (margin /
     // loan) or a short position shrink the denominator and inflate every
     // slice past 100%; the drawn total always reconciles to ~100%.
-    const positiveCash = totalCashValue > 0 ? totalCashValue : 0;
-    const drawnTotal =
-      consolidatedItems.reduce((sum, item) => sum + item.value, 0) +
-      positiveCash;
+    const drawn = new FxAggregate();
+    for (const item of consolidatedItems) drawn.merge(item.value);
+    if (totalCashValue > 0) drawn.addConverted(totalCashValue);
+    const drawnTotal = drawn.unroundedSubtotal;
     const pct = (value: number) =>
       drawnTotal > 0 ? (value / drawnTotal) * 100 : 0;
 
@@ -2868,7 +3026,7 @@ export class PortfolioCalculationService {
         name: "Cash",
         symbol: null,
         type: "cash",
-        value: roundMoney(totalCashValue),
+        value: reportFigure(totalCashValue, places),
         percentage: pct(totalCashValue),
         color: "#6b7280",
         currencyCode: defaultCurrency,
@@ -2881,8 +3039,8 @@ export class PortfolioCalculationService {
         name: item.name,
         symbol: item.symbol,
         type: "security",
-        value: roundMoney(item.value),
-        percentage: pct(item.value),
+        value: item.value.knownSubtotalAt(places),
+        percentage: pct(item.value.unroundedSubtotal),
         color: colors[colorIndex % colors.length],
         currencyCode: item.currencyCode,
       });
@@ -2930,41 +3088,44 @@ export class PortfolioCalculationService {
       "#ef4444",
     ];
 
-    // Accumulate value per tag (overlapping) and the untagged remainder.
+    // Accumulate value per tag (overlapping) and the untagged remainder. A
+    // bucket regroups the slices the allocation shows, so it is the exact sum
+    // of their values (`sumMoney`), never a float running total.
     const tagBuckets = new Map<
       string,
-      { name: string; color: string | null; value: number }
+      { name: string; color: string | null; values: number[] }
     >();
-    let untaggedValue = 0;
-    // Sum of every security slice that lands on the chart (tagged or not).
-    // This, plus positive cash, is the denominator so tag and Untagged slices
-    // share one base and reconcile to ~100%.
-    let includedSecuritiesValue = 0;
+    const untaggedValues: number[] = [];
+    // Every security slice that lands on the chart (tagged or not). Their sum,
+    // plus positive cash, is the denominator so tag and Untagged slices share
+    // one base and reconcile to ~100%.
+    const includedValues: number[] = [];
 
     for (const item of securityItems) {
       if (item.type !== "security" || item.value <= 0) continue;
-      includedSecuritiesValue += item.value;
+      includedValues.push(item.value);
       const tags = item.symbol ? (tagsBySymbol.get(item.symbol) ?? []) : [];
       if (tags.length === 0) {
-        untaggedValue += item.value;
+        untaggedValues.push(item.value);
         continue;
       }
       for (const tag of tags) {
         const existing = tagBuckets.get(tag.id);
         if (existing) {
-          existing.value += item.value;
+          existing.values.push(item.value);
         } else {
           tagBuckets.set(tag.id, {
             name: tag.name,
             color: tag.color,
-            value: item.value,
+            values: [item.value],
           });
         }
       }
     }
 
     const positiveCash = totalCashValue > 0 ? totalCashValue : 0;
-    const drawnTotal = includedSecuritiesValue + positiveCash;
+    const drawnTotal = sumMoney([...includedValues, positiveCash], MONEY_SCALE);
+    const untaggedValue = sumMoney(untaggedValues, MONEY_SCALE);
     const pct = (value: number) =>
       drawnTotal > 0 ? (value / drawnTotal) * 100 : 0;
 
@@ -2982,9 +3143,12 @@ export class PortfolioCalculationService {
       });
     }
 
-    const sortedTags = [...tagBuckets.values()].sort(
-      (a, b) => b.value - a.value,
-    );
+    const sortedTags = [...tagBuckets.values()]
+      .map(({ values, ...bucket }) => ({
+        ...bucket,
+        value: sumMoney(values, MONEY_SCALE),
+      }))
+      .sort((a, b) => b.value - a.value);
     let colorIndex = 0;
     for (const bucket of sortedTags) {
       allocation.push({
@@ -3052,17 +3216,18 @@ export class PortfolioCalculationService {
     ];
     const normalizedKey = key.trim().toLowerCase();
 
-    // valueKey (case-folded) -> { display value, colour, accumulated value }
+    // valueKey (case-folded) -> { display value, colour, the slice values it
+    // regroups }, summed exactly (`sumMoney`), as `buildAllocationByTag` does.
     const valueBuckets = new Map<
       string,
-      { name: string; color: string | null; value: number }
+      { name: string; color: string | null; values: number[] }
     >();
-    let unassignedValue = 0;
-    let includedSecuritiesValue = 0;
+    const unassignedValues: number[] = [];
+    const includedValues: number[] = [];
 
     for (const item of securityItems) {
       if (item.type !== "security" || item.value <= 0) continue;
-      includedSecuritiesValue += item.value;
+      includedValues.push(item.value);
       const tags = item.symbol ? (tagsBySymbol.get(item.symbol) ?? []) : [];
 
       // Distinct concrete values this security carries under the key.
@@ -3083,25 +3248,26 @@ export class PortfolioCalculationService {
       }
 
       if (matched.size === 0) {
-        unassignedValue += item.value;
+        unassignedValues.push(item.value);
         continue;
       }
       for (const [valueKey, meta] of matched) {
         const existing = valueBuckets.get(valueKey);
         if (existing) {
-          existing.value += item.value;
+          existing.values.push(item.value);
         } else {
           valueBuckets.set(valueKey, {
             name: meta.display,
             color: meta.color,
-            value: item.value,
+            values: [item.value],
           });
         }
       }
     }
 
     const positiveCash = totalCashValue > 0 ? totalCashValue : 0;
-    const drawnTotal = includedSecuritiesValue + positiveCash;
+    const drawnTotal = sumMoney([...includedValues, positiveCash], MONEY_SCALE);
+    const unassignedValue = sumMoney(unassignedValues, MONEY_SCALE);
     const pct = (value: number) =>
       drawnTotal > 0 ? (value / drawnTotal) * 100 : 0;
 
@@ -3119,9 +3285,12 @@ export class PortfolioCalculationService {
       });
     }
 
-    const sortedValues = [...valueBuckets.values()].sort(
-      (a, b) => b.value - a.value,
-    );
+    const sortedValues = [...valueBuckets.values()]
+      .map(({ values, ...bucket }) => ({
+        ...bucket,
+        value: sumMoney(values, MONEY_SCALE),
+      }))
+      .sort((a, b) => b.value - a.value);
     let colorIndex = 0;
     for (const bucket of sortedValues) {
       allocation.push({
@@ -3175,15 +3344,15 @@ export class PortfolioCalculationService {
 
     const earliestRow: { earliest: string }[] = await withScopedDb(
       this.dataSource,
-      (m) =>
+      async (m) =>
         m.query(
           `SELECT MIN(transaction_date) as earliest
        FROM investment_transactions
        WHERE user_id = $1
          AND account_id = ANY($2)
-         AND transaction_date <= CURRENT_DATE
+         AND transaction_date <= $3::date
          AND status != 'VOID'`,
-          [userId, allInvestmentAccountIds],
+          [userId, allInvestmentAccountIds, await userTodayYMD(m, userId)],
         ),
     );
     if (!earliestRow[0]?.earliest) return null;
@@ -3208,11 +3377,18 @@ export class PortfolioCalculationService {
   // ---------------------------------------------------------------------------
 
   /**
-   * Get all historical prices for a list of security IDs, ordered by date.
-   * Returns a map of securityId -> sorted array of { date, price }.
+   * The stored closes `lookupPrice` can answer from for any date in
+   * `[from, to]`, per security, ascending by date.
+   *
+   * "On or before `d`" for `d` in the window is either a close inside the
+   * window or the single newest close before it, so those are all that is
+   * read: the in-window rows plus one preceding row per security (served by
+   * `idx_security_prices_security_date`). Reading every close ever stored
+   * loaded a security's whole history for a one-month report.
    */
   async getAllPricesForSecurities(
     securityIds: string[],
+    window: { from: string; to: string },
   ): Promise<Map<string, { date: string; price: number }[]>> {
     if (securityIds.length === 0) return new Map();
 
@@ -3223,10 +3399,26 @@ export class PortfolioCalculationService {
     }[] = await withScopedDb(this.dataSource, (m) =>
       m.query(
         `SELECT security_id, price_date::text AS price_date, close_price
-         FROM security_prices
-         WHERE security_id = ANY($1)
-         ORDER BY security_id, price_date ASC`,
-        [securityIds],
+           FROM (
+             SELECT sp.security_id, sp.price_date, sp.close_price
+               FROM security_prices sp
+              WHERE sp.security_id = ANY($1::uuid[])
+                AND sp.price_date >= $2::date
+                AND sp.price_date <= $3::date
+             UNION ALL
+             SELECT pre.security_id, pre.price_date, pre.close_price
+               FROM unnest($1::uuid[]) AS s(id)
+               CROSS JOIN LATERAL (
+                 SELECT sp.security_id, sp.price_date, sp.close_price
+                   FROM security_prices sp
+                  WHERE sp.security_id = s.id
+                    AND sp.price_date < $2::date
+                  ORDER BY sp.price_date DESC
+                  LIMIT 1
+               ) pre
+           ) prices
+          ORDER BY security_id, price_date ASC`,
+        [securityIds, window.from, window.to],
       ),
     );
 

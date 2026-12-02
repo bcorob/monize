@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { ChevronDownIcon, PlusIcon, XMarkIcon } from '@heroicons/react/24/outline';
+import { searchIncludes } from '@/lib/helpers/search-match';
 
 export interface MultiSelectOption {
   value: string;
@@ -19,6 +20,8 @@ export interface MultiSelectOption {
    * nothing when this option is the last one left.
    */
   separatorAfter?: boolean;
+  /** A mark drawn between the checkbox and the label: an account's institution logo. */
+  icon?: ReactNode;
 }
 
 interface MultiSelectProps {
@@ -43,7 +46,25 @@ interface MultiSelectProps {
    * measurement pass and tracks the real font.
    */
   sizeToLongestOption?: boolean;
+  /**
+   * `caret` draws the trigger as a bare chevron, for a control that sits
+   * beside text already naming the selection (the Investments pinned bar's
+   * "Investments - <accounts>"). `ariaLabel` names it. The menu is at least
+   * 16rem wide, since the caret is far narrower than its options, and is
+   * kept inside the viewport.
+   */
+  variant?: 'field' | 'caret';
+  /**
+   * Let the open list grow past the trigger to its longest option, each on one
+   * line, rather than wrapping a long name under a narrow trigger (the report
+   * account pickers). The trigger's width stays the minimum, the window less a
+   * margin the maximum, and the list is slid left to stay inside it.
+   */
+  menuFitsOptions?: boolean;
 }
+
+/** The caret variant's menu: wide enough for an account name and its checkbox. */
+const CARET_MENU_MIN_WIDTH = 256;
 
 export function MultiSelect({
   label,
@@ -58,7 +79,10 @@ export function MultiSelect({
   onCreateNew,
   createNewLabel = 'Create new...',
   sizeToLongestOption = false,
+  variant = 'field',
+  menuFitsOptions = false,
 }: MultiSelectProps) {
+  const isCaret = variant === 'caret';
   const t = useTranslations('common');
   const [isOpen, setIsOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
@@ -183,10 +207,7 @@ export function MultiSelect({
   // Filter options by search
   const filteredOptions = useMemo(() => {
     if (!searchText) return flatOptions;
-    const searchLower = searchText.toLowerCase();
-    return flatOptions.filter(opt =>
-      opt.label.toLowerCase().includes(searchLower)
-    );
+    return flatOptions.filter(opt => searchIncludes(opt.label, searchText));
   }, [flatOptions, searchText]);
 
   // Select all / clear all - only affects visible (filtered) options
@@ -219,15 +240,43 @@ export function MultiSelect({
     // Prefer below; flip up only when below is cramped and above has more room.
     const openUp = spaceBelow < 240 && spaceAbove > spaceBelow;
     const maxHeight = Math.max(160, openUp ? spaceAbove : spaceBelow);
+    const width = isCaret ? Math.max(rect.width, CARET_MENU_MIN_WIDTH) : rect.width;
+    const left = isCaret
+      ? Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+      : rect.left;
     setDropdownPos({
-      left: rect.left,
-      width: rect.width,
+      left,
+      width,
       maxHeight,
       ...(openUp
         ? { bottom: window.innerHeight - rect.top + gap }
         : { top: rect.bottom + gap }),
     });
-  }, []);
+  }, [isCaret]);
+
+  // What the list's width depends on, as a value: a caller that rebuilds its
+  // options array on every render must not re-measure (and so narrow) a list
+  // the reader is searching.
+  const optionLabelsKey = useMemo(() => options.map((o) => o.label).join('\n'), [options]);
+
+  // A list sized to its options only knows its width once it is drawn. Before
+  // it paints, fix that width (so a search that hides the longest name does not
+  // narrow it under the reader's cursor) and keep it inside the window by
+  // sliding it left. Options that arrive while it is open (accounts still
+  // loading) are measured again from the list's natural size and place.
+  useLayoutEffect(() => {
+    const dropdown = dropdownRef.current;
+    if (!menuFitsOptions || !isOpen || !dropdown || !dropdownPos) return;
+    const margin = 8;
+    dropdown.style.width = 'max-content';
+    dropdown.style.left = `${dropdownPos.left}px`;
+    const rect = dropdown.getBoundingClientRect();
+    if (rect.width > 0) dropdown.style.width = `${rect.width}px`;
+    const overflow = rect.right - (window.innerWidth - margin);
+    if (overflow > 0) {
+      dropdown.style.left = `${Math.max(margin, dropdownPos.left - overflow)}px`;
+    }
+  }, [menuFitsOptions, isOpen, dropdownPos, optionLabelsKey]);
 
   // Update position when opening
   useEffect(() => {
@@ -286,7 +335,7 @@ export function MultiSelect({
   }, [value, flatOptions, placeholder, t]);
 
   return (
-    <div ref={wrapperRef} className="w-full relative">
+    <div ref={wrapperRef} className={isCaret ? 'relative inline-block' : 'w-full relative'}>
       {label && (
         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           {label}
@@ -294,6 +343,28 @@ export function MultiSelect({
       )}
 
       {/* Trigger button */}
+      {isCaret ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          onClick={() => !disabled && setIsOpen(!isOpen)}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          aria-expanded={isOpen}
+          className={cn(
+            'inline-flex items-center rounded p-1 text-gray-400 transition-colors motion-reduce:transition-none',
+            'hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500',
+            'dark:hover:bg-gray-700 dark:hover:text-gray-200',
+            'disabled:cursor-not-allowed disabled:opacity-50',
+          )}
+        >
+          <ChevronDownIcon
+            className={cn('h-5 w-5 transition-transform', isOpen && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+      ) : (
       <button
         ref={triggerRef}
         type="button"
@@ -307,7 +378,8 @@ export function MultiSelect({
           'dark:bg-gray-800 dark:border-gray-600 dark:text-gray-100',
           'dark:focus:border-blue-400 dark:focus:ring-blue-400',
           'dark:disabled:bg-gray-700 dark:disabled:text-gray-400',
-          error && 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500'
+          error && 'border-red-300 focus:border-red-500 focus:ring-red-500 dark:border-red-500',
+          'ui-ms-field'
         )}
       >
         <div className="flex items-center justify-between">
@@ -354,6 +426,7 @@ export function MultiSelect({
           </div>
         )}
       </button>
+      )}
 
       {/* Dropdown (portal-rendered to avoid overflow clipping) */}
       {isOpen && dropdownPos && createPortal(
@@ -364,7 +437,13 @@ export function MultiSelect({
             top: dropdownPos.top,
             bottom: dropdownPos.bottom,
             left: dropdownPos.left,
-            width: dropdownPos.width,
+            ...(menuFitsOptions
+              ? {
+                  width: 'max-content',
+                  minWidth: dropdownPos.width,
+                  maxWidth: 'calc(100vw - 1rem)',
+                }
+              : { width: dropdownPos.width }),
             maxHeight: dropdownPos.maxHeight,
           }}
         >
@@ -471,9 +550,15 @@ export function MultiSelect({
                           'dark:border-gray-500 dark:bg-gray-700 dark:focus:ring-blue-400'
                         )}
                       />
+                      {option.icon != null && (
+                        <span aria-hidden="true" className="ml-2 flex shrink-0">
+                          {option.icon}
+                        </span>
+                      )}
                       <span className={cn(
                         'ml-2 text-sm text-gray-900 dark:text-gray-100',
-                        option.hasChildren && 'font-medium'
+                        option.hasChildren && 'font-medium',
+                        menuFitsOptions && 'whitespace-nowrap'
                       )}>
                         {isSearching && parentLabel && (
                           <span className="text-gray-500 dark:text-gray-400">

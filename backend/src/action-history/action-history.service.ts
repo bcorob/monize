@@ -1,12 +1,13 @@
 import {
   Injectable,
   NotFoundException,
+  BadRequestException,
   ConflictException,
   Logger,
 } from "@nestjs/common";
 import { tr } from "../i18n/translate";
 import { ModuleRef } from "@nestjs/core";
-import { DataSource, EntityManager, In } from "typeorm";
+import { DataSource, EntityManager, In, QueryFailedError } from "typeorm";
 import { Cron } from "@nestjs/schedule";
 import { BondPriceService } from "../bonds/bond-price.service";
 import type { HoldingsService } from "../securities/holdings.service";
@@ -15,9 +16,25 @@ import {
   restoredSeries,
 } from "../bonds/bond-series-resolver";
 import { beginBondWriteGuard } from "../bonds/bond-write-guard";
+import { assertSecuritiesActiveIn } from "../securities/inactive-security.util";
 import { findBondLinkProblem } from "../securities/bond-link.util";
 import { ActionHistory } from "./entities/action-history.entity";
 import { assertUndoCurrencyKind } from "./undo-currency-kind";
+import { assertNoReferencesBeforeDelete } from "./undo-references";
+import {
+  BUDGET_BUCKET_COLUMNS,
+  BUDGET_LINE_COLUMNS,
+  restoreBudgetChildren,
+} from "./budget-undo";
+import {
+  moveListedRows,
+  movedRowsOf,
+  redoMovedRows,
+} from "../categories/category-moved-rows";
+import {
+  restoreAccountIdInWidgetConfig,
+  stripAccountIdsFromWidgetConfig,
+} from "../users/widget-config-merge";
 import { withPairedScheduleRecurrence } from "./undo-custom-recurrence";
 import {
   RULE_RUN_ENTITY_TYPE,
@@ -38,25 +55,51 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { SplitKind } from "../transactions/entities/split-kind.enum";
 import { assertReconciledRowsMutable } from "../transactions/reconciled-lock.util";
+import {
+  isCategoryPartnerRecord,
+  lockRowsWithCategoryPartners,
+  undoCategoryPartner,
+} from "../transactions/transfer-category-partner";
 import { Account } from "../accounts/entities/account.entity";
 import { withResolvedMortgageTypeProperty } from "../accounts/legacy-mortgage-type.util";
+import { withResolvedCategoryTypeProperty } from "../categories/legacy-income-flag.util";
 import { Category } from "../categories/entities/category.entity";
 import { Payee } from "../payees/entities/payee.entity";
 import { Tag } from "../tags/entities/tag.entity";
+import { stripTagFromSchedules } from "../tags/tag-references";
 import { InvestmentTransaction } from "../securities/entities/investment-transaction.entity";
+import {
+  restorableIncomeCategoryId,
+  restoreInvestmentCharges,
+} from "../securities/investment-charge-lines";
+import { returnedRows } from "../common/db/query-result";
 import { Security } from "../securities/entities/security.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Budget } from "../budgets/entities/budget.entity";
 import { CustomReport } from "../reports/entities/custom-report.entity";
+import { Institution } from "../institutions/entities/institution.entity";
+import { InvestmentReport } from "../investment-reports/entities/investment-report.entity";
+import { INSTITUTION_COLUMNS, undoInstitution } from "./institution-undo";
+import {
+  ActionHistoryEntityType,
+  isActionHistoryEntityType,
+  undoNotSupportedFor,
+} from "./action-history-entity-type";
 import { acquireAdvisoryLock, LockScope } from "../common/db/locks";
 import { withSystemContext } from "../common/db/with-context";
-import { withScopedDb } from "../common/db/scoped-db";
+import {
+  runOutsideActiveScopedManager,
+  withScopedDb,
+} from "../common/db/scoped-db";
 import { repriceSettledLoanTemplates } from "../loan-installments/reprice-template";
 import {
   LockedTransactionRow,
   lockAccountsForBalanceWrite,
+  lockCategoryOwnerShared,
+  lockHoldingScope,
   lockTransactionRows,
 } from "../common/db/locks";
+import { lockUnchangedInvestmentRow } from "../securities/investment-row-lock.util";
 import { LEDGER_MOVEMENT_PREDICATE } from "../common/ledger-balance.sql";
 import {
   MONEY_SCALE,
@@ -83,11 +126,7 @@ function assertTransactionCreateRedoable(action: ActionHistory): void {
   const splits: unknown[] = Array.isArray(after?.splits) ? after.splits : [];
   const hasLegs =
     (after?.isTransfer === true && !!after?.linkedTransactionId) ||
-    splits.some(
-      (split) =>
-        !!(split as { linkedTransactionId?: string | null })
-          ?.linkedTransactionId,
-    );
+    (splits as SplitSnapshot[]).some(isLegSplit);
   if (!hasLegs) return;
   throw new ConflictException({
     message: tr(
@@ -95,6 +134,23 @@ function assertTransactionCreateRedoable(action: ActionHistory): void {
       "This transaction created entries in other accounts, so it cannot be redone. Create it again instead",
     ),
     errorCode: "REDO_CREATE_WITH_LEGS",
+  });
+}
+
+/**
+ * Refuses, before anything is written, the undo of a transfer edit, status
+ * change or delete. Those are recorded so that Undo stops at them instead of
+ * reaching the transfer's creation and deleting both legs, but the entry holds
+ * no snapshot of the two legs, their statuses, balances and FX, so it cannot
+ * be reversed. The user edits the transfer back.
+ */
+function throwTransferChangeNotUndoable(): never {
+  throw new ConflictException({
+    message: tr(
+      "errors.actionHistory.undoTransferChangeNotSupported",
+      "This change to a transfer (an edit, a status change or a delete) cannot be undone automatically. Edit the transfer to change it back, or enter it again if it was deleted.",
+    ),
+    errorCode: "UNDO_TRANSFER_CHANGE_NOT_SUPPORTED",
   });
 }
 
@@ -265,6 +321,47 @@ function assertSplitLegsUndoable(
 }
 
 /**
+ * Refuses, before anything is written, the undo of a delete whose row had a
+ * counterpart that went with it and is not in history: one leg of a transfer
+ * (the other leg and its link are gone) or a split with a line that moves money
+ * in another account. `restoresSplits` is false for the bulk undo, which writes
+ * no split lines, so a split parent would come back without its lines.
+ */
+function assertDeletedRowRestorable(
+  row: Record<string, any>,
+  restoresSplits: boolean,
+): void {
+  if (row.linkedTransactionId) {
+    throw new ConflictException({
+      message: tr(
+        "errors.actionHistory.undoTransferLegDeleted",
+        "This row was one side of a transfer or of a split. Undo cannot restore it alone. Check the other account: edit the side that is still there, or enter the transaction again if nothing is left.",
+      ),
+      errorCode: "UNDO_TRANSFER_LEG_DELETED",
+    });
+  }
+  const splits: SplitSnapshot[] = Array.isArray(row.splits) ? row.splits : [];
+  if (splits.some(isLegSplit)) {
+    throw new ConflictException({
+      message: tr(
+        "errors.actionHistory.undoDeletedSplitHasTransferLine",
+        "This split has a line that moves money in another account (a transfer or an investment line), and undo cannot restore the other account's side. Enter the split again.",
+      ),
+      errorCode: "UNDO_DELETED_SPLIT_HAS_TRANSFER_LINE",
+    });
+  }
+  if (!restoresSplits && row.isSplit === true) {
+    throw new ConflictException({
+      message: tr(
+        "errors.actionHistory.undoBulkDeletedSplit",
+        "This delete included a split transaction, and undo of a bulk delete cannot restore split lines. Enter the split again.",
+      ),
+      errorCode: "UNDO_BULK_DELETED_SPLIT",
+    });
+  }
+}
+
+/**
  * Refuses, before anything is written, the undo or redo of a status edit that
  * voided or restored a row with legs: the edit propagated VOID to the
  * counterparts in other accounts, but history holds only the edited row, so a
@@ -314,8 +411,41 @@ function assertConversionUndoable(
   });
 }
 
+/**
+ * Undoing "Confirm amount" (`TransactionsService.confirmAmount`) makes the
+ * amount an estimate again, which is only true of the amount that was
+ * confirmed. A transfer edit records no entry of its own, so the confirmation
+ * can still be the newest action after the reader has stated another amount
+ * for the leg, or turned it into an ordinary transaction; that figure is
+ * theirs, not Monize's estimate (design decisions 4 and 5 of
+ * docs/specs/provisional-amounts.md). Refused before any write.
+ */
+function assertConfirmationUndoable(
+  before: Record<string, any>,
+  transaction: Pick<Transaction, "amount" | "isTransfer">,
+): void {
+  if (
+    before.amountIsProvisional !== true ||
+    before.confirmedLegAmount === undefined
+  ) {
+    return;
+  }
+  const unchanged =
+    transaction.isTransfer === true &&
+    roundMoney(Number(transaction.amount), MONEY_SCALE) ===
+      roundMoney(Number(before.confirmedLegAmount), MONEY_SCALE);
+  if (unchanged) return;
+  throw new ConflictException({
+    message: tr(
+      "errors.actionHistory.undoConfirmedAmountChanged",
+      "This amount was changed after it was confirmed, so it is no longer an estimate and the confirmation cannot be undone.",
+    ),
+    errorCode: "UNDO_CONFIRMED_AMOUNT_CHANGED",
+  });
+}
+
 export interface RecordActionParams {
-  entityType: string;
+  entityType: ActionHistoryEntityType;
   entityId: string | null;
   action:
     | "create"
@@ -383,7 +513,7 @@ const ALLOWED_COLUMNS: Record<string, Set<string>> = {
     "description",
     "icon",
     "color",
-    "is_income",
+    "category_type",
     "is_system",
     "created_at",
   ]),
@@ -516,6 +646,7 @@ const ALLOWED_COLUMNS: Record<string, Set<string>> = {
     "commission",
     "total_amount",
     "bond_instrument_id",
+    "income_category_id",
     "description",
     "created_at",
     "updated_at",
@@ -537,6 +668,8 @@ const ALLOWED_COLUMNS: Record<string, Set<string>> = {
     "created_at",
     "updated_at",
   ]),
+  budget_buckets: BUDGET_BUCKET_COLUMNS,
+  budget_categories: BUDGET_LINE_COLUMNS,
   custom_reports: new Set([
     "id",
     "user_id",
@@ -554,17 +687,39 @@ const ALLOWED_COLUMNS: Record<string, Set<string>> = {
     "created_at",
     "updated_at",
   ]),
+  institutions: INSTITUTION_COLUMNS,
+  investment_reports: new Set([
+    "id",
+    "user_id",
+    "name",
+    "description",
+    "icon",
+    "background_color",
+    "group_by",
+    "config",
+    "is_favourite",
+    "sort_order",
+    "created_at",
+    "updated_at",
+  ]),
 };
 const MAX_HISTORY_AGE_DAYS = 30;
 
 /**
  * History writes that were started without anybody waiting for them.
  *
- * Every one of the ~20 `actionHistoryService.record(...)` call sites invokes it
+ * Most of the ~20 `actionHistoryService.record(...)` call sites invoke it
  * without `await` -- deliberately, because a missing undo entry must never fail
  * the operation the user actually asked for. The write that lands afterwards is
  * still a write, and it arrives with no relationship to the request that caused
  * it.
+ *
+ * The transfer entries (the create and the edit, status change and delete
+ * recorded by `TransactionTransferService`) are awaited. They order the
+ * history: Undo takes the newest entry, so an Undo pressed right after an edit
+ * must find the edit's entry, not the create's, or it would delete the
+ * transfer. An await orders the entries; it does not make a failed write fail
+ * the request, since `recordNow` catches its own errors.
  *
  * Harmless in a running server. Not harmless against a database being torn
  * down: an integration suite that truncates `users ... CASCADE` while one of
@@ -576,8 +731,10 @@ const MAX_HISTORY_AGE_DAYS = 30;
  * Module scope rather than instance state, for the same reason
  * `pendingPriceWrites` is (`securities/security-price.service.ts`): the thing
  * that needs to wait is a test helper holding a `DataSource`, not a consumer of
- * this service. Nothing in `src/` waits on this; production keeps exactly the
- * fire-and-forget behaviour it had.
+ * this service. Nothing in `src/` waits on this set. The callers that await
+ * their own write (the transfer entries and the bulk update's entry) do so to
+ * order the history, not to drain the set; every other caller keeps the
+ * fire-and-forget behaviour.
  */
 const pendingHistoryWrites = new Set<Promise<unknown>>();
 
@@ -634,9 +791,11 @@ export class ActionHistoryService {
   }
 
   /**
-   * Record an undo entry. Callers do not await this -- see `pendingHistoryWrites`
-   * above -- so the promise is registered before it is handed back, which is the
-   * only way a teardown can tell the write is still running.
+   * Record an undo entry. Most callers do not await this -- see
+   * `pendingHistoryWrites` above -- so the promise is registered before it is
+   * handed back, which is the only way a teardown can tell the write is still
+   * running. The transfer create and change entries and the bulk update's entry
+   * are awaited, so Undo, which takes the newest entry, cannot run before them.
    */
   record(
     userId: string,
@@ -814,8 +973,19 @@ export class ActionHistoryService {
   private async executeUndo(
     action: ActionHistory,
     manager: EntityManager,
+    isRedo = false,
   ): Promise<UndoAfterCommit> {
-    switch (action.entityType) {
+    // A stored row is a plain string; one no handler knows is refused by name.
+    const entityType = action.entityType;
+    if (!isActionHistoryEntityType(entityType)) {
+      throw undoNotSupportedFor(entityType);
+    }
+    // Undoing a create (or redoing a delete) removes the row; the schema's
+    // CASCADE / SET NULL would take or orphan whatever now uses it (#2368).
+    if (action.action === "create") {
+      await assertNoReferencesBeforeDelete(action, manager, isRedo);
+    }
+    switch (entityType) {
       case "transaction":
         await this.undoTransaction(action, manager);
         break;
@@ -823,7 +993,7 @@ export class ActionHistoryService {
         await this.undoTransfer(action, manager);
         break;
       case "category":
-        await this.undoSimpleEntity(action, manager, Category, "categories");
+        await this.undoCategory(action, manager);
         break;
       case "payee":
         await this.undoSimpleEntity(action, manager, Payee, "payees");
@@ -866,6 +1036,19 @@ export class ActionHistoryService {
           "custom_reports",
         );
         break;
+      case "institution":
+        await undoInstitution(action, manager, (replayed) =>
+          this.undoSimpleEntity(replayed, manager, Institution, "institutions"),
+        );
+        break;
+      case "investment_report":
+        await this.undoSimpleEntity(
+          action,
+          manager,
+          InvestmentReport,
+          "investment_reports",
+        );
+        break;
       case "bulk_transaction":
         await this.undoBulkTransaction(action, manager);
         break;
@@ -888,14 +1071,13 @@ export class ActionHistoryService {
           bondRecomputeSecurityIds: undone.securityIds,
         };
       }
-      default:
-        throw new ConflictException(
-          tr(
-            "errors.actionHistory.undoNotSupportedForEntityType",
-            `Undo not supported for entity type: ${action.entityType}`,
-            { entityType: action.entityType },
-          ),
-        );
+      default: {
+        // Exhaustive over ActionHistoryEntityType
+        // (`action-history-entity-type.ts`): a type without a case above
+        // fails to compile here.
+        const unhandled: never = entityType;
+        throw undoNotSupportedFor(unhandled);
+      }
     }
     return NOTHING_AFTER_COMMIT;
   }
@@ -918,14 +1100,36 @@ export class ActionHistoryService {
     if (action.entityType === "transaction" && action.action === "create") {
       assertTransactionCreateRedoable(action);
     }
-    // Redo is the inverse of undo: swap before/after and flip the action
+    // A transfer create's snapshot holds leg ids only, so its redo would
+    // re-create nothing yet report success: refused like a create with legs.
+    if (action.entityType === "transfer" && action.action === "create") {
+      throw new ConflictException({
+        message: tr(
+          "errors.actionHistory.redoTransferCreateNotSupported",
+          "This transfer created entries in two accounts, so it cannot be redone. Create it again instead",
+        ),
+        errorCode: "REDO_TRANSFER_CREATE_NOT_SUPPORTED",
+      });
+    }
+    // A delete that moved rows into another category: the undo moved them back,
+    // so the redo moves them again before the delete's reference check.
+    const moved =
+      action.entityType === "category" && action.action === "delete"
+        ? movedRowsOf(action.beforeData)
+        : null;
+    if (moved && action.entityId) {
+      await redoMovedRows(manager, action.userId, action.entityId, moved);
+    }
+    // Redo is the inverse of undo: swap before/after and flip the action. It
+    // runs `executeUndo`'s exhaustive switch, so every entity type record()
+    // accepts has a redo too.
     const invertedAction: ActionHistory = {
       ...action,
       beforeData: action.afterData,
       afterData: action.beforeData,
       action: this.invertAction(action.action),
     };
-    return this.executeUndo(invertedAction, manager);
+    return this.executeUndo(invertedAction, manager, true);
   }
 
   private invertAction(action: string): string {
@@ -948,21 +1152,14 @@ export class ActionHistoryService {
   /**
    * The rows a scheduled posting wrote are removed exactly as the undo of the
    * create that wrote them would remove them (`scheduled-posting-undo.ts`),
-   * after the strict reconciled lock (INV-RECONCILE-001): the transaction
-   * create's undo takes it itself; a transfer's two legs and an investment
-   * row's cash transaction are locked and checked here first, so a
-   * reconciled row refuses the undo before anything is written.
+   * under the strict reconciled lock (INV-RECONCILE-001): each create-undo
+   * handler locks and checks its own rows before its first write, so a
+   * reconciled row refuses the undo and nothing is written.
    */
   private scheduledPostingRemover(
     action: ActionHistory,
     manager: EntityManager,
   ): ScheduledPostingMoneyRemover {
-    const assertMutable = async (ids: string[]): Promise<void> => {
-      const rows = await lockTransactionRows(manager, ids, action.userId);
-      await assertReconciledRowsMutable(manager, action.userId, [
-        ...rows.values(),
-      ]);
-    };
     return async (money) => {
       switch (money.kind) {
         case "transaction":
@@ -972,7 +1169,6 @@ export class ActionHistoryService {
           );
           return;
         case "transfer":
-          await assertMutable([money.fromTransactionId, money.toTransactionId]);
           await this.undoTransferCreate(
             {
               ...action,
@@ -986,20 +1182,12 @@ export class ActionHistoryService {
             manager,
           );
           return;
-        case "investment": {
-          const row = await manager.findOne(InvestmentTransaction, {
-            where: {
-              id: money.investmentTransactionId,
-              userId: action.userId,
-            },
-          });
-          if (row?.transactionId) await assertMutable([row.transactionId]);
+        case "investment":
           await this.undoInvestmentCreate(
             { ...action, entityId: money.investmentTransactionId },
             manager,
           );
           return;
-        }
       }
     };
   }
@@ -1102,12 +1290,8 @@ export class ActionHistoryService {
       await removeLockedTransactionLeg(manager, leg, action.userId, balances);
     }
 
-    // Delete splits first
-    if (transaction.splits && transaction.splits.length > 0) {
-      await manager.delete(TransactionSplit, {
-        transactionId: transaction.id,
-      });
-    }
+    // The splits go with the parent (ON DELETE CASCADE), after the delete audit
+    // has read them for its snapshot.
 
     // Delete tag associations
     await manager.query(
@@ -1129,6 +1313,27 @@ export class ActionHistoryService {
   ): Promise<void> {
     if (!action.entityId || !action.beforeData) return;
 
+    // A category the undo restores is written under the shared category-owner
+    // lock, which comes before every row lock (`common/db/locks.ts`).
+    if (
+      "categoryId" in action.beforeData ||
+      action.beforeData.categoryPartner !== undefined
+    ) {
+      await lockCategoryOwnerShared(manager, action.userId);
+    }
+    // The other side of a transfer this undo returns is locked with the row,
+    // in the order the edit took them (a split parent first, two legs
+    // ascending), so an undo and an edit of the other leg cannot deadlock.
+    // The row's own lock below is then re-entrant.
+    const partner = action.beforeData.categoryPartner;
+    if (isCategoryPartnerRecord(partner)) {
+      await lockRowsWithCategoryPartners(
+        manager,
+        action.userId,
+        [action.entityId],
+        [partner],
+      );
+    }
     const transaction = await manager.findOne(Transaction, {
       where: { id: action.entityId, userId: action.userId },
       lock: { mode: "pessimistic_write" },
@@ -1152,6 +1357,7 @@ export class ActionHistoryService {
     const before = action.beforeData;
     assertConversionUndoable(before, action.afterData ?? {});
     assertVoidChangeUndoable(before, action.afterData ?? {});
+    assertConfirmationUndoable(before, transaction);
     const places = await this.assertSnapshotAmountsFit(manager, [
       { currencyCode: transaction.currencyCode, ...before },
     ]);
@@ -1180,7 +1386,12 @@ export class ActionHistoryService {
       "transactionDate",
       "amount",
       "currencyCode",
+      // The foreign entry travels with its rate: restoring the rate alone put
+      // a plain row's default 1 back beside the edit's original amount, a 1
+      // the reports read as recorded (issue #2358).
       "exchangeRate",
+      "originalAmount",
+      "originalCurrencyCode",
       "payeeId",
       "payeeName",
       "categoryId",
@@ -1188,6 +1399,9 @@ export class ActionHistoryService {
       "referenceNumber",
       "status",
       "isSplit",
+      // An edit that confirmed an estimated amount is undone with its flag
+      // (design P7, docs/specs/provisional-amounts.md).
+      "amountIsProvisional",
     ];
     for (const key of fieldKeys) {
       if (key in before) {
@@ -1197,6 +1411,11 @@ export class ActionHistoryService {
 
     if (Object.keys(updateFields).length > 0) {
       await manager.update(Transaction, action.entityId, updateFields);
+    }
+    // The other side of a transfer the edit's category reached returns to
+    // the value it held (INV-CATEGORY-002, specification section 4.7).
+    if (isCategoryPartnerRecord(before.categoryPartner)) {
+      await undoCategoryPartner(manager, action.userId, before.categoryPartner);
     }
 
     // Restore splits if they were captured and the edit changed them
@@ -1211,6 +1430,7 @@ export class ActionHistoryService {
             id: splitData.id,
             transactionId: action.entityId,
             kind: splitKindOf(splitData),
+            // category-fit-ok: the undo restores the line as its history recorded it
             categoryId: splitData.categoryId,
             transferAccountId: splitData.transferAccountId || null,
             linkedTransactionId: splitData.linkedTransactionId || null,
@@ -1393,6 +1613,10 @@ export class ActionHistoryService {
 
     const before = action.beforeData;
 
+    // First, so a row undo can never restore is refused with its own code
+    // whatever else changed since.
+    assertDeletedRowRestorable(before, true);
+
     // Verify account still exists
     const account = await manager.findOne(Account, {
       where: { id: before.accountId, userId: action.userId },
@@ -1411,11 +1635,12 @@ export class ActionHistoryService {
 
     // Re-insert the transaction
     await manager.query(
+      // category-fit-ok: the undo restores the row as its history recorded it
       `INSERT INTO transactions (id, user_id, account_id, transaction_date, amount, currency_code, exchange_rate,
         payee_id, payee_name, category_id, description, reference_number, status, is_split,
         parent_transaction_id, is_transfer, linked_transaction_id, reconciled_date, created_at,
-        original_amount, original_currency_code)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+        original_amount, original_currency_code, amount_is_provisional)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
       [
         before.id,
         action.userId,
@@ -1438,6 +1663,7 @@ export class ActionHistoryService {
         before.createdAt ?? new Date(),
         before.originalAmount ?? null,
         before.originalCurrencyCode ?? null,
+        before.amountIsProvisional ?? false,
       ],
     );
 
@@ -1452,8 +1678,9 @@ export class ActionHistoryService {
       );
       for (const splitData of before.splits) {
         await manager.query(
-          `INSERT INTO transaction_splits (id, transaction_id, category_id, transfer_account_id, linked_transaction_id, amount, memo)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          // category-fit-ok: the undo restores the lines as their history recorded them
+          `INSERT INTO transaction_splits (id, transaction_id, category_id, transfer_account_id, linked_transaction_id, amount, memo, kind)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             splitData.id,
             before.id,
@@ -1462,6 +1689,7 @@ export class ActionHistoryService {
             splitData.linkedTransactionId ?? null,
             splitData.amount,
             splitData.memo ?? null,
+            splitKindOf(splitData),
           ],
         );
         // The line's tags went with the deleted row; put back those recorded
@@ -1503,6 +1731,9 @@ export class ActionHistoryService {
       case "delete":
         await this.undoTransferDelete(action, manager);
         break;
+      case "update":
+        throwTransferChangeNotUndoable();
+        break;
       default:
         throw new ConflictException(
           tr(
@@ -1514,18 +1745,64 @@ export class ActionHistoryService {
     }
   }
 
+  /**
+   * Row-lock the caller's own legs of a transfer. RLS hides another owner's
+   * row from the lock, so which legs exist is read first, on its own short
+   * connection under the system context and before any row lock is held. An id
+   * that existed but the lock did not return now belongs to another owner (a
+   * cross-owner transfer, or a leg moved into another owner's account): the
+   * undo is refused with 409. An id absent from the read is gone and skipped.
+   */
+  private async lockOwnTransferLegs(
+    manager: EntityManager,
+    userId: string,
+    ids: string[],
+  ): Promise<Map<string, LockedTransactionRow>> {
+    const existing: { id: string }[] = await runOutsideActiveScopedManager(() =>
+      withSystemContext(() =>
+        withScopedDb(this.dataSource, (m) =>
+          m.query(`SELECT id FROM transactions WHERE id = ANY($1)`, [ids]),
+        ),
+      ),
+    );
+    const locked = await lockTransactionRows(manager, ids, userId);
+    if (existing.some((row) => !locked.has(row.id))) {
+      throw new ConflictException({
+        message: tr(
+          "errors.actionHistory.undoCrossOwnerTransferNotSupported",
+          "This transfer has a side in an account of another owner, so it cannot be undone. Delete the transfer instead.",
+        ),
+        errorCode: "UNDO_CROSS_OWNER_TRANSFER_NOT_SUPPORTED",
+      });
+    }
+    return locked;
+  }
+
   private async undoTransferCreate(
     action: ActionHistory,
     manager: EntityManager,
   ): Promise<void> {
     if (!action.afterData) return;
 
-    const { fromTransactionId, toTransactionId, fromAccountId, toAccountId } =
-      action.afterData;
+    const { fromTransactionId, toTransactionId } = action.afterData;
+
+    // INV-RECONCILE-001: the caller's own legs are locked and held to the
+    // reconciled lock before the first write. A leg that no longer exists is
+    // skipped; one that belongs to another owner refuses the undo.
+    const lockedLegs = await this.lockOwnTransferLegs(
+      manager,
+      action.userId,
+      [fromTransactionId, toTransactionId].filter((id): id is string => !!id),
+    );
+    const legIds = [fromTransactionId, toTransactionId].filter(
+      (id): id is string => !!id && lockedLegs.has(id),
+    );
+    await assertReconciledRowsMutable(manager, action.userId, [
+      ...lockedLegs.values(),
+    ]);
 
     // Delete both linked transactions
-    for (const txId of [fromTransactionId, toTransactionId]) {
-      if (!txId) continue;
+    for (const txId of legIds) {
       const tx = await manager.findOne(Transaction, {
         where: { id: txId, userId: action.userId },
       });
@@ -1541,16 +1818,15 @@ export class ActionHistoryService {
       }
     }
 
-    for (const txId of [fromTransactionId, toTransactionId]) {
-      if (!txId) continue;
-      await manager.delete(Transaction, { id: txId });
+    for (const txId of legIds) {
+      await manager.delete(Transaction, { id: txId, userId: action.userId });
     }
 
-    if (fromAccountId) {
-      await this.recalculateBalance(action.userId, fromAccountId, manager);
-    }
-    if (toAccountId) {
-      await this.recalculateBalance(action.userId, toAccountId, manager);
+    // The accounts the locked legs sit in now, not the creation snapshot's.
+    for (const accountId of new Set(
+      [...lockedLegs.values()].map((leg) => leg.accountId),
+    )) {
+      await this.recalculateBalance(action.userId, accountId, manager);
     }
   }
 
@@ -1558,10 +1834,10 @@ export class ActionHistoryService {
     action: ActionHistory,
     manager: EntityManager,
   ): Promise<void> {
-    if (!action.beforeData) return;
-
-    const { fromTransaction, toTransaction } = action.beforeData;
-    if (!fromTransaction || !toTransaction) return;
+    // A delete recorded without the two legs (every transfer delete today):
+    // nothing to restore, so refuse rather than report success.
+    const { fromTransaction, toTransaction } = action.beforeData ?? {};
+    if (!fromTransaction || !toTransaction) throwTransferChangeNotUndoable();
     await this.assertSnapshotAmountsFit(manager, [
       fromTransaction,
       toTransaction,
@@ -1570,10 +1846,12 @@ export class ActionHistoryService {
     // Re-insert both transactions without linked IDs first
     for (const txData of [fromTransaction, toTransaction]) {
       await manager.query(
+        // category-fit-ok: the undo restores the legs as their history recorded them
         `INSERT INTO transactions (id, user_id, account_id, transaction_date, amount, currency_code, exchange_rate,
           payee_id, payee_name, category_id, description, reference_number, status, is_split,
-          is_transfer, linked_transaction_id, created_at, original_amount, original_currency_code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16, $17, $18)`,
+          is_transfer, linked_transaction_id, created_at, original_amount, original_currency_code,
+          amount_is_provisional)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULL, $16, $17, $18, $19)`,
         [
           txData.id,
           action.userId,
@@ -1593,6 +1871,7 @@ export class ActionHistoryService {
           txData.createdAt ?? new Date(),
           txData.originalAmount ?? null,
           txData.originalCurrencyCode ?? null,
+          txData.amountIsProvisional ?? false,
         ],
       );
     }
@@ -1678,6 +1957,12 @@ export class ActionHistoryService {
         }),
       );
     }
+    // An undo or redo is a write of the rows like any other: refused while
+    // either security is deactivated (#2323).
+    await assertSecuritiesActiveIn(manager, action.userId, [
+      ...legs.map((leg) => leg.securityId),
+      ...[...currentLegs.values()].map((leg) => leg?.securityId),
+    ]);
     const bondGuard = await beginBondWriteGuard(manager, action.userId, [
       ...legs.map((leg) => leg.securityId),
       ...[...currentLegs.values()].map((leg) => leg?.securityId),
@@ -1752,21 +2037,67 @@ export class ActionHistoryService {
     const legs = linkedTx ? [invTx, linkedTx] : [invTx];
     const accountIds = new Set<string>();
 
+    // Lock order (docs/concurrency-and-idempotency.md section 5), as
+    // InvestmentTransactionsService.remove: the holdings advisory lock first,
+    // then the investment rows, then the cash rows. A row another request
+    // changed since the read (an account move included) is refused with the
+    // changed-row error; the rest of the undo works from the locked rows.
+    await lockHoldingScope(
+      manager,
+      legs.map((leg) => leg.accountId),
+    );
+    const lockedLegs = new Map<
+      string,
+      Awaited<ReturnType<typeof lockUnchangedInvestmentRow>>
+    >();
+    for (const leg of [...legs].sort((a, b) => a.id.localeCompare(b.id))) {
+      lockedLegs.set(
+        leg.id,
+        await lockUnchangedInvestmentRow(manager, action.userId, leg),
+      );
+    }
+    const lockedRows = [...lockedLegs.values()];
+
+    await assertSecuritiesActiveIn(
+      manager,
+      action.userId,
+      lockedRows.map((leg) => leg.securityId),
+    );
+
     // Undoing a create deletes the rows: refused when that leaves a removal of
     // a program-linked security uncovered (INV-BOND-007).
     const bondGuard = await beginBondWriteGuard(
       manager,
       action.userId,
-      legs.map((leg) => leg.securityId),
+      lockedRows.map((leg) => leg.securityId),
     );
 
+    // INV-RECONCILE-001: the cash rows go with the create, so a reconciled one
+    // refuses the undo before anything is written. The ids come from the
+    // locked rows. A cash row the lock did not return is gone (it is the same
+    // owner's row as the investment row), so it is skipped below as before,
+    // never deleted unchecked.
+    const cashIds = lockedRows.flatMap((leg) =>
+      leg.transactionId ? [leg.transactionId] : [],
+    );
+    const lockedCash = await lockTransactionRows(
+      manager,
+      cashIds,
+      action.userId,
+    );
+    await assertReconciledRowsMutable(manager, action.userId, [
+      ...lockedCash.values(),
+    ]);
+
     for (const leg of legs) {
-      accountIds.add(leg.accountId);
+      const locked = lockedLegs.get(leg.id)!;
+      accountIds.add(locked.accountId);
 
       // Delete linked cash transaction
-      if (leg.transactionId) {
+      const cashId = locked.transactionId;
+      if (cashId && lockedCash.has(cashId)) {
         const cashTx = await manager.findOne(Transaction, {
-          where: { id: leg.transactionId },
+          where: { id: cashId, userId: action.userId },
         });
         if (cashTx) {
           await manager.query(
@@ -1786,7 +2117,7 @@ export class ActionHistoryService {
     // Break the mutual link before deleting so neither row's self-FK points at
     // a row that is about to disappear.
     for (const leg of legs) {
-      if (leg.linkedTransactionId) {
+      if (lockedLegs.get(leg.id)!.linkedTransactionId) {
         await manager.update(InvestmentTransaction, leg.id, {
           linkedTransactionId: null,
         });
@@ -1822,6 +2153,10 @@ export class ActionHistoryService {
     const linkedLeg = before.linkedTransferLeg as
       Record<string, any> | undefined;
 
+    await assertSecuritiesActiveIn(manager, action.userId, [
+      before.securityId,
+      linkedLeg?.securityId,
+    ]);
     const bondGuard = await beginBondWriteGuard(manager, action.userId, [
       before.securityId,
       linkedLeg?.securityId,
@@ -1832,8 +2167,9 @@ export class ActionHistoryService {
       const cashTx = before.linkedCashTransaction;
       await manager.query(
         `INSERT INTO transactions (id, user_id, account_id, transaction_date, amount, currency_code, exchange_rate,
-          description, status, is_transfer, created_at, original_amount, original_currency_code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          description, status, is_transfer, created_at, original_amount, original_currency_code,
+          amount_is_provisional)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
         [
           cashTx.id,
           action.userId,
@@ -1848,6 +2184,7 @@ export class ActionHistoryService {
           cashTx.createdAt ?? new Date(),
           cashTx.originalAmount ?? null,
           cashTx.originalCurrencyCode ?? null,
+          cashTx.amountIsProvisional ?? false,
         ],
       );
       await this.recalculateBalance(action.userId, cashTx.accountId, manager);
@@ -1915,31 +2252,52 @@ export class ActionHistoryService {
     // duplicate-key error. price preserves NULL (a leg with no price differs
     // from a 0-cost leg in cost-basis replays) and exchange_rate is restored so
     // undeleting a foreign-currency transaction doesn't reset its rate to 1.
-    await manager.query(
-      `INSERT INTO investment_transactions (id, user_id, account_id, transaction_id, security_id,
+    // The income category goes back when it still stands (the person's own
+    // Income category, on an action that takes one), else the row has none.
+    const incomeCategoryId = await restorableIncomeCategoryId(manager, userId, {
+      action: data.action,
+      incomeCategoryId: data.incomeCategoryId,
+    });
+    const inserted = returnedRows<{ id: string }>(
+      await manager.query(
+        `INSERT INTO investment_transactions (id, user_id, account_id, transaction_id, security_id,
         funding_account_id, action, transaction_date, quantity, price, commission, total_amount, exchange_rate, description, created_at,
-        bond_instrument_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-       ON CONFLICT (id) DO NOTHING`,
-      [
-        data.id,
-        userId,
-        data.accountId,
-        transactionId,
-        data.securityId ?? null,
-        data.fundingAccountId ?? null,
-        data.action,
-        data.transactionDate,
-        data.quantity ?? 0,
-        data.price ?? null,
-        data.commission ?? 0,
-        data.totalAmount ?? 0,
-        data.exchangeRate ?? 1,
-        data.description ?? null,
-        data.createdAt ?? new Date(),
-        bondInstrumentId,
-      ],
+        bond_instrument_id, income_category_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING id`,
+        [
+          data.id,
+          userId,
+          data.accountId,
+          transactionId,
+          data.securityId ?? null,
+          data.fundingAccountId ?? null,
+          data.action,
+          data.transactionDate,
+          data.quantity ?? 0,
+          data.price ?? null,
+          data.commission ?? 0,
+          data.totalAmount ?? 0,
+          data.exchangeRate ?? 1,
+          data.description ?? null,
+          data.createdAt ?? new Date(),
+          bondInstrumentId,
+          incomeCategoryId,
+        ],
+      ),
     );
+    // The row's charge lines travel with it, and `commission` is their sum
+    // (INV-CHARGE-001). Only for a row this call wrote: one already there
+    // (a retry) keeps the lines it has.
+    if (inserted.length > 0) {
+      await restoreInvestmentCharges(manager, userId, {
+        id: data.id,
+        action: data.action,
+        commission: data.commission,
+        charges: data.charges,
+      });
+    }
   }
 
   // --- Bulk transaction undo ---
@@ -1973,14 +2331,21 @@ export class ActionHistoryService {
     if (!action.beforeData || !Array.isArray(action.beforeData.transactions))
       return;
 
+    // Every row is checked before the first write.
+    for (const txData of action.beforeData.transactions) {
+      assertDeletedRowRestorable(txData, false);
+    }
+
     const accountIds = new Set<string>();
 
     for (const txData of action.beforeData.transactions) {
       await manager.query(
+        // category-fit-ok: the undo restores the rows as their history recorded them
         `INSERT INTO transactions (id, user_id, account_id, transaction_date, amount, currency_code, exchange_rate,
           payee_id, payee_name, category_id, description, reference_number, status, is_split,
-          is_transfer, linked_transaction_id, created_at, original_amount, original_currency_code)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+          is_transfer, linked_transaction_id, created_at, original_amount, original_currency_code,
+          amount_is_provisional)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
          ON CONFLICT (id) DO NOTHING`,
         [
           txData.id,
@@ -2002,6 +2367,7 @@ export class ActionHistoryService {
           txData.createdAt ?? new Date(),
           txData.originalAmount ?? null,
           txData.originalCurrencyCode ?? null,
+          txData.amountIsProvisional ?? false,
         ],
       );
       accountIds.add(txData.accountId);
@@ -2022,12 +2388,43 @@ export class ActionHistoryService {
     // INV-RECONCILE-001: the restore rewrites every row's status and fields
     // (redo reaches here too, via `executeRedo`), so a reconciled locked row
     // refuses the whole batch, as the single-row undo does. Locked first, and
-    // checked before the first write.
-    const locked = await lockTransactionRows(
+    // checked before the first write. Split parents (a recategorized parent,
+    // the parent of a transfer line the batch wrote) are locked on their own
+    // before the rest, the by-role order of `common/db/locks.ts`; which ids
+    // are parents is read without a lock, as the bulk update reads it.
+    // A category the undo restores (a row's, or a split line's) is written
+    // under the shared category-owner lock, before every row lock.
+    if (
+      action.beforeData.transactions.some(
+        (txData: Record<string, unknown>) =>
+          "categoryId" in txData || Array.isArray(txData.splits),
+      )
+    ) {
+      await lockCategoryOwnerShared(manager, action.userId);
+    }
+    const ids: string[] = action.beforeData.transactions.map(
+      (txData: { id: string }) => txData.id,
+    );
+    const parentIds = (
+      (await manager.query(
+        `SELECT id FROM transactions
+          WHERE id = ANY($1) AND user_id = $2 AND is_split = true`,
+        [ids, action.userId],
+      )) as { id: string }[]
+    ).map((row) => row.id);
+    const lockedParents = await lockTransactionRows(
       manager,
-      action.beforeData.transactions.map((txData: { id: string }) => txData.id),
+      parentIds,
       action.userId,
     );
+    const locked = new Map([
+      ...lockedParents,
+      ...(await lockTransactionRows(
+        manager,
+        ids.filter((id) => !lockedParents.has(id)),
+        action.userId,
+      )),
+    ]);
     await assertReconciledRowsMutable(manager, action.userId, [
       ...locked.values(),
     ]);
@@ -2076,6 +2473,7 @@ export class ActionHistoryService {
       if (Array.isArray(txData.splits)) {
         for (const split of txData.splits) {
           await manager.query(
+            // category-fit-ok: the undo restores the lines as their history recorded them
             `UPDATE transaction_splits SET category_id = $1
               WHERE id = $2
                 AND EXISTS (
@@ -2273,6 +2671,33 @@ export class ActionHistoryService {
     // INV-CRYPTO-001: a replayed type and currency agree, checked before the
     // write in this transaction (a create's undo deletes and needs none).
     await assertUndoCurrencyKind(action, manager, "account");
+    if (action.action === "create" && action.entityId) {
+      // Also a delete's redo: the account goes again, so its id leaves the
+      // widget settings again. One way: the redo of an undone create restores
+      // the account but does not put it back into any widget's selection.
+      await stripAccountIdsFromWidgetConfig(manager, action.userId, [
+        action.entityId,
+      ]);
+    }
+    if (action.action === "delete") {
+      // Not a column: the widget settings a delete took the id out of.
+      const { widgetConfigRefs, ...snapshot } = action.beforeData ?? {};
+      await this.undoSimpleEntity(
+        { ...action, beforeData: snapshot },
+        manager,
+        Account,
+        "accounts",
+      );
+      if (action.entityId && Array.isArray(widgetConfigRefs)) {
+        await restoreAccountIdInWidgetConfig(
+          manager,
+          action.userId,
+          action.entityId,
+          widgetConfigRefs,
+        );
+      }
+      return;
+    }
     if (action.action !== "update") {
       await this.undoSimpleEntity(action, manager, Account, "accounts");
       return;
@@ -2296,6 +2721,41 @@ export class ActionHistoryService {
 
   // --- Simple entity undo (categories, payees, tags, accounts) ---
 
+  /**
+   * A category delete's snapshot may carry `movedRows` (the rows a delete with
+   * `reassignTo` moved). It is not a column, so it is stripped before the
+   * re-insert; the rows still on the target are then moved back to the
+   * restored category in the same transaction.
+   */
+  private async undoCategory(
+    action: ActionHistory,
+    manager: EntityManager,
+  ): Promise<void> {
+    const moved =
+      action.action === "delete" ? movedRowsOf(action.beforeData) : null;
+    if (!moved) {
+      await this.undoSimpleEntity(action, manager, Category, "categories");
+      return;
+    }
+    const { movedRows: _movedRows, ...snapshot } = action.beforeData ?? {};
+    await this.undoSimpleEntity(
+      { ...action, beforeData: snapshot },
+      manager,
+      Category,
+      "categories",
+    );
+    if (action.entityId) {
+      await moveListedRows(
+        manager,
+        action.userId,
+        moved,
+        moved.to,
+        action.entityId,
+        true,
+      );
+    }
+  }
+
   private async undoSimpleEntity(
     action: ActionHistory,
     manager: EntityManager,
@@ -2305,6 +2765,37 @@ export class ActionHistoryService {
     switch (action.action) {
       case "create":
         if (action.entityId) {
+          if (tableName === "scheduled_transactions") {
+            // Undoing a loan's creation deletes its payment schedule: clear
+            // the loan's link explicitly rather than lean on ON DELETE SET NULL.
+            await manager.update(
+              Account,
+              {
+                userId: action.userId,
+                scheduledTransactionId: action.entityId,
+              },
+              { scheduledTransactionId: null },
+            );
+          }
+          if (tableName === "securities") {
+            // The finder refused a nonzero position; a zero-quantity holding is
+            // bookkeeping and goes first, as SecuritiesService.remove does.
+            await manager.query(
+              `DELETE FROM holdings h USING accounts a
+                WHERE a.id = h.account_id AND a.user_id = $1 AND h.security_id = $2`,
+              [action.userId, action.entityId],
+            );
+          }
+          if (tableName === "tags") {
+            // Same strip a direct delete does (the undo of a create and the
+            // redo of a delete both land here): the schedules' tag_ids has no
+            // foreign key, so a dead id would make posting the schedule fail.
+            await stripTagFromSchedules(
+              manager,
+              action.userId,
+              action.entityId,
+            );
+          }
           await manager.delete(entityClass, {
             id: action.entityId,
           });
@@ -2335,7 +2826,25 @@ export class ActionHistoryService {
           }
 
           if (Object.keys(updateFields).length > 0) {
-            await manager.update(entityClass, action.entityId, updateFields);
+            try {
+              await manager.update(entityClass, action.entityId, updateFields);
+            } catch (err) {
+              // Restoring a type a holder no longer fits is refused like the
+              // type change itself (docs/specs/transfer-categories.md 4.7).
+              if (
+                tableName === "categories" &&
+                err instanceof QueryFailedError &&
+                err.driverError?.constraint === "category_type_held"
+              ) {
+                throw new BadRequestException(
+                  tr(
+                    "errors.categories.undoTypeHeld",
+                    "This category's earlier type cannot be restored: a transaction, a schedule or a setting that takes only an Income or Expense category uses it now.",
+                  ),
+                );
+              }
+              throw err;
+            }
           }
         }
         break;
@@ -2345,6 +2854,11 @@ export class ActionHistoryService {
           // Ensure userId is set from the action
           data.userId = action.userId;
           await this.reinsertEntity(manager, tableName, data);
+          if (tableName === "budgets") {
+            await restoreBudgetChildren(manager, action, (table, row) =>
+              this.reinsertEntity(manager, table, row),
+            );
+          }
         }
         break;
       default:
@@ -2422,6 +2936,11 @@ export class ActionHistoryService {
   ): Record<string, any> {
     if (tableName === "accounts") {
       return withResolvedMortgageTypeProperty(snapshot);
+    }
+    // A category snapshot from before 1.22.0 carries only the dropped
+    // income flag; its type is the flag's.
+    if (tableName === "categories") {
+      return withResolvedCategoryTypeProperty(snapshot);
     }
     // A schedule's frequency and its Custom rule are written back as a pair,
     // or not at all (docs/specs/custom-recurrence.md section 5).

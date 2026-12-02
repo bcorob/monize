@@ -3,6 +3,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { figuresUnknown, unknownPairs } from '@/components/budgets/utils/line-completeness';
+import { UnknownAmount } from '@/components/ui/UnknownAmount';
+import { useBudgetPartialReason } from '@/hooks/useBudgetPartialReason';
 import toast from 'react-hot-toast';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -14,12 +17,13 @@ import { BudgetCategoryForm } from '@/components/budgets/BudgetCategoryForm';
 import { BudgetProgressBar } from '@/components/budgets/BudgetProgressBar';
 import { BudgetBackLink } from '@/components/budgets/BudgetBackLink';
 import { TransferIncomeLineForm } from '@/components/budgets/TransferIncomeLineForm';
+import { BudgetFundingFigures } from '@/components/budgets/BudgetFundingFigures';
 import { budgetLineName } from '@/components/budgets/utils/budget-line-name';
 import { Button } from '@/components/ui/Button';
 import { accountsApi } from '@/lib/accounts';
 import type { Account } from '@/types/account';
 import { BudgetBucketEditor } from '@/components/budgets/BudgetBucketEditor';
-import { Card } from '@/components/ui/Card';
+import { Card, CARD_CLASS } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { budgetsApi } from '@/lib/budgets';
@@ -47,6 +51,7 @@ export default function BudgetEditPage() {
 
 function BudgetEditContent() {
   const t = useTranslations('budgets');
+  const partialReasonOf = useBudgetPartialReason();
   const params = useParams();
   const router = useRouter();
   const { formatCurrency } = useNumberFormat();
@@ -239,7 +244,7 @@ function BudgetEditContent() {
 
   return (
     <PageLayout>
-      <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
+      <main className="ui-bud-wizard px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <BudgetBackLink
           href={`/budgets/${budgetId}`}
           label={t('pages.edit.backToBudget', { name: budget.name })}
@@ -253,7 +258,7 @@ function BudgetEditContent() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="space-y-6">
             {/* Budget Settings */}
-            <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+            <div className={`${CARD_CLASS} p-6`}>
               <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
                 {t('pages.edit.budgetSettings')}
               </h2>
@@ -287,7 +292,7 @@ function BudgetEditContent() {
           </div>
 
           {/* Category List */}
-          <div className="bg-white dark:bg-gray-800 shadow rounded-lg p-6">
+          <div className={`${CARD_CLASS} p-6`}>
             <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
               {t('pages.edit.categoryAllocations')}
             </h2>
@@ -343,6 +348,16 @@ function BudgetEditContent() {
                       </p>
                     </div>
                   )}
+                  {summary && (
+                    <BudgetFundingFigures
+                      caption={t('funding.thisPeriod')}
+                      categoryIncome={summary.categoryIncome}
+                      transferFunding={summary.transferFunding}
+                      totalFunding={summary.totalIncome}
+                      partialReason={partialReasonOf(summary.incomeMissingRatePairs ?? summary.missingRatePairs)}
+                      formatCurrency={(amount) => formatCurrency(amount, budget.currencyCode)}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -356,6 +371,9 @@ function BudgetEditContent() {
                   (b) => b.budgetCategoryId === cat.id,
                 );
                 const percentUsed = breakdownItem?.percentUsed ?? 0;
+                // A row with no exchange rate (or income-linked income that has
+                // none) leaves the percent unknown: no bar, no percent.
+                const partial = breakdownItem !== undefined && figuresUnknown(breakdownItem);
 
                 return (
                   <button
@@ -384,14 +402,18 @@ function BudgetEditContent() {
                         {formatCurrency(cat.amount, budget.currencyCode)}
                       </span>
                     </div>
-                    <BudgetProgressBar percentUsed={percentUsed} />
+                    {!partial && <BudgetProgressBar percentUsed={percentUsed} />}
                     <div className="flex items-center justify-between mt-1 text-xs text-gray-500 dark:text-gray-400">
                       <span>
                         {cat.rolloverType !== 'NONE'
                           ? t('pages.edit.rolloverType', { type: cat.rolloverType.toLowerCase() })
                           : t('pages.edit.resetsEachPeriod')}
                       </span>
-                      <span>{t('pages.edit.percentUsed', { percent: String(Math.round(percentUsed)) })}</span>
+                      {partial ? (
+                        <UnknownAmount reasonText={partialReasonOf(breakdownItem ? unknownPairs(breakdownItem) : [])} />
+                      ) : (
+                        <span>{t('pages.edit.percentUsed', { percent: String(Math.round(percentUsed)) })}</span>
+                      )}
                     </div>
                   </button>
                 );

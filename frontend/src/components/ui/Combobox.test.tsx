@@ -29,6 +29,69 @@ describe('Combobox', () => {
     expect(Number.parseFloat(list.style.top) + 240).toBeLessThanOrEqual(window.innerHeight);
   });
 
+  it("draws an option's icon before its label, and still matches on the label", async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'Apple', icon: <span data-testid="apple-icon">A</span> },
+          { value: '2', label: 'Banana' },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    const icon = screen.getByTestId('apple-icon');
+    expect(icon.parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(icon.closest('[data-option-index]')).toHaveTextContent('Apple');
+
+    // Need a small delay to clear justOpenedRef
+    await new Promise(r => setTimeout(r, 150));
+    fireEvent.change(input, { target: { value: 'App' } });
+    await waitFor(() => expect(screen.queryByText('Banana')).toBeNull());
+    fireEvent.click(screen.getByText('Apple'));
+    expect(onChange).toHaveBeenCalledWith('1', 'Apple');
+  });
+
+  it("shows the picked option's icon in the field, and drops it once the reader types", async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'Apple', icon: <span>A</span> },
+          { value: '2', label: 'Banana' },
+        ]}
+        value="1"
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByTestId('combobox-picked-icon')).toHaveTextContent('A');
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    await new Promise(r => setTimeout(r, 150));
+    fireEvent.change(input, { target: { value: 'Ban' } });
+    await waitFor(() => expect(screen.queryByTestId('combobox-picked-icon')).toBeNull());
+  });
+
+  it('forces the padding that clears the picked icon and the clear button past the global text-input rule', () => {
+    render(
+      <Combobox
+        options={[{ value: '1', label: 'Apple', icon: <span>A</span> }]}
+        value="1"
+        onChange={onChange}
+      />,
+    );
+    const classes = screen.getByRole('textbox').className.split(' ');
+    expect(classes).toContain('pl-9!');
+    expect(classes).toContain('pr-8!');
+    expect(classes).not.toContain('pl-9');
+    expect(classes).not.toContain('pr-8');
+  });
+
+  it('shows no picked icon for an option without one', () => {
+    render(<Combobox options={options} value="2" onChange={onChange} />);
+    expect(screen.queryByTestId('combobox-picked-icon')).toBeNull();
+  });
+
   it('renders with label and placeholder', () => {
     render(
       <Combobox label="Fruit" placeholder="Pick a fruit" options={options} onChange={onChange} />,
@@ -78,6 +141,28 @@ describe('Combobox', () => {
       expect(screen.getByText('Banana')).toBeInTheDocument();
       expect(screen.queryByText('Apple')).not.toBeInTheDocument();
       expect(screen.queryByText('Cherry')).not.toBeInTheDocument();
+    });
+  });
+
+  it('matches a label while ignoring its punctuation', async () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: "Zehr's Supermarket" },
+          { value: '2', label: 'Zellers' },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    await new Promise(r => setTimeout(r, 150));
+
+    fireEvent.change(input, { target: { value: 'zehrs' } });
+
+    await waitFor(() => {
+      expect(screen.getByText("Zehr's Supermarket")).toBeInTheDocument();
+      expect(screen.queryByText('Zellers')).not.toBeInTheDocument();
     });
   });
 

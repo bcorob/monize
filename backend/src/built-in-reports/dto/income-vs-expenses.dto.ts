@@ -61,6 +61,22 @@ export class IncomeExpenseTagPeriodItem extends IncomeExpensePeriodItem {
   /** Tagged transfer legs in this period, negative side, as a positive magnitude. */
   @ApiProperty({ example: 1000.0 })
   taggedOutflows: number;
+
+  /**
+   * The period's Balance with this bucket's flows: the All figure's income +
+   * taggedInflows - the All figure's expenses - taggedOutflows, the four
+   * aggregates folded before it is read; the known part while a row was left
+   * out.
+   */
+  @ApiProperty({ example: 500.0 })
+  balance: number;
+
+  /**
+   * The balance over income + taggedInflows in percent, two places, divided
+   * from the unrounded figures; `null` when nothing came in.
+   */
+  @ApiProperty({ example: 12.5, nullable: true })
+  balancePercent: number | null;
 }
 
 export class IncomeExpenseTotals {
@@ -146,6 +162,16 @@ export class IncomeExpenseTagBucket {
   /** How many aggregate rows this bucket left out, by any cause. */
   @ApiProperty({ example: 0 })
   excludedCount: number;
+
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `taggedInflows` and `taggedOutflows`. The
+   * figures include them; above 0 the page says the bucket holds estimated
+   * amounts. Only a bucket carries it: the response's top-level (All)
+   * figures never hold a transfer leg (I2), so they have nothing to count.
+   */
+  @ApiProperty({ example: 0 })
+  provisionalCount: number;
 }
 
 export class IncomeVsExpensesResponse {

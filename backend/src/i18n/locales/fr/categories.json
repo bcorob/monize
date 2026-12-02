@@ -367,6 +367,16 @@
         "tips": "Pourboires",
         "vacationPay": "Paie de vacances"
       }
+    },
+    "transfers": {
+      "name": "Virements",
+      "sub": {
+        "betweenOwnAccounts": "Entre comptes personnels",
+        "cashWithdrawals": "Retraits d'espèces",
+        "creditCardPayments": "Paiements de carte de crédit",
+        "investmentContributions": "Contributions d'investissement",
+        "savingsContributions": "Contributions d'épargne"
+      }
     }
   }
 }

@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "AI アシスタント",
-    "subtitle": "自然言語で財務に関する質問をしてください"
+    "subtitle": "自然言語で財務に関する質問をしてください",
+    "eyebrow": "アシスタント"
   },
   "bubble": {
     "launcherAriaLabel": "AI アシスタントを開く",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "スキップ",
     "reconciledBadge": "照合済み",
     "reconciledWarning": "この取引は照合済みです。変更すると完了した照合に影響します。",
+    "splitLineDeleteNote": "この操作では、{date}の{payee}の分割取引からこの振替行だけを削除し、分割の合計を再計算します。分割とその他の行は残ります。",
+    "splitLineDeleteNoteNoPayee": "この操作では、{date}の分割取引からこの振替行だけを削除し、分割の合計を再計算します。分割とその他の行は残ります。",
     "investmentActions": {
       "BUY": "買い",
       "SELL": "売り",
@@ -232,7 +235,7 @@
     "tagColor": "色",
     "tagIcon": "アイコン",
     "tagRemovedFrom": "削除される対象",
-    "tagCarriedCount": "{count, plural, =0 {取引なし} other {# 件の取引と分割行}}",
+    "tagCarriedCount": "{count, plural, =0 {レコードなし} other {# 件のレコード（取引、分割行、予定取引、証券）}}",
     "createRuleTitle": "このルールを作成しますか？",
     "updateRuleTitle": "このルールの変更を適用しますか？",
     "deleteRuleTitle": "このルールを削除しますか？",

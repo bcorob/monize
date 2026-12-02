@@ -1,3 +1,4 @@
+import { ForbiddenException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { CategoriesController } from "./categories.controller";
 import { CategoriesService } from "./categories.service";
@@ -28,10 +29,11 @@ describe("CategoriesController", () => {
       getStats: jest.fn(),
       importDefaults: jest.fn(),
       findByType: jest.fn(),
+      findByCategoryType: jest.fn(),
       findOne: jest.fn(),
       update: jest.fn(),
       remove: jest.fn(),
-      getTransactionCount: jest.fn(),
+      getUsage: jest.fn(),
       reassignTransactions: jest.fn(),
     };
     mockCategoryDetailService = {
@@ -121,6 +123,19 @@ describe("CategoriesController", () => {
       expect(mockCategoriesService.findAll).toHaveBeenCalledWith(
         "user-1",
         true,
+        { withUsage: false },
+      );
+    });
+
+    it("asks for usage counts only when the usage flag is set", () => {
+      mockCategoriesService.findAll!.mockReturnValue("categories");
+
+      controller.findAll(mockReq, false, true);
+
+      expect(mockCategoriesService.findAll).toHaveBeenCalledWith(
+        "user-1",
+        false,
+        { withUsage: true },
       );
     });
 
@@ -132,6 +147,7 @@ describe("CategoriesController", () => {
       expect(mockCategoriesService.findAll).toHaveBeenCalledWith(
         "user-1",
         false,
+        { withUsage: false },
       );
     });
   });
@@ -220,6 +236,20 @@ describe("CategoriesController", () => {
     });
   });
 
+  describe("getTransferCategories()", () => {
+    it("delegates to categoriesService.findByCategoryType with the transfer type", () => {
+      mockCategoriesService.findByCategoryType!.mockReturnValue("transfer");
+
+      const result = controller.getTransferCategories(mockReq);
+
+      expect(result).toBe("transfer");
+      expect(mockCategoriesService.findByCategoryType).toHaveBeenCalledWith(
+        "user-1",
+        "transfer",
+      );
+    });
+  });
+
   describe("findOne()", () => {
     it("delegates to categoriesService.findOne with userId and id", () => {
       mockCategoriesService.findOne!.mockReturnValue("category");
@@ -254,24 +284,68 @@ describe("CategoriesController", () => {
     it("delegates to categoriesService.remove with userId and id", () => {
       mockCategoriesService.remove!.mockReturnValue("removed");
 
-      const result = controller.remove(mockReq, "cat-1");
+      const result = controller.remove(mockReq, "cat-1", {});
 
       expect(result).toBe("removed");
       expect(mockCategoriesService.remove).toHaveBeenCalledWith(
         "user-1",
         "cat-1",
+        undefined,
+      );
+    });
+
+    it("passes reassignTo through", () => {
+      controller.remove(mockReq, "cat-1", { reassignTo: "uncategorized" });
+
+      expect(mockCategoriesService.remove).toHaveBeenCalledWith(
+        "user-1",
+        "cat-1",
+        "uncategorized",
+      );
+    });
+
+    it("treats an empty reassignTo as absent", () => {
+      controller.remove(mockReq, "cat-1", { reassignTo: "" });
+      expect(mockCategoriesService.remove).toHaveBeenCalledWith(
+        expect.anything(),
+        "cat-1",
+        undefined,
+      );
+    });
+
+    it("refuses reassignTo from an acting delegate and calls nothing", () => {
+      const delegateReq = { user: { id: "user-1", realUserId: "delegate-1" } };
+      mockCategoriesService.remove!.mockClear();
+
+      expect(() =>
+        controller.remove(delegateReq, "cat-1", {
+          reassignTo: "uncategorized",
+        }),
+      ).toThrow(ForbiddenException);
+      expect(mockCategoriesService.remove).not.toHaveBeenCalled();
+    });
+
+    it("lets an acting delegate delete without reassigning", () => {
+      const delegateReq = { user: { id: "user-1", realUserId: "delegate-1" } };
+
+      controller.remove(delegateReq, "cat-1", {});
+
+      expect(mockCategoriesService.remove).toHaveBeenCalledWith(
+        "user-1",
+        "cat-1",
+        undefined,
       );
     });
   });
 
-  describe("getTransactionCount()", () => {
-    it("delegates to categoriesService.getTransactionCount with userId and id", () => {
-      mockCategoriesService.getTransactionCount!.mockReturnValue("count");
+  describe("getUsage()", () => {
+    it("delegates to categoriesService.getUsage with userId and id", () => {
+      mockCategoriesService.getUsage!.mockReturnValue("count");
 
-      const result = controller.getTransactionCount(mockReq, "cat-1");
+      const result = controller.getUsage(mockReq, "cat-1");
 
       expect(result).toBe("count");
-      expect(mockCategoriesService.getTransactionCount).toHaveBeenCalledWith(
+      expect(mockCategoriesService.getUsage).toHaveBeenCalledWith(
         "user-1",
         "cat-1",
       );

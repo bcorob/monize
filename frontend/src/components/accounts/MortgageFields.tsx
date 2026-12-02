@@ -29,6 +29,8 @@ import { createLogger } from '@/lib/logger';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { getCurrencySymbol } from '@/lib/format';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { useForeignCurrencyLabel } from '@/hooks/useMainAccountName';
 
 const logger = createLogger('MortgageFields');
 
@@ -116,6 +118,7 @@ export function MortgageFields({
   onCreateLoanFeeCategory,
 }: MortgageFieldsProps) {
   const t = useTranslations('accounts');
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   const { formatDate } = useDateFormat();
   // Money arrives as a prop; the preview's rate does not, and it is just as
   // user-facing -- so it takes the same number locale rather than `toFixed`.
@@ -486,17 +489,18 @@ export function MortgageFields({
       {/* Editable after creation: the server moves the scheduled payment and
           the payment-matching rule to the new account on save. */}
       <div>
-        <Select
+        <AccountSelect
           label={t('mortgageFields.paymentFromAccount')}
           options={[
             { value: '', label: t('mortgageFields.selectAccount') },
             ...buildAccountDropdownOptions(
               accounts,
               () => true,
-              (a) => `${a.name} (${a.currencyCode})`,
+              (a) => foreignCurrencyLabel(a.name, a.currencyCode),
             ),
           ]}
           error={errors.sourceAccountId?.message as string | undefined}
+          value={sourceAccountId ?? ''}
           {...register('sourceAccountId')}
         />
         {isEditing && (

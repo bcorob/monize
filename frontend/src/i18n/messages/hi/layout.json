@@ -127,8 +127,12 @@
       "deletedTransaction": "लेनदेन {payee} {amount} हटाया गया",
       "convertedToTransfer": "लेन-देन {payee} {amount} को स्थानांतरण में बदला गया",
       "convertedToTransaction": "स्थानांतरण {payee} {amount} को लेन-देन में बदला गया",
+      "confirmedTransactionAmount": "{payee} {amount} की अनुमानित राशि की पुष्टि की गई",
       "bulkUpdatedTransactions": "{count, plural, one {# लेनदेन बल्क अपडेट किया गया} other {# लेनदेन बल्क अपडेट किए गए}}",
       "createdTransfer": "{from} से {to} को {amount} का स्थानांतरण बनाया गया",
+      "editedTransfer": "स्थानांतरण संपादित किया गया",
+      "changedTransferStatus": "स्थानांतरण की स्थिति बदली गई",
+      "deletedTransfer": "स्थानांतरण हटाया गया",
       "createdInvestmentTransaction": "{action} लेनदेन बनाया गया",
       "updatedInvestmentTransaction": "{action} लेनदेन अपडेट हुआ",
       "deletedInvestmentTransaction": "{action} लेनदेन हटाया गया",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "नियम “{name}” को {count, plural, one {# लेनदेन} other {# लेनदेन}} पर चलाया गया"
     },
     "undonePrefix": "पूर्ववत: {description}",
-    "redonePrefix": "फिर से किया: {description}"
+    "redonePrefix": "फिर से किया: {description}",
+    "deletedTransactionsLink": "हटाए गए लेनदेन"
   },
   "pageHeader": {
     "helpAriaLabel": "इस पेज के लिए सहायता",
-    "helpTooltip": "इस पेज के लिए सहायता"
+    "helpTooltip": "इस पेज के लिए सहायता",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize लोड हो रहा है",

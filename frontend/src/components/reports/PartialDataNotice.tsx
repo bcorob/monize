@@ -9,6 +9,29 @@ interface PartialDataNoticeProps {
   excludedCount: number;
   /** Currency the figures on the report are expressed in. */
   displayCurrency: string;
+  /** Additional missing pairs whose destination may differ from the report currency. */
+  intermediateRatePairs?: readonly string[];
+}
+
+export function partialDataNoticeText(
+  t: ReturnType<typeof useTranslations<'reports'>>,
+  { missingCurrencies, excludedCount, displayCurrency, intermediateRatePairs }: PartialDataNoticeProps,
+): string | null {
+  if (intermediateRatePairs?.length) {
+    const pairs = new Set([...intermediateRatePairs, ...missingCurrencies.map((source) => `${source}->${displayCurrency}`)]);
+    return [
+      t('partialData.noticeExcluded', { count: excludedCount }),
+      t('partialData.weightingNoRate', { pairs: [...pairs].sort().join(', ') }),
+    ].join(' ');
+  }
+  if (missingCurrencies.length > 0) {
+    return t('partialData.notice', {
+      count: excludedCount,
+      displayCurrency,
+      currencies: missingCurrencies.join(', '),
+    });
+  }
+  return excludedCount ? t('partialData.noticeExcluded', { count: excludedCount }) : null;
 }
 
 /**
@@ -16,14 +39,10 @@ interface PartialDataNoticeProps {
  * `PartialTotal` -- a trend, a breakdown, statistics -- but every figure on it
  * leaves out rows whose currency has no rate. Renders nothing when complete.
  */
-export function PartialDataNotice({
-  missingCurrencies,
-  excludedCount,
-  displayCurrency,
-}: PartialDataNoticeProps) {
+export function PartialDataNotice(props: PartialDataNoticeProps) {
   const t = useTranslations('reports');
-
-  if (missingCurrencies.length === 0 && excludedCount === 0) return null;
+  const note = partialDataNoticeText(t, props);
+  if (!note) return null;
 
   return (
     <p
@@ -31,13 +50,7 @@ export function PartialDataNotice({
       data-testid="partial-data-notice"
       role="note"
     >
-      {missingCurrencies.length > 0
-        ? t('partialData.notice', {
-            count: excludedCount,
-            displayCurrency,
-            currencies: missingCurrencies.join(', '),
-          })
-        : t('partialData.noticeExcluded', { count: excludedCount })}
+      {note}
     </p>
   );
 }

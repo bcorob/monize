@@ -1,6 +1,10 @@
 import { TestingModule } from "@nestjs/testing";
 import { DataSource } from "typeorm";
 import { ForbiddenException, NotFoundException } from "@nestjs/common";
+import {
+  ActionHistoryService,
+  settlePendingHistoryWrites,
+} from "@/action-history/action-history.service";
 import { TransactionsService } from "@/transactions/transactions.service";
 import { TransactionsModule } from "@/transactions/transactions.module";
 import { DelegationService } from "@/delegation/delegation.service";
@@ -28,6 +32,7 @@ describe("Cross-owner transfers (integration)", () => {
   let module: TestingModule;
   let service: TransactionsService;
   let delegationService: DelegationService;
+  let history: ActionHistoryService;
   let dataSource: DataSource;
 
   let ownerId: string; // "A" -- shares an account
@@ -122,6 +127,7 @@ describe("Cross-owner transfers (integration)", () => {
     module = await createIntegrationModule([TransactionsModule]);
     service = module.get(TransactionsService);
     delegationService = module.get(DelegationService);
+    history = module.get(ActionHistoryService, { strict: false });
     dataSource = module.get(DataSource);
   });
 
@@ -317,6 +323,47 @@ describe("Cross-owner transfers (integration)", () => {
       expect(survivor!.linkedTransactionId).toBeNull(); // FK SET NULL detach
       expect((await loadAccount(delegateAccountId)).currentBalance).toBe(2000);
       expect((await loadAccount(ownerAccountId)).currentBalance).toBe(5500);
+
+      // Only the owner of the removed leg gets a change entry: the surviving
+      // leg's owner made no change and keeps their Undo and Redo as they were.
+      await settlePendingHistoryWrites();
+      const entries = await dataSource.query(
+        `SELECT user_id, action FROM action_history ORDER BY created_at`,
+      );
+      expect(
+        entries.filter((e: { action: string }) => e.action === "delete"),
+      ).toEqual([{ user_id: delegateId, action: "delete" }]);
+    });
+  });
+
+  describe("undo after an edit of a connected transfer", () => {
+    it("is refused for both owners, who each keep their leg", async () => {
+      await grantOwnerAccount({ create: true, edit: true });
+      const { fromTransaction, toTransaction } =
+        await createCrossOwnerTransfer(500);
+      await settlePendingHistoryWrites();
+
+      await withUserContext(delegateId, () =>
+        service.updateTransfer(
+          delegateId,
+          fromTransaction.id,
+          { amount: 700 },
+          actorB(),
+        ),
+      );
+      await settlePendingHistoryWrites();
+
+      for (const userId of [delegateId, ownerId]) {
+        await expect(
+          withUserContext(userId, () => history.undo(userId)),
+        ).rejects.toMatchObject({
+          response: { errorCode: "UNDO_TRANSFER_CHANGE_NOT_SUPPORTED" },
+        });
+      }
+      expect(await loadTx(fromTransaction.id)).not.toBeNull();
+      expect(await loadTx(toTransaction.id)).not.toBeNull();
+      expect((await loadAccount(delegateAccountId)).currentBalance).toBe(1300);
+      expect((await loadAccount(ownerAccountId)).currentBalance).toBe(5700);
     });
   });
 
@@ -375,6 +422,46 @@ describe("Cross-owner transfers (integration)", () => {
       expect(toLeg.description).toBe("both sides");
       expect(fromLeg.status).toBe("CLEARED");
       expect(toLeg.status).toBe("UNRECONCILED");
+    });
+
+    // Design decision 4 of docs/specs/provisional-amounts.md, across
+    // the ownership boundary: the flag is a fact about the amount, which a
+    // connected edit mirrors, so it is cleared on the other owner's leg when
+    // an amount is stated for that leg, and by no other edit.
+    it("a connected edit confirms the other owner's provisional leg only by stating a different amount for it", async () => {
+      await grantOwnerAccount({ create: true, edit: true });
+      const { fromTransaction, toTransaction } =
+        await createCrossOwnerTransfer(500);
+      // Only the importer sets the column; no request path can.
+      await dataSource.query(
+        `UPDATE transactions SET amount_is_provisional = true WHERE id = $1`,
+        [toTransaction.id],
+      );
+
+      await withUserContext(delegateId, () =>
+        service.updateTransfer(
+          delegateId,
+          fromTransaction.id,
+          { description: "", amount: 500, toAmount: 500 },
+          actorB(),
+        ),
+      );
+      expect((await loadTx(toTransaction.id))!.amountIsProvisional).toBe(true);
+
+      await withUserContext(delegateId, () =>
+        service.updateTransfer(
+          delegateId,
+          fromTransaction.id,
+          { amount: 600, toAmount: 600 },
+          actorB(),
+        ),
+      );
+      const toLeg = (await loadTx(toTransaction.id))!;
+      expect(Number(toLeg.amount)).toBe(600);
+      expect(toLeg.amountIsProvisional).toBe(false);
+      expect((await loadTx(fromTransaction.id))!.amountIsProvisional).toBe(
+        false,
+      );
     });
   });
 

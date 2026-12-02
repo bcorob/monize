@@ -7,6 +7,7 @@ import {
   Inject,
   forwardRef,
 } from "@nestjs/common";
+import { markSuperseded } from "../common/db/delete-audit";
 import { DataSource, EntityManager, In, IsNull } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { lockHoldingScope } from "../common/db/locks";
@@ -269,11 +270,19 @@ export class ImportService {
       }
     }
 
+    const unreadable = result.accountBlocks
+      .flatMap((block) => block.unreadableAmountRows ?? [])
+      .sort((a, b) => a.rowNumber - b.rowNumber);
+    const unreadableDates = result.accountBlocks
+      .flatMap((block) => block.unreadableDateRows ?? [])
+      .sort((a, b) => a.rowNumber - b.rowNumber);
+
     return {
       isMultiAccount: result.isMultiAccount,
       categoryDefs: result.categoryDefs.map((c) => ({
         name: c.name,
         description: c.description,
+        // income-flag-ok: the parsed file's own flag
         isIncome: c.isIncome,
       })),
       tagDefs: result.tagDefs.map((t) => ({
@@ -285,6 +294,30 @@ export class ImportService {
       securities: Array.from(allSecurities).sort(),
       detectedDateFormat: result.detectedDateFormat,
       sampleDates: result.sampleDates,
+      ...(unreadableDates.length > 0
+        ? {
+            unreadableDates: {
+              count: unreadableDates.length,
+              rows: unreadableDates
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawDate }) => ({ rowNumber, rawDate })),
+            },
+          }
+        : {}),
+      ...(unreadable.length > 0
+        ? {
+            unreadableAmounts: {
+              count: unreadable.length,
+              rows: unreadable
+                .slice(0, SKIPPED_ROWS_LIMIT)
+                .map(({ rowNumber, rawAmount, field }) => ({
+                  rowNumber,
+                  rawAmount,
+                  ...(field !== undefined ? { field } : {}),
+                })),
+            },
+          }
+        : {}),
     };
   }
 
@@ -461,10 +494,15 @@ export class ImportService {
         // Step 6: Import transactions per account block
         for (const block of result.accountBlocks) {
           let accountId = accountNameToId.get(block.accountName);
+          // Records the parse left out count with the rest of an unresolved block.
+          const blockRecords =
+            block.transactions.length +
+            (block.unreadableAmountRows?.length ?? 0) +
+            (block.unreadableDateRows?.length ?? 0);
           if (!accountId) {
-            importResult.errors += block.transactions.length;
+            importResult.errors += blockRecords;
             importResult.errorMessages.push(
-              `Skipped ${block.transactions.length} transactions: could not resolve account "${block.accountName}"`,
+              `Skipped ${blockRecords} transactions: could not resolve account "${block.accountName}"`,
             );
             continue;
           }
@@ -473,7 +511,7 @@ export class ImportService {
             where: { id: accountId },
           });
           if (!account) {
-            importResult.errors += block.transactions.length;
+            importResult.errors += blockRecords;
             importResult.errorMessages.push(
               `Account "${block.accountName}" (${accountId}) not found in database`,
             );
@@ -533,6 +571,42 @@ export class ImportService {
             heldExternalIds: new Map(),
             importRules,
           };
+
+          // The parse left these records out; the result names them.
+          // In file order, as the single-account path lists them.
+          const leftOut = [
+            ...(block.unreadableDateRows ?? []).map((row) => ({
+              row: {
+                date: "",
+                amount: row.amount,
+                payee: row.payee,
+                rowNumber: row.rowNumber,
+                rawDate: row.rawDate,
+                ...(row.rawAmount !== undefined
+                  ? { rawAmount: row.rawAmount }
+                  : {}),
+              },
+              reason: row.isTransfer
+                ? ("unreadableDateTransfer" as const)
+                : ("unreadableDate" as const),
+            })),
+            ...(block.unreadableAmountRows ?? []).map((row) => ({
+              row: {
+                date: row.date,
+                amount: 0,
+                payee: row.payee,
+                rowNumber: row.rowNumber,
+                rawAmount: row.rawAmount,
+                field: row.field,
+              },
+              reason: row.isTransfer
+                ? ("unreadableAmountTransfer" as const)
+                : ("unreadableAmount" as const),
+            })),
+          ].sort((x, y) => x.row.rowNumber - y.row.rowNumber);
+          for (const { row, reason } of leftOut) {
+            recordSkippedRow(importResult, row, reason, account.currencyCode);
+          }
 
           // Apply opening balance
           if (block.openingBalance !== null) {
@@ -1352,6 +1426,9 @@ export class ImportService {
         end: endDate,
       },
       detectedDateFormat: result.detectedDateFormat,
+      ...(result.dateFormatConclusive !== undefined
+        ? { dateFormatConclusive: result.dateFormatConclusive }
+        : {}),
       sampleDates: result.sampleDates,
       openingBalance: result.openingBalance,
       openingBalanceDate: result.openingBalanceDate,
@@ -1372,7 +1449,11 @@ export class ImportService {
               count: result.unreadableAmountRows.length,
               rows: result.unreadableAmountRows
                 .slice(0, SKIPPED_ROWS_LIMIT)
-                .map(({ rowNumber, rawAmount }) => ({ rowNumber, rawAmount })),
+                .map(({ rowNumber, rawAmount, field }) => ({
+                  rowNumber,
+                  rawAmount,
+                  ...(field !== undefined ? { field } : {}),
+                })),
             },
           }
         : {}),
@@ -1497,8 +1578,11 @@ export class ImportService {
           payee: row.payee,
           rowNumber: row.rowNumber,
           rawDate: row.rawDate,
+          ...(row.rawAmount !== undefined ? { rawAmount: row.rawAmount } : {}),
         },
-        reason: "unreadableDate" as const,
+        reason: row.isTransfer
+          ? ("unreadableDateTransfer" as const)
+          : ("unreadableDate" as const),
       })),
       ...(result.unreadableAmountRows ?? []).map((row) => ({
         row: {
@@ -1507,8 +1591,11 @@ export class ImportService {
           payee: row.payee,
           rowNumber: row.rowNumber,
           rawAmount: row.rawAmount,
+          field: row.field,
         },
-        reason: "unreadableAmount" as const,
+        reason: row.isTransfer
+          ? ("unreadableAmountTransfer" as const)
+          : ("unreadableAmount" as const),
       })),
       ...(result.rejectedInvestmentRows ?? []).map((row) => ({
         row: {
@@ -1668,7 +1755,15 @@ export class ImportService {
                   deferredRecompute,
                 ))
               ) {
-                await this.regularProcessor.processTransaction(ctx, qifTx);
+                ctx.supersedes =
+                  duplicate?.action === "replace"
+                    ? duplicate.existing.id
+                    : undefined;
+                try {
+                  await this.regularProcessor.processTransaction(ctx, qifTx);
+                } finally {
+                  ctx.supersedes = undefined;
+                }
                 if (duplicate?.action === "replace") {
                   importResult.duplicatesReplaced =
                     (importResult.duplicatesReplaced ?? 0) + 1;
@@ -2138,10 +2233,17 @@ export class ImportService {
               // touched; without this the post-import recompute skips it.
               affectedAccountIds.add(linkedTx.accountId);
               await manager.delete(Transaction, linkedId);
+              // Merged into the split parent: not a deletion.
+              await markSuperseded(manager, userId, [
+                { oldId: linkedId, newId: group.parentId },
+              ]);
             }
           }
 
           await manager.delete(Transaction, candidate.id);
+          await markSuperseded(manager, userId, [
+            { oldId: candidate.id, newId: group.parentId },
+          ]);
           mergedCount++;
           matched = true;
 

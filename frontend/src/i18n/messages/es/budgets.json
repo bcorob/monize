@@ -6,14 +6,14 @@
       "WANT": "Deseos",
       "SAVING": "Ahorros"
     },
-    "target": "Objetivo: {percent}%",
-    "budgeted": "Presupuestado: {percent}% ({amount})"
+    "target": "Objetivo: {percent}",
+    "budgeted": "Presupuestado: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Editar: {name}",
     "budgetAmount": "Monto del presupuesto",
     "rolloverType": "Tipo de traspaso",
-    "rolloverTypeTooltip": "El presupuesto no utilizado de esta categoría se traslada al siguiente período en lugar de reiniciarse. El exceso de gasto nunca se traslada como una deuda, y un Límite de traspaso limita cuánto se puede acumular.",
+    "rolloverTypeTooltip": "Un excedente en una categoría de gastos aumenta el presupuesto del siguiente período. Un exceso de gasto lo reduce. El límite de traspaso solo se aplica a los excedentes.",
     "rolloverCap": "Límite de traspaso (opcional)",
     "rolloverCapPlaceholder": "Sin límite",
     "flexGroup": "Grupo flexible (opcional)",
@@ -62,7 +62,9 @@
     "onPace": "En ritmo",
     "rollover": "Traspaso: {type}",
     "remaining": "{amount} restante",
-    "over": "{amount} excedido"
+    "over": "{amount} excedido",
+    "leftWord": "restante",
+    "overWord": "excedido"
   },
   "categoryTrend": {
     "title": "Tendencias por categoría",
@@ -132,11 +134,12 @@
       "carriedIn": "Traído:",
       "carriedOut": "Llevado:"
     },
+    "noPositiveFunding": "El porcentaje de uso requiere un presupuesto positivo.",
     "overallUsage": "Uso general del presupuesto",
     "expenseCategories": "Categorías de gastos",
     "incomeCategories": "Categorías de ingresos",
     "categorySublabel": "{count} categorías",
-    "rolloverBadge": "+{amount} traspaso",
+    "rolloverBadge": "{amount} traspaso",
     "underBudgetLabel": "{amount} bajo presupuesto",
     "overBudgetLabel": "{amount} sobre presupuesto",
     "carriedForward": "{amount} trasladado",
@@ -149,8 +152,8 @@
     "projected": "{label} (Proyectado)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% usado",
-    "paceMarkerTitle": "Ritmo esperado: {percent}%"
+    "ariaLabel": "{percent} usado",
+    "paceMarkerTitle": "Ritmo esperado: {percent}"
   },
   "scenarioPlanner": {
     "title": "Planificador de escenarios hipotéticos",
@@ -163,7 +166,12 @@
     "savingsChange": "Cambio en ahorros",
     "original": "Original: {amount}"
   },
+  "partialSpent": {
+    "reason": "No hay tipo de cambio para {pairs}, por lo que no se cuentan los gastos en esas monedas. Añada el tipo en la página Monedas.",
+    "known": "Gasto convertido hasta ahora: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Totales del presupuesto",
     "totalBudget": "Presupuesto total",
     "spent": "Gastado",
     "remaining": "Restante",
@@ -290,6 +298,7 @@
       "income": "Ingresos",
       "expenses": "Gastos",
       "transfers": "Transferencias / Ahorros",
+      "transferCategories": "Categorías de transferencia",
       "transfersIn": "Transferencias entrantes (ingresos)",
       "trendMedian": "Tendencia / Mediana",
       "amount": "Monto"
@@ -340,7 +349,7 @@
     "estimatedFromAnalysis": "Estimado del análisis: {amount}/mes",
     "defaultRolloverType": "Tipo de traspaso predeterminado",
     "rolloverHint": "Esto establece el predeterminado para todas las categorías. Puedes personalizar categorías individuales después de crear el presupuesto.",
-    "rolloverTooltip": "El presupuesto no utilizado de una categoría se traslada al siguiente período en lugar de reiniciarse. El exceso de gasto nunca se traslada como una deuda, y un Límite de traspaso limita cuánto puede acumular una categoría.",
+    "rolloverTooltip": "Un excedente en una categoría de gastos aumenta el presupuesto del siguiente período. Un exceso de gasto lo reduce. El límite de traspaso solo se aplica a los excedentes.",
     "rolloverOptions": {
       "NONE": "Ninguno -- Se reinicia cada período",
       "MONTHLY": "Mensual -- Se traslada cada mes",
@@ -529,6 +538,7 @@
   },
   "pages": {
     "list": {
+      "eyebrow": "Libro de presupuestos",
       "title": "Presupuestos",
       "subtitle": "Administra tus presupuestos y rastrea los gastos",
       "newBudget": "+ Nuevo presupuesto",
@@ -668,8 +678,8 @@
       "targetTypeTooltip": "Un objetivo en porcentaje es una parte de los ingresos del presupuesto: los ingresos recibidos en este período en un presupuesto vinculado a ingresos, si no los ingresos base, si no los montos de las categorías de ingresos. Un monto fijo es igual cada período.",
       "targetPercent": "Porcentaje de los ingresos",
       "targetAmount": "Monto por período",
-      "carryOver": "Trasladar lo que sobra",
-      "carryOverTooltip": "Lo que queda en el bolsillo al cerrar un período se suma al siguiente. Un bolsillo con exceso de gasto no traslada nada.",
+      "carryOver": "Traspasar saldo",
+      "carryOverTooltip": "Un saldo positivo aumenta la siguiente asignación del bolsillo. Un saldo negativo la reduce. El límite de traspaso solo se aplica a los saldos positivos.",
       "carryCap": "Límite de traslado (opcional)",
       "carryCapPlaceholder": "Sin límite",
       "save": "Guardar",
@@ -753,5 +763,13 @@
     "carriedOut": "Trasladado al siguiente",
     "targetPercent": "{percent} de los ingresos",
     "targetAmount": "{amount} por período"
+  },
+  "funding": {
+    "actualIncome": "Ingresos reales",
+    "transferFunding": "Financiación por transferencias",
+    "totalFunding": "Financiación total del presupuesto",
+    "hint": "La financiación por transferencias es dinero traído desde sus propias cuentas. Financia el presupuesto, pero no es un ingreso en sus informes.",
+    "thisPeriod": "Este periodo",
+    "parts": "Ingresos reales {income}, financiación por transferencias {transfers}"
   }
 }

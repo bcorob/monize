@@ -88,13 +88,14 @@ const config = (overrides: Partial<DashboardHeroConfig> = {}): DashboardHeroConf
   ...overrides,
 });
 
-async function renderHero(cfg: DashboardHeroConfig = config(), props: { hasInvestments?: boolean } = {}) {
+async function renderHero(cfg: DashboardHeroConfig = config(), props: { hasInvestments?: boolean; accountsFailed?: boolean } = {}) {
   await act(async () => {
     render(
       <PortfolioHero
         config={cfg}
         investmentAccounts={ACCOUNTS}
         hasInvestments={props.hasInvestments ?? true}
+        accountsFailed={props.accountsFailed}
         isLoading={false}
       />,
     );
@@ -217,6 +218,24 @@ describe('PortfolioHero', () => {
     expect(within(screen.getByTestId('dashboard-hero-headline')).getByTestId('partial-total-marker')).toBeInTheDocument();
   });
 
+  it('names one withheld figure as withheld and keeps the rest of the hero', async () => {
+    // The cash has no rate: only that figure is unknown, the value and holdings
+    // are known and their partial marks follow their own totals.
+    getPortfolioValuation.mockResolvedValue(
+      summary({
+        totalCashValue: null,
+        knownCashValueSubtotal: undefined,
+        valuationComplete: false,
+        fxComplete: false,
+        missingRatePairs: ['CHF->CAD'],
+      }),
+    );
+    await renderHero();
+    expect(screen.getByTestId('dashboard-hero-headline')).toHaveTextContent(/154,523\.85/);
+    expect(screen.getByTestId('unknown-amount')).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't load your portfolio/)).not.toBeInTheDocument();
+  });
+
   it('says a failed change request failed, and holds nothing for one still in flight', async () => {
     period.current = { periodResult: null, failed: true };
     await renderHero();
@@ -242,6 +261,18 @@ describe('PortfolioHero', () => {
     expect(within(screen.getByTestId('area')).getAllByRole('button', { name: 'Hide this value' })).toHaveLength(2);
   });
 
+  it('says the accounts failed to load, not that there are no investment accounts', async () => {
+    await renderHero(config(), { hasInvestments: false, accountsFailed: true });
+    expect(screen.getByText(/Couldn't load your portfolio/)).toBeInTheDocument();
+    expect(screen.queryByText(/No investment accounts yet/)).not.toBeInTheDocument();
+  });
+
+  it('says the accounts failed to load on a reload too, instead of the old valuation', async () => {
+    await renderHero(config(), { hasInvestments: true, accountsFailed: true });
+    expect(screen.getByText(/Couldn't load your portfolio/)).toBeInTheDocument();
+    expect(screen.queryByTestId('dashboard-hero-metric')).not.toBeInTheDocument();
+  });
+
   it('says there is nothing to show without investment accounts, and asks for nothing', async () => {
     await renderHero(config(), { hasInvestments: false });
     expect(screen.getByText(/No investment accounts yet/)).toBeInTheDocument();
@@ -249,6 +280,54 @@ describe('PortfolioHero', () => {
     expect(getPortfolioValuation).not.toHaveBeenCalled();
     expect(loadSeries).not.toHaveBeenCalled();
     expect(periodArgs).toHaveBeenCalledWith(expect.objectContaining({ skip: true }));
+  });
+
+  it('asks for every figure again when a price refresh wrote new prices, keeping the old ones meanwhile', async () => {
+    const cfg = config({ portfolioMetric: 'twr' });
+    const hero = (refreshKey: number) => (
+      <PortfolioHero
+        config={cfg}
+        investmentAccounts={ACCOUNTS}
+        hasInvestments
+        isLoading={false}
+        refreshKey={refreshKey}
+      />
+    );
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(hero(0));
+    });
+    expect(screen.getByTestId('dashboard-hero-headline')).toHaveTextContent(/154,523\.85/);
+    expect(periodArgs).toHaveBeenLastCalledWith(expect.objectContaining({ reloadKey: 0 }));
+
+    let answerValuation: (value: PortfolioSummary) => void = () => {};
+    getPortfolioValuation.mockReturnValue(
+      new Promise<PortfolioSummary>((resolve) => {
+        answerValuation = resolve;
+      }),
+    );
+    getPortfolioSummary.mockImplementation(never);
+    loadSeries.mockImplementation(never);
+    await act(async () => {
+      view.rerender(hero(1));
+    });
+
+    expect(getPortfolioValuation).toHaveBeenCalledTimes(2);
+    expect(getPortfolioSummary).toHaveBeenCalledTimes(2);
+    expect(loadSeries).toHaveBeenCalledTimes(2);
+    expect(periodArgs).toHaveBeenLastCalledWith(expect.objectContaining({ reloadKey: 1 }));
+    // The same question asked again: what is on screen stays until it answers.
+    expect(screen.getByTestId('dashboard-hero-headline')).toHaveTextContent(/154,523\.85/);
+    expect(screen.queryByTestId('dashboard-hero-chart-skeleton')).not.toBeInTheDocument();
+    expect(within(metric()).queryByTestId('dashboard-hero-figure-skeleton')).not.toBeInTheDocument();
+    // The change pill reads the period result, which keeps its previous answer
+    // through a reload of the same window (`usePortfolioPeriodResult`).
+    expect(screen.getByTestId('dashboard-hero-pill')).toHaveTextContent(/12,345\.67/);
+
+    await act(async () => {
+      answerValuation(summary({ totalPortfolioValue: 160000.5 }));
+    });
+    expect(screen.getByTestId('dashboard-hero-headline')).toHaveTextContent(/160,000\.50/);
   });
 
   it('says so when the portfolio could not be loaded', async () => {

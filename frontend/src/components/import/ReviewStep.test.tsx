@@ -305,7 +305,7 @@ describe('ReviewStep', () => {
   // --- Unreadable CSV amounts ---
 
   describe('unreadable amounts', () => {
-    function csvFile(unreadableAmounts: { count: number; rows: { rowNumber: number; rawAmount: string }[] } | undefined, fileName = 'march.csv') {
+    function csvFile(unreadableAmounts: { count: number; rows: { rowNumber: number; rawAmount: string; field?: 'amount' | 'commission' | 'price' }[] } | undefined, fileName = 'march.csv') {
       return {
         fileName,
         fileContent: '',
@@ -316,12 +316,26 @@ describe('ReviewStep', () => {
       };
     }
 
+    it('names the column of an unreadable investment cell', () => {
+      const unreadable = {
+        count: 2,
+        rows: [
+          { rowNumber: 4, rawAmount: 'N/A', field: 'commission' as const },
+          { rowNumber: 5, rawAmount: '1.2.3', field: 'price' as const },
+        ],
+      };
+      render(<ReviewStep {...defaultProps} importFiles={[csvFile(unreadable)] as any[]} />);
+
+      expect(screen.getByText('Row 4, commission: "N/A"')).toBeInTheDocument();
+      expect(screen.getByText('Row 5, price: "1.2.3"')).toBeInTheDocument();
+    });
+
     it('counts the rows whose amount cannot be read and names each by row and text', () => {
       const unreadable = {
         count: 2,
         rows: [
-          { rowNumber: 4, rawAmount: '12.34 pending' },
-          { rowNumber: 9, rawAmount: 'N/A' },
+          { rowNumber: 4, rawAmount: '12.34 pending', field: 'amount' as const },
+          { rowNumber: 9, rawAmount: 'N/A', field: 'amount' as const },
         ],
       };
       render(<ReviewStep {...defaultProps} importFiles={[csvFile(unreadable)] as any[]} />);
@@ -329,8 +343,8 @@ describe('ReviewStep', () => {
       expect(
         screen.getByText('2 rows have amounts that cannot be read and will not be imported:'),
       ).toBeInTheDocument();
-      expect(screen.getByText('Row 4: "12.34 pending"')).toBeInTheDocument();
-      expect(screen.getByText('Row 9: "N/A"')).toBeInTheDocument();
+      expect(screen.getByText('Row 4, amount: "12.34 pending"')).toBeInTheDocument();
+      expect(screen.getByText('Row 9, amount: "N/A"')).toBeInTheDocument();
       expect(screen.getByText(/Check that the amount columns are mapped correctly/)).toBeInTheDocument();
     });
 
@@ -358,6 +372,24 @@ describe('ReviewStep', () => {
       ).toBeInTheDocument();
       expect(screen.getAllByText('a.csv')).toHaveLength(2);
       expect(screen.getAllByText('b.csv')).toHaveLength(1);
+    });
+
+    it('gives both pieces of advice in a bulk import of a CSV and an OFX file', () => {
+      const one = { count: 1, rows: [{ rowNumber: 3, rawAmount: 'abc' }] };
+      const ofx = { ...csvFile(one, 'b.ofx'), fileType: 'ofx' as const };
+      render(<ReviewStep {...defaultProps} isBulkImport={true} importFiles={[csvFile(one, 'a.csv'), ofx] as any[]} />);
+
+      expect(screen.getByText(/Check that the amount columns are mapped correctly/)).toBeInTheDocument();
+      expect(screen.getByText('Correct these amounts in the file and import it again.')).toBeInTheDocument();
+    });
+
+    it('names an OFX transaction by position and gives advice that fits a file with no mapping', () => {
+      const file = { ...csvFile({ count: 1, rows: [{ rowNumber: 3, rawAmount: 'abc' }] }), fileType: 'ofx' as const };
+      render(<ReviewStep {...defaultProps} importFiles={[file] as any[]} />);
+
+      expect(screen.getByText('Transaction 3: "abc"')).toBeInTheDocument();
+      expect(screen.getByText('Correct these amounts in the file and import it again.')).toBeInTheDocument();
+      expect(screen.queryByText(/mapped correctly/)).not.toBeInTheDocument();
     });
 
     it('shows nothing when every amount reads', () => {

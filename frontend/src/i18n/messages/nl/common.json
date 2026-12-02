@@ -20,6 +20,7 @@
     "englishOnly": "De release-opmerkingen hieronder zijn alleen in het Engels. Monize zelf, inclusief de rondleidingen, volgt je taalinstelling."
   },
   "transferPayee": "{direction, select, to {Overboeking naar {name}} other {Overboeking van {name}}}",
+  "transferBadge": "Overboeking",
   "save": "Opslaan",
   "cancel": "Annuleren",
   "delete": "Verwijderen",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Aangepast",
     "startDate": "Begindatum",
-    "endDate": "Einddatum"
+    "endDate": "Einddatum",
+    "previousPeriod": "Vorige periode",
+    "nextPeriod": "Volgende periode",
+    "choosePeriod": "Periode: {period}. Kies een andere",
+    "periods": "Perioden",
+    "startYear": "Beginjaar",
+    "endYear": "Eindjaar"
   },
   "colorPicker": {
     "custom": "Aangepast:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Maak \"{value}\" aan",
     "deleteOption": "\"{value}\" verwijderen"
+  },
+  "iconSelect": {
+    "filter": "Zoeken...",
+    "noMatches": "Geen overeenkomsten"
   },
   "passwordInput": {
     "show": "Invoer tonen",
@@ -258,6 +269,10 @@
     "explanation": "Deeltotaal: {count, plural, one {# bedrag} other {# bedragen}} konden niet worden meegeteld, dus het weergegeven bedrag sluit ze uit. Er is geen koers naar {displayCurrency} beschikbaar voor {currencies}.",
     "explanationExcluded": "Deeltotaal: {count, plural, one {# bedrag} other {# bedragen}} konden niet worden berekend, dus het weergegeven bedrag sluit ze uit."
   },
+  "provisionalTotal": {
+    "srSuffix": "(bevat geschatte bedragen)",
+    "explanation": "Bevat geschatte bedragen: {count, plural, one {# bedrag in dit cijfer is een schatting} other {# bedragen in dit cijfer zijn schattingen}} die Monize tegen de historische wisselkoers maakte voor de andere kant van een overboeking tussen valuta. Elk blijft een schatting tot het eigen bestand van die rekening is geïmporteerd of het bedrag is bevestigd. Zoek in de transacties op is:provisional om ze te tonen."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Bedrag niet beschikbaar",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Inclusief {count, plural, one {# achterstallige geplande transactie} other {# achterstallige geplande transacties}}"
+  },
+  "recordInUse": {
+    "intro": "Het kan niet worden verwijderd zolang deze items het gebruiken. Open er een om het te bekijken:",
+    "kinds": {
+      "transactions": "{count, plural, one {# transactie} other {# transacties}}",
+      "scheduledTransactions": "{count, plural, one {# geplande transactie} other {# geplande transacties}}",
+      "warranties": "{count, plural, one {# garantie} other {# garanties}}",
+      "emailReceiptParsers": "{count, plural, one {# e-mailbonprofiel} other {# e-mailbonprofielen}}",
+      "loanOverpaymentPayee": "{count, plural, one {# leningrekening (begunstigde voor extra aflossingen)} other {# leningrekeningen (begunstigde voor extra aflossingen)}}",
+      "sharedPeople": "{count, plural, one {# persoon voor gedeelde uitgaven} other {# personen voor gedeelde uitgaven}}",
+      "sharedPostings": "{count, plural, one {# boeking van gedeelde uitgaven} other {# boekingen van gedeelde uitgaven}}",
+      "rules": "{count, plural, one {# regel} other {# regels}}",
+      "subcategories": "{count, plural, one {# subcategorie} other {# subcategorieën}}",
+      "budgetLines": "{count, plural, one {# budgetregel} other {# budgetregels}}",
+      "budgetPeriods": "{count, plural, one {# budgetperiode} other {# budgetperiodes}}",
+      "payrollDeductionRules": "{count, plural, one {# loonaftrekregel} other {# loonaftrekregels}}",
+      "loanFees": "{count, plural, one {# leningvergoeding} other {# leningvergoedingen}}",
+      "loanAccounts": "{count, plural, one {# leningrekening} other {# leningrekeningen}}",
+      "customReports": "{count, plural, one {# aangepast rapport} other {# aangepaste rapporten}}",
+      "monteCarloScenarios": "{count, plural, one {# Monte Carlo-scenario} other {# Monte Carlo-scenario's}}",
+      "investmentReports": "{count, plural, one {# beleggingsrapport} other {# beleggingsrapporten}}",
+      "holdings": "{count, plural, one {# positie} other {# posities}}",
+      "investmentTransactions": "{count, plural, one {# beleggingstransactie} other {# beleggingstransacties}}",
+      "gemStrategies": "{count, plural, one {# GEM-strategie} other {# GEM-strategieën}}",
+      "securityDocuments": "{count, plural, one {# effectendocument} other {# effectendocumenten}}",
+      "bankSyncLinks": "{count, plural, one {# bankkoppeling} other {# bankkoppelingen}}",
+      "sharedIntegrations": "{count, plural, one {# integratie voor gedeelde uitgaven} other {# integraties voor gedeelde uitgaven}}",
+      "linkedAccounts": "{count, plural, one {# gekoppelde rekening} other {# gekoppelde rekeningen}}",
+      "securities": "{count, plural, one {# effect} other {# effecten}}"
+    },
+    "title": "\"{name}\" kan niet worden verwijderd",
+    "close": "Sluiten"
   }
 }

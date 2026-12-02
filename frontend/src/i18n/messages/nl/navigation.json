@@ -35,12 +35,6 @@
   "more": "Meer",
   "loggedOut": "Succesvol uitgelogd",
   "logoutNotConfirmed": "Alleen op dit apparaat afgemeld — de server heeft het niet bevestigd. Zie de melding op het aanmeldscherm.",
-  "search": {
-    "placeholder": "Transacties zoeken...",
-    "label": "Transacties zoeken",
-    "open": "Zoeken openen",
-    "submit": "Zoeken"
-  },
   "backups": "Back-ups",
   "sharedExpenses": "Gedeelde uitgaven",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Alle transacties voor {name}",
     "searchTransactions": "Transacties zoeken voor \"{query}\"",
     "searchHelp": "Help doorzoeken",
-    "keyboardShortcuts": "Toetsencombinaties"
-  }
+    "keyboardShortcuts": "Toetsencombinaties",
+    "quickAdd": {
+      "amount": "Snel toevoegen: {amount}",
+      "payee": "Snel toevoegen: {amount} {payee}",
+      "category": "Snel toevoegen: {amount} {category}",
+      "payeeCategory": "Snel toevoegen: {amount} {payee}, {category}",
+      "transfer": "Snel toevoegen: {amount} van {from} naar {to}"
+    },
+    "trigger": "Zoeken of ga naar"
+  },
+  "quickAdd": "Snel toevoegen",
+  "accountButton": "{name}, instellingen"
 }

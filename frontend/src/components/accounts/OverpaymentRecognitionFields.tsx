@@ -10,9 +10,11 @@ import { LoanBookingHelp } from './LoanBookingHelp';
 import { Category } from '@/types/category';
 import { Payee } from '@/types/payee';
 import { InterestBookingMode, INTEREST_BOOKING_MODES } from '@/types/account';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions, buildCategoryTree } from '@/lib/categoryUtils';
 import { payeesApi } from '@/lib/payees';
 import { createLogger } from '@/lib/logger';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import { payeeOptionIcon } from '@/components/payees/withPayeeIcons';
 
 const logger = createLogger('OverpaymentRecognitionFields');
 
@@ -82,15 +84,28 @@ export function OverpaymentRecognitionFields({
         return {
           value: category.id,
           label: parent ? `${parent.name}: ${category.name}` : category.name,
+          icon: categoryPickerIcon(category),
         };
       }),
+    [categories],
+  );
+  // The loan's interest is booked on a split's category line, which takes
+  // Income and Expense only (INV-CATEGORY-001); the overpayment category keeps
+  // every type (specification section 3).
+  const interestCategoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(categories, 'category', (category, label) => ({
+        value: category.id,
+        label,
+        icon: categoryPickerIcon(category),
+      })),
     [categories],
   );
   const payeeOptions = useMemo(
     () =>
       [...payees]
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((p) => ({ value: p.id, label: p.name })),
+        .map((p) => ({ value: p.id, label: p.name, icon: payeeOptionIcon(p) })),
     [payees],
   );
   const initialCategoryName = useMemo(() => {
@@ -121,7 +136,7 @@ export function OverpaymentRecognitionFields({
           interestCategoryRequired ? 'mortgageFields.interestCategoryRequired' : 'mortgageFields.interestCategory',
         )}
         placeholder={t('mortgageFields.selectCategory')}
-        options={categoryOptions}
+        options={interestCategoryOptions}
         value={selectedInterestCategoryId}
         initialDisplayValue={initialInterestCategoryName}
         onChange={onInterestCategoryChange}

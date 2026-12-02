@@ -24,6 +24,8 @@ import { TopGroupsPanel } from '@/components/accounts/shared/TopGroupsPanel';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { DeleteCategoryDialog } from '@/components/categories/DeleteCategoryDialog';
 import { useFormModal } from '@/hooks/useFormModal';
+import { ReportError } from '@/components/reports/ReportError';
+import { useSupportingList } from '@/hooks/useSupportingList';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
@@ -40,7 +42,9 @@ import {
   buildDescendantIdSet,
   rollupToDirectChildren,
 } from '@/lib/categoryUtils';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { categoryInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import { createLogger } from '@/lib/logger';
 import {
   buildDisplayCurrencyStrategy,
@@ -49,7 +53,6 @@ import {
   inDisplayCurrency,
 } from '@/components/transactions/widget-shared';
 import type { Category, CategoryDetail, UpdateCategoryData } from '@/types/category';
-import type { ScheduledTransaction } from '@/types/scheduled-transaction';
 import type { Tag } from '@/types/tag';
 import type {
   GroupedTotal,
@@ -149,9 +152,20 @@ function CategoryDetailContent() {
   const [tab, setTab] = useState<TabKey>(() => tabFromQuery(searchParams.get('tab')));
   const [payeeRange, setPayeeRange] = useState<PayeeRange>('year');
   const [isDeleting, setIsDeleting] = useState(false);
+  const [inUse, setInUse] = useState<RecordInUseEntry[] | null>(null);
   // Supporting data; a failure costs its feature, never the page.
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [scheduled, setScheduled] = useState<ScheduledTransaction[]>([]);
+  // A failed read leaves a list empty, which is not "nothing scheduled" or "no
+  // subcategories": each list carries its own status and retry.
+  const {
+    data: categories,
+    status: categoriesStatus,
+    reload: reloadCategories,
+  } = useSupportingList(() => categoriesApi.getAll());
+  const {
+    data: scheduled,
+    status: scheduledStatus,
+    reload: reloadScheduled,
+  } = useSupportingList(() => scheduledTransactionsApi.getAll());
   const [tags, setTags] = useState<Tag[]>([]);
 
   const {
@@ -307,27 +321,10 @@ function CategoryDetailContent() {
     fetchData();
   }, [fetchData]);
 
-  // Supporting data, loaded once: the switcher, label maps and subcategory
-  // rollups need the category list, the scheduled panel the schedules, the
-  // tag panel the tag names.
+  // Supporting data, loaded once: the tag panel needs the tag names (the
+  // category list and the schedules load through `useSupportingList`).
   useEffect(() => {
     let cancelled = false;
-    categoriesApi
-      .getAll()
-      .then((list) => {
-        if (!cancelled) setCategories(list);
-      })
-      .catch(() => {
-        if (!cancelled) setCategories([]);
-      });
-    scheduledTransactionsApi
-      .getAll()
-      .then((list) => {
-        if (!cancelled) setScheduled(list);
-      })
-      .catch(() => {
-        if (!cancelled) setScheduled([]);
-      });
     tagsApi
       .getAll()
       .then((list) => {
@@ -341,8 +338,14 @@ function CategoryDetailContent() {
     };
   }, []);
 
-  useOnUndoRedo(loadData);
-  useOnAiAction(loadData);
+  // Undo/redo and AI actions can change schedules and categories too.
+  const reloadAll = useCallback(() => {
+    loadData();
+    reloadScheduled(true);
+    reloadCategories(true);
+  }, [loadData, reloadScheduled, reloadCategories]);
+  useOnUndoRedo(reloadAll);
+  useOnAiAction(reloadAll);
 
   const currencyStrategy = useMemo(
     () =>
@@ -426,6 +429,7 @@ function CategoryDetailContent() {
               currencyCode: currencyStrategy.displayCurrency,
               total,
               count: row.transactionCount,
+              provisionalCount: row.provisionalCount,
             },
           ];
     });
@@ -463,14 +467,19 @@ function CategoryDetailContent() {
   }, [detail?.category.parentId, categories]);
 
   const hasChildren = categories.some((c) => c.parentId === categoryId);
+  // With the category list unknown the tab cannot tell leaf from parent: it is
+  // offered, and says the list failed.
+  const categoriesFailed = categoriesStatus === 'failed';
+  const showSubcategoriesTab = hasChildren || categoriesFailed;
 
   // The Subcategories tab exists only when there are subcategories -- unlike
   // the payee page's aliases tab, which hosts an add flow and is useful empty,
   // an empty subcategory list has nothing to do. A `?tab=subcategories` link
   // to a leaf falls back to the overview.
   const availableTabs = useMemo<TabKey[]>(
-    () => TAB_KEYS.filter((key) => key !== 'subcategories' || hasChildren),
-    [hasChildren],
+    () =>
+      TAB_KEYS.filter((key) => key !== 'subcategories' || showSubcategoriesTab),
+    [showSubcategoriesTab],
   );
   const activeTab: TabKey = availableTabs.includes(tab) ? tab : 'overview';
 
@@ -527,21 +536,22 @@ function CategoryDetailContent() {
     [categoryId, close, loadData, tc],
   );
 
-  // The same reassign-then-delete flow the categories list runs; success
+  // The same single reassign-and-delete request the categories list runs; success
   // leaves the page, since the category it described no longer exists.
   const handleConfirmDelete = useCallback(
-    async (reassignToCategoryId: string | null) => {
+    async (reassignToCategoryId?: string | null) => {
       try {
-        const count = await categoriesApi.getTransactionCount(categoryId);
-        if (count > 0) {
-          await categoriesApi.reassignTransactions(categoryId, reassignToCategoryId);
-        }
-        await categoriesApi.delete(categoryId);
+        await categoriesApi.delete(categoryId, reassignToCategoryId);
         toast.success(tc('toasts.deleted'));
         router.push('/categories');
       } catch (err) {
-        toast.error(getErrorMessage(err, tc('toasts.deleteFailed')));
-        logger.error(err);
+        const entries = getRecordInUseEntries(err);
+        if (entries) {
+          setInUse(entries);
+        } else {
+          toast.error(getErrorMessage(err, tc('toasts.deleteFailed')));
+          logger.error(err);
+        }
       } finally {
         setIsDeleting(false);
       }
@@ -601,7 +611,6 @@ function CategoryDetailContent() {
           onEdit={() => openEdit(category)}
           onDelete={() => setIsDeleting(true)}
           categories={categories}
-          onSelectCategory={(id) => router.push(`/categories/${id}`)}
         />
 
         <div className="space-y-6">
@@ -707,7 +716,9 @@ function CategoryDetailContent() {
                   <SubcategoryBreakdownPanel
                     shares={subcategoryShares}
                     currencyCode={currencyStrategy.displayCurrency}
-                    isLoading={false}
+                    isLoading={categoriesStatus === 'loading'}
+                    categoriesFailed={categoriesFailed}
+                    onRetryCategories={() => reloadCategories()}
                     onSelectChild={(id) => router.push(`/categories/${id}`)}
                   />
                 </div>
@@ -726,7 +737,17 @@ function CategoryDetailContent() {
                       goToRegister(accountId ? { accountId } : {})
                     }
                   />
-                  <CategoryScheduledPanel items={upcomingScheduled} isLoading={false} />
+                  <CategoryScheduledPanel
+                    items={upcomingScheduled}
+                    isLoading={
+                      scheduledStatus === 'loading' ||
+                      categoriesStatus === 'loading'
+                    }
+                    schedulesFailed={scheduledStatus === 'failed'}
+                    categoriesFailed={categoriesStatus === 'failed'}
+                    onRetrySchedules={() => reloadScheduled()}
+                    onRetryCategories={() => reloadCategories()}
+                  />
                 </div>
 
                 <div className="grid gap-6 lg:grid-cols-2">
@@ -769,7 +790,7 @@ function CategoryDetailContent() {
                 />
               </TabPanel>
 
-              {hasChildren && (
+              {showSubcategoriesTab && (
                 <TabPanel
                   idPrefix="categoryDetail"
                   tabKey="subcategories"
@@ -777,13 +798,23 @@ function CategoryDetailContent() {
                   keepMounted
                   className="mt-6"
                 >
-                  <CategorySubcategoriesTab
-                    category={category}
-                    categories={categories}
-                    shares={subcategoryShares}
-                    currencyCode={currencyStrategy.displayCurrency}
-                    onSelectChild={(id) => router.push(`/categories/${id}`)}
-                  />
+                  {categoriesFailed ? (
+                    <div role="alert">
+                      <ReportError
+                        inline
+                        message={t('subcategoriesTab.loadFailed')}
+                        onRetry={() => reloadCategories()}
+                      />
+                    </div>
+                  ) : (
+                    <CategorySubcategoriesTab
+                      category={category}
+                      categories={categories}
+                      shares={subcategoryShares}
+                      currencyCode={currencyStrategy.displayCurrency}
+                      onSelectChild={(id) => router.push(`/categories/${id}`)}
+                    />
+                  )}
                 </TabPanel>
               )}
             </div>
@@ -815,6 +846,11 @@ function CategoryDetailContent() {
           categories={categories}
           onConfirm={handleConfirmDelete}
           onCancel={() => setIsDeleting(false)}
+        />
+        <RecordInUseDialog
+          inUse={inUse && { name: category.name, entries: inUse }}
+          hrefFor={(entry) => categoryInUseHref(categoryId, entry)}
+          onClose={() => setInUse(null)}
         />
       </main>
     </PageLayout>

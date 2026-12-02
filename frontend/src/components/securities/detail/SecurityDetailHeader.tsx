@@ -1,9 +1,16 @@
 'use client';
 
+import { Badge } from '@/components/ui/Badge';
+import { useContext } from 'react';
 import { useTranslations } from 'next-intl';
 import { ChevronLeftIcon, ClockIcon, StarIcon } from '@heroicons/react/24/outline';
 import { StarIcon as StarSolidIcon } from '@heroicons/react/24/solid';
 import { Button } from '@/components/ui/Button';
+import { EntitySwitcher } from '@/components/ui/EntitySwitcher';
+import {
+  CollapsingTitleContext,
+  useCollapsingHeaderTitle,
+} from '@/hooks/useCollapsingHeaderTitle';
 import { RefreshPricesButton } from '@/components/investments/RefreshPricesButton';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
@@ -11,7 +18,7 @@ import { useNow } from '@/hooks/useNow';
 import { getMarketState } from '@/lib/market-hours';
 import { gainLossColor, withCurrencyCode } from '@/lib/format';
 import type { Security } from '@/types/investment';
-import { SecuritySwitcher } from './SecuritySwitcher';
+import { useSecuritySwitcher } from './SecuritySwitcher';
 
 /** The latest quote and how far it moved on the day it was quoted. */
 export interface SecurityQuote {
@@ -45,9 +52,8 @@ interface SecurityDetailHeaderProps {
   /** Re-fetch this security's quote from its price provider. */
   onRefreshPrice: () => void;
   isRefreshingPrice: boolean;
-  /** Active securities the caret beside the name can jump to. */
+  /** Securities the caret beside the name can jump to; inactive ones are left out. */
   securities: readonly Security[];
-  onSelectSecurity: (id: string) => void;
 }
 
 /**
@@ -69,10 +75,16 @@ export function SecurityDetailHeader({
   onRefreshPrice,
   isRefreshingPrice,
   securities,
-  onSelectSecurity,
 }: SecurityDetailHeaderProps) {
   const t = useTranslations('securityDetail');
   const ts = useTranslations('securities');
+  const switcher = useSecuritySwitcher(security.id, securities);
+  // Below `xl`, once the name scrolls behind the app header, the header reads
+  // "Securities - <this security>" and carries the same caret.
+  const collapses = useContext(CollapsingTitleContext);
+  const titleRef = useCollapsingHeaderTitle<HTMLHeadingElement>(
+    collapses ? { title: ts('page.title'), context: security.name, switcher } : null,
+  );
   const { formatDate, formatDateTime, formatTimeZoneAbbrev } = useDateFormat();
   const { formatCurrencyPrecise, formatSignedPercent, defaultCurrency } =
     useNumberFormat();
@@ -110,11 +122,11 @@ export function SecurityDetailHeader({
       : undefined;
 
   return (
-    <div className="mb-6">
+    <div className="ui-detail-header ui-invert ui-ink-block mb-6">
       <button
         type="button"
         onClick={onBack}
-        className="mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
+        className="ui-detail-back mb-2 -ml-1 inline-flex items-center gap-1 rounded text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
       >
         <ChevronLeftIcon className="h-4 w-4" aria-hidden="true" />
         {t('backToSecurities')}
@@ -132,24 +144,19 @@ export function SecurityDetailHeader({
                 caret stays beside it either way -- same treatment as the
                 mobile-table identity cells. */}
             <h1
-              className="break-words text-2xl font-bold text-gray-900 lg:truncate dark:text-gray-100"
+              ref={titleRef}
+              className="ui-detail-title break-words text-2xl font-bold text-gray-900 lg:truncate dark:text-gray-100"
               title={security.name}
             >
               {security.name}
             </h1>
             {/* Jump straight to another security instead of going back to the
                 list and picking Details again. */}
-            <SecuritySwitcher
-              currentId={security.id}
-              securities={securities}
-              onSelect={onSelectSecurity}
-            />
+            <EntitySwitcher {...switcher} />
           </div>
 
           {!security.isActive && (
-            <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:bg-gray-700 dark:text-gray-300">
-              {t('header.inactiveBadge')}
-            </span>
+            <Badge>{t('header.inactiveBadge')}</Badge>
           )}
 
           {/* The actions stay inline at every width: there are only a few, and
@@ -193,7 +200,7 @@ export function SecurityDetailHeader({
           {quote ? (
             <>
               <div className="flex flex-wrap items-baseline gap-x-3 lg:justify-end">
-                <span className="text-2xl font-semibold text-gray-900 dark:text-gray-100">
+                <span className="ui-detail-figure text-2xl font-semibold text-gray-900 dark:text-gray-100">
                   {/* The quote is the largest figure on the page and the one a
                       reader anchors on, so it names its currency too when that
                       is not their own. */}
@@ -237,12 +244,9 @@ export function SecurityDetailHeader({
                     : t('header.priceAt', { date: formatDate(quote.priceDate) })}
                 </span>
                 {marketState !== 'unknown' && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium ${
-                      marketState === 'open'
-                        ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
-                        : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
-                    }`}
+                  <Badge
+                    variant={marketState === 'open' ? 'green' : 'gray'}
+                    className="gap-1"
                     title={marketHoursTitle}
                   >
                     <span
@@ -254,7 +258,7 @@ export function SecurityDetailHeader({
                     {marketState === 'open'
                       ? t('header.marketOpen')
                       : t('header.marketClosed')}
-                  </span>
+                  </Badge>
                 )}
               </p>
             </>

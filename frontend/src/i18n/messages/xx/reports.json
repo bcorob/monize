@@ -32,7 +32,7 @@
       "spending-by-category": "[XX-Spending by Category-XX]",
       "spending-by-payee": "[XX-Spending by Payee-XX]",
       "monthly-spending-trend": "[XX-Monthly Spending Trend-XX]",
-      "monthly-category-breakdown": "[XX-Monthly Breakdown-XX]",
+      "monthly-category-breakdown": "[XX-Monthly & Yearly Breakdown-XX]",
       "income-vs-expenses": "[XX-Income vs Expenses-XX]",
       "income-by-source": "[XX-Income by Source-XX]",
       "net-worth": "[XX-Net Worth Over Time-XX]",
@@ -82,7 +82,7 @@
       "spending-by-category": "[XX-See where your money goes with a breakdown of expenses by category over time.-XX]",
       "spending-by-payee": "[XX-Track how much you spend with each merchant or vendor over time.-XX]",
       "monthly-spending-trend": "[XX-View your spending patterns month over month to identify trends.-XX]",
-      "monthly-category-breakdown": "[XX-See expense and income by category broken down month by month, with subtotals, averages, and deviation highlighting.-XX]",
+      "monthly-category-breakdown": "[XX-See expense and income by category broken down month by month or year by year, with subtotals, averages, and deviation highlighting.-XX]",
       "income-vs-expenses": "[XX-Compare your income to expenses and track your savings rate over time.-XX]",
       "income-by-source": "[XX-Break down your income streams to understand where your money comes from.-XX]",
       "net-worth": "[XX-Track your total net worth including all accounts, assets, and liabilities.-XX]",
@@ -157,6 +157,7 @@
     "pdfTitle": "[XX-Account Balances-XX]",
     "colAccount": "[XX-Account-XX]",
     "colBalance": "[XX-Balance-XX]",
+    "colCurrency": "[XX-Currency-XX]",
     "scopeLabel": "[XX-Show-XX]",
     "scopeAll": "[XX-Assets and liabilities-XX]",
     "scopeAssets": "[XX-Assets only-XX]",
@@ -250,6 +251,7 @@
     "finalScore": "[XX-Final Score-XX]",
     "categoryImpact": "[XX-Category Impact-XX]",
     "noCategories": "[XX-No categories to evaluate.-XX]",
+    "nothingBudgeted": "[XX-Nothing was budgeted in this period, so there is no score.-XX]",
     "colCategory": "[XX-Category-XX]",
     "colGroup": "[XX-Group-XX]",
     "colPercentUsed": "[XX-% Used-XX]",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "[XX-No budgets found. Create a budget to see this report.-XX]",
     "noData": "[XX-No trend data available for this budget yet.-XX]",
-    "months6": "[XX-6 Months-XX]",
-    "months12": "[XX-12 Months-XX]",
-    "months24": "[XX-24 Months-XX]",
     "avgBudgeted": "[XX-Avg Budgeted-XX]",
     "avgActual": "[XX-Avg Actual-XX]",
     "avgVariance": "[XX-Avg Variance-XX]",
@@ -324,7 +323,7 @@
     "notAvailable": "[XX-N/A-XX]",
     "monthlyCashFlow": "[XX-Monthly Cash Flow-XX]",
     "inflowsByCategory": "[XX-Inflows by Category-XX]",
-    "outflowsByCategory": "[XX-Outflows by Category-XX]",
+    "outflowsByCategory": "[XX-Spending After Refunds by Category-XX]",
     "noIncome": "[XX-No income in this period-XX]",
     "noExpenses": "[XX-No expenses in this period-XX]",
     "seriesInflows": "[XX-Inflows-XX]",
@@ -354,6 +353,7 @@
     "notIncome": "[XX-Not income-XX]",
     "noNetTagged": "[XX-No net tagged inflow for this value in this period.-XX]",
     "monthlySummaryTitle": "[XX-Balance by month, including tagged transfers: {value}-XX]",
+    "yearlySummaryTitle": "[XX-Balance by year, including tagged transfers: {value}-XX]",
     "fundsExpenses": "[XX-Expenses-XX]",
     "fundsPartialNote": "[XX-Some amounts could not be converted (no exchange rate for {currencies}), so Balance is a subtotal and Balance % is not shown.-XX]",
     "fundsPartialNoteGeneric": "[XX-Some amounts could not be included, so Balance is a subtotal and Balance % is not shown.-XX]",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "[XX-No budgets found. Create a budget to see category performance.-XX]",
     "noData": "[XX-No category data available yet.-XX]",
-    "months3": "[XX-3 Months-XX]",
-    "months6": "[XX-6 Months-XX]",
-    "months12": "[XX-12 Months-XX]",
     "colCategory": "[XX-Category-XX]",
     "colAvgBudget": "[XX-Avg Budget-XX]",
     "colAvgActual": "[XX-Avg Actual-XX]",
@@ -445,6 +442,9 @@
     "labelEndDate": "[XX-End Date-XX]",
     "labelMetric": "[XX-Metric-XX]",
     "labelDirection": "[XX-Direction-XX]",
+    "labelCategoryType": "[XX-Category Type-XX]",
+    "labelTransferMeasure": "[XX-Transfer Measure-XX]",
+    "transferMeasureBudgetVariance": "[XX-A transfer measure cannot be combined with a budget variance-XX]",
     "checkboxTransfers": "[XX-Include transfers-XX]",
     "checkboxFavourites": "[XX-Add to favourites-XX]",
     "sortByPlaceholder": "[XX-Default-XX]",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "[XX-Brief description of what this report shows-XX]"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "[XX-Slice sizes use absolute values. The total keeps the signs of the amounts.-XX]",
     "notFound": "[XX-Report not found-XX]",
     "labelTimeframe": "[XX-Timeframe-XX]",
     "useSavedTimeframe": "[XX-Use saved timeframe-XX]",
@@ -468,8 +469,13 @@
       "netAmount": "[XX-Net amount-XX]",
       "netCashMovement": "[XX-Net cash movement-XX]",
       "unsignedTotal": "[XX-Total of unsigned category amounts-XX]",
-      "unsignedAverage": "[XX-Average of unsigned category amounts-XX]"
+      "unsignedAverage": "[XX-Average of unsigned category amounts-XX]",
+      "transfersOutgoing": "[XX-Outgoing transfers-XX]",
+      "transfersIncoming": "[XX-Incoming transfers-XX]",
+      "transfersNet": "[XX-Net transfers-XX]"
     },
+    "unknownKnownPart": "[XX-Unknown ({amount} known)-XX]",
+    "partialRow": "[XX-(partial: a rate is missing)-XX]",
     "truncatedNotice": "[XX-This report reached the row limit and shows only the oldest rows, so its figures are partial. Narrow the timeframe or the filters to see all of them.-XX]",
     "toasts": {
       "loadFailed": "[XX-Failed to load report-XX]",
@@ -704,10 +710,8 @@
     "pdfTitle": "[XX-Health Score History-XX]",
     "noBudgets": "[XX-No budgets found. Create a budget to see your health score history.-XX]",
     "noHistory": "[XX-No health score history available yet.-XX]",
-    "months6": "[XX-6 Months-XX]",
-    "months12": "[XX-12 Months-XX]",
-    "months24": "[XX-24 Months-XX]",
     "currentScore": "[XX-Current Score-XX]",
+    "latestScore": "[XX-Last Score in Period-XX]",
     "average": "[XX-Average-XX]",
     "best": "[XX-Best-XX]",
     "worst": "[XX-Worst-XX]",
@@ -1203,6 +1207,7 @@
     "category": "[XX-Category-XX]",
     "total": "[XX-Total-XX]",
     "avgPerMonth": "[XX-Avg/month-XX]",
+    "avgPerYear": "[XX-Avg/year-XX]",
     "otherExpenses": "[XX-Other expenses-XX]",
     "otherIncome": "[XX-Other income-XX]",
     "income": "[XX-Income-XX]",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "[XX-Total transfers-XX]",
     "transferFrom": "[XX-From-XX]",
     "transferTo": "[XX-To-XX]",
+    "transferCategoryOut": "[XX-{name}, outgoing-XX]",
+    "transferCategoryIn": "[XX-{name}, incoming-XX]",
     "overallTotal": "[XX-Overall total-XX]",
     "includeCurrentMonth": "[XX-Include current month-XX]",
+    "includeCurrentYear": "[XX-Include current year-XX]",
+    "periodLabel": "[XX-Columns-XX]",
+    "periodMonthly": "[XX-Monthly-XX]",
+    "periodYearly": "[XX-Yearly-XX]",
+    "rangeAll": "[XX-All-XX]",
     "summaryOnly": "[XX-Summary only-XX]",
     "csvParentColumn": "[XX-Parent category-XX]"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "[XX-What your investments earned: the change in what the securities are worth, with purchases, sales, deposits, withdrawals and uninvested cash taken out, and dividends and interest counted in.-XX]",
     "investmentReturnTooltip": "[XX-A time-weighted return on the securities alone. Money paid in or taken out on a day does not move it, and uninvested cash is in neither the result nor what it is measured against.-XX]",
     "incompleteTooltip": "[XX-Some days in this window are missing a price, an exchange rate or a cash balance, so the figures that depend on every day are not shown.-XX]",
+    "pointIncomplete": "[XX-This point is missing a price or an exchange rate, so this figure cannot be worked out. Incomplete data in the selected period, below the chart, names what is missing.-XX]",
     "measuredFromClose": "[XX-Since the close of trading on {date}-XX]",
     "notAvailable": "[XX-N/A-XX]",
     "intradayUnavailableTitle": "[XX-Intraday view unavailable for this account mix-XX]",
@@ -1447,12 +1460,10 @@
     "targetLabel": "[XX-Target:-XX]",
     "targetPrefix": "[XX-Target {rate}%-XX]",
     "currentRate": "[XX-Current Rate-XX]",
+    "latestRate": "[XX-Last Rate in Period-XX]",
     "averageRate": "[XX-Average Rate-XX]",
     "targetRate": "[XX-Target Rate-XX]",
     "totalSaved": "[XX-Total Saved-XX]",
-    "months6": "[XX-6 Months-XX]",
-    "months12": "[XX-12 Months-XX]",
-    "months24": "[XX-24 Months-XX]",
     "monthlyBreakdown": "[XX-Monthly Breakdown-XX]",
     "tooltipIncome": "[XX-Income: {amount}-XX]",
     "tooltipExpenses": "[XX-Expenses: {amount}-XX]",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "[XX-Avg Weekday Txn-XX]"
   },
   "yearOverYear": {
-    "compareLabel": "[XX-Compare:-XX]",
-    "years2": "[XX-2 Years-XX]",
-    "years3": "[XX-3 Years-XX]",
-    "years4": "[XX-4 Years-XX]",
-    "years5": "[XX-5 Years-XX]",
     "income": "[XX-Income-XX]",
     "expenses": "[XX-Expenses-XX]",
     "savings": "[XX-Savings-XX]",
@@ -1960,7 +1966,21 @@
       "AVERAGE": "[XX-Average Amount-XX]",
       "BUDGET_VARIANCE": "[XX-Budget Variance-XX]"
     },
+    "transferMeasure": {
+      "NONE": "[XX-None (income and expenses)-XX]",
+      "OUTGOING": "[XX-Outgoing transfers-XX]",
+      "INCOMING": "[XX-Incoming transfers-XX]",
+      "NET": "[XX-Net transfers-XX]"
+    },
+    "categoryType": {
+      "ALL": "[XX-All-XX]",
+      "INCOME": "[XX-Income-XX]",
+      "EXPENSE": "[XX-Expense-XX]",
+      "UNCATEGORIZED": "[XX-Uncategorized-XX]"
+    },
     "direction": {
+      "INCOMING": "[XX-Incoming-XX]",
+      "OUTGOING": "[XX-Outgoing-XX]",
       "INCOME_ONLY": "[XX-Income Only-XX]",
       "EXPENSES_ONLY": "[XX-Expenses Only-XX]",
       "BOTH": "[XX-Both-XX]"
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "[XX-No price for {symbols}: refresh or add a price on the security's page.-XX]",
     "weightingNoRate": "[XX-No exchange rate for {pairs}: add one on the Currencies page.-XX]"
   },
+  "provisionalData": {
+    "notice": "[XX-Includes estimated amounts: {count, plural, one {# amount in these figures is an estimate} other {# amounts in these figures are estimates}} Monize made at the historical exchange rate for the other side of a cross-currency transfer, until that account's own file is imported or the amount is confirmed. Search transactions for is:provisional to list them.-XX]"
+  },
   "sankey": {
     "help": "[XX-Money that came in flows through the middle into what it was spent on, what was saved or invested, and what paid down debt. By default the report covers your open chequing, savings, cash, credit card and line of credit accounts, and a transfer between two of them is not shown. Leave a savings account out of the account filter to see what you moved into it. A credit card payment is never a debt payment: the purchases it settles are already counted as expenses.-XX]",
     "depthLabel": "[XX-Detail-XX]",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "[XX-Transfers out-XX]",
     "unknown": "[XX-Unknown-XX]",
     "knownPartOnly": "[XX-Only the part that could be converted is drawn.-XX]",
+    "roundingNote": "[XX-Each side's total is rounded once and shared out between its flows, so the diagram adds up exactly. A category here can therefore differ by one cent, or the smallest unit of your currency, from the same category in Spending by Category or Income by Source, which round each category on its own.-XX]",
+    "expenseRefund": "[XX-{category} (expense refund)-XX]",
     "netRefund": "[XX-Net refund: this subcategory took in more than it spent.-XX]",
     "excludedCount": "[XX-{count, plural, one {# amount could not be converted and is left out of the figures above.} other {# amounts could not be converted and are left out of the figures above.}}-XX]",
     "noData": "[XX-No income, spending or transfers in this period-XX]",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "[XX-Generated: {timestamp}-XX]"
+  },
+  "statement": {
+    "item": "[XX-Item-XX]",
+    "amount": "[XX-Amount-XX]",
+    "share": "[XX-Share-XX]"
   }
 }

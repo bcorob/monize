@@ -35,12 +35,6 @@
   "more": "Más",
   "loggedOut": "Sesión cerrada correctamente",
   "logoutNotConfirmed": "Sesión cerrada solo en este dispositivo — el servidor no lo confirmó. Consulta el aviso en la pantalla de inicio de sesión.",
-  "search": {
-    "placeholder": "Buscar transacciones...",
-    "label": "Buscar transacciones",
-    "open": "Abrir búsqueda",
-    "submit": "Buscar"
-  },
   "backups": "Copias de seguridad",
   "sharedExpenses": "Gastos compartidos",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Todas las transacciones de {name}",
     "searchTransactions": "Buscar transacciones de \"{query}\"",
     "searchHelp": "Buscar ayuda",
-    "keyboardShortcuts": "Atajos de teclado"
-  }
+    "keyboardShortcuts": "Atajos de teclado",
+    "quickAdd": {
+      "amount": "Añadir rápido: {amount}",
+      "payee": "Añadir rápido: {amount} {payee}",
+      "category": "Añadir rápido: {amount} {category}",
+      "payeeCategory": "Añadir rápido: {amount} {payee}, {category}",
+      "transfer": "Añadir rápido: {amount} de {from} a {to}"
+    },
+    "trigger": "Buscar o ir a"
+  },
+  "quickAdd": "Añadir rápido",
+  "accountButton": "{name}, ajustes"
 }

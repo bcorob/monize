@@ -15,6 +15,7 @@ import { SecuritySection } from '@/components/settings/SecuritySection';
 import { DangerZoneSection } from '@/components/settings/DangerZoneSection';
 import { BackupRestoreSection } from '@/components/settings/BackupRestoreSection';
 import { ApiAccessSection } from '@/components/settings/ApiAccessSection';
+import { ConnectedAppsSection } from '@/components/settings/ConnectedAppsSection';
 import { PayeeLookupSection } from '@/components/settings/payee-lookup/PayeeLookupSection';
 import { HelpSection } from '@/components/settings/HelpSection';
 import { AboutSection } from '@/components/settings/AboutSection';
@@ -100,7 +101,7 @@ function DelegateSecurityView() {
     return (
       <PageLayout>
         <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-          <PageHeader title={t('title')} help="settings" />
+          <PageHeader title={t('title')} help="settings" floatingBar={false} />
           <p className="text-sm text-gray-600 dark:text-gray-300">
             {t('delegateSecurityError')}
           </p>
@@ -119,7 +120,7 @@ function DelegateSecurityView() {
   return (
     <PageLayout>
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-        <PageHeader title={t('title')} help="settings" />
+        <PageHeader title={t('title')} help="settings" floatingBar={false} />
         <div id="security">
           <SecuritySection
             user={user}
@@ -244,7 +245,8 @@ function OwnerSettingsView() {
   return (
     <PageLayout>
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-12 pt-6 pb-8">
-        <PageHeader title={t('title')} help='settings' />
+        {/* The section nav is this page's sticky chrome; a pinned bar would cover it. */}
+        <PageHeader title={t('title')} help='settings' floatingBar={false} />
 
         {isDemoMode && (
           <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg p-6 mb-6">
@@ -281,7 +283,7 @@ function OwnerSettingsView() {
           </aside>
 
           {/* Content column */}
-          <div className="flex-1 min-w-0">
+          <div className="ui-settings-main flex-1 min-w-0">
             {user && !isDemoMode && (
               <div id="profile" className="scroll-mt-32 lg:scroll-mt-22">
                 <ProfileSection
@@ -324,10 +326,16 @@ function OwnerSettingsView() {
             )}
 
             {!isDemoMode && (
+              <div id="connected-apps" className="scroll-mt-32 lg:scroll-mt-22">
+                <ConnectedAppsSection />
+              </div>
+            )}
+
+            {!isDemoMode && (
               <div id="shared-access" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/shared-access"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('sharedAccessCard.title')}
@@ -343,7 +351,7 @@ function OwnerSettingsView() {
               <div id="emergency-access" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/emergency-access"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('emergencyAccessCard.title')}
@@ -365,7 +373,7 @@ function OwnerSettingsView() {
               <div id="ai-settings" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/ai"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('aiSettingsCard.title')}
@@ -381,7 +389,7 @@ function OwnerSettingsView() {
               <div id="bank-sync" className="scroll-mt-32 lg:scroll-mt-22">
                 <Link
                   href="/settings/bank-sync"
-                  className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                  className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
                 >
                   <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                     {t('bankSyncCard.title')}
@@ -428,7 +436,7 @@ function OwnerSettingsView() {
             <div id="tours" className="scroll-mt-32 lg:scroll-mt-22">
               <Link
                 href="/settings/tours"
-                className="block bg-white dark:bg-gray-800 shadow dark:shadow-gray-700/50 rounded-lg p-6 mb-6 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                className={`${CARD_CLASS} block p-6 mb-6 ${HOVER_ROW_ON_CARD}`}
               >
                 <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
                   {t('toursCard.title')}

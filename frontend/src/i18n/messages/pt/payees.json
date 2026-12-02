@@ -37,7 +37,8 @@
       "withoutCategory": "Sem Categoria"
     },
     "applyDefaultCategories": "Aplicar categorias predefinidas",
-    "lookupSettings": "Definições de pesquisa de beneficiários"
+    "lookupSettings": "Definições de pesquisa de beneficiários",
+    "eyebrow": "Índice de beneficiários"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "Beneficiário eliminado com sucesso",
       "deleteFailed": "Falha ao eliminar beneficiário"
+    },
+    "inUse": {
+      "mergeHint": "Para manter estes itens, una este beneficiário a outro. A união move todos os itens para o beneficiário que escolher.",
+      "mergeInstead": "Unir em vez disso"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "Adicionar \"{name}\" como alias no beneficiário destino",
     "willLabel": "Isto irá:",
     "willMoveTransactions": "Mover todas as transações de \"{source}\" para \"{target}\"",
+    "willRepointRules": "{count, plural, one {Alterar # regra que usa \"{source}\" para usar \"{target}\"} other {Alterar # regras que usam \"{source}\" para usar \"{target}\"}}",
+    "willRepointReports": "{count, plural, one {Alterar # relatório personalizado que filtra por \"{source}\" para filtrar por \"{target}\"} other {Alterar # relatórios personalizados que filtram por \"{source}\" para filtrarem por \"{target}\"}}",
     "willAddAlias": "Adicionar \"{source}\" como alias para que futuras importações sejam associadas automaticamente",
     "willDelete": "Eliminar o beneficiário \"{source}\"",
     "merging": "A unir...",

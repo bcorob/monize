@@ -4,7 +4,8 @@
     "subtitle": "Compila automaticamente tag, categorie e beneficiari quando una transazione viene creata o importata",
     "createButton": "Crea regola",
     "loading": "Caricamento delle regole...",
-    "totalCount": "{count, plural, one {# regola} other {# regole}}"
+    "totalCount": "{count, plural, one {# regola} other {# regole}}",
+    "eyebrow": "Automazione"
   },
   "empty": {
     "title": "Ancora nessuna regola",
@@ -232,6 +233,7 @@
       "directionFrom": "Entrata: il denaro arriva da un altro conto",
       "clearCategory": "Rimuovi la categoria",
       "clearCategoryHelp": "Un trasferimento non ha categoria. Disattiva per mantenere la categoria che la transazione ha già.",
+      "convertCategory": "Categoria del trasferimento (facoltativa)",
       "splitPayee": "Beneficiario della transazione (facoltativo)",
       "splitHint": "Ogni parte prende il proprio importo da una cattura nei criteri sopra, oppure prende il resto. Le parti devono sommare l'importo della transazione, altrimenti la regola la lascia invariata.",
       "splitNoCaptures": "Nessuna cattura è ancora definita. Inserisci un nome tra parentesi graffe in un criterio sopra, ad esempio PRINCIPAL: {example}, per usarlo qui come importo.",
@@ -277,7 +279,8 @@
         "interestCategory": "Categoria interessi (facoltativa)",
         "interestCategoryPlaceholder": "La categoria interessi propria del prestito",
         "autoPostTitle": "Il pagamento programmato del prestito si registra da solo",
-        "autoPostBody": "La registrazione automatica è attiva per il pagamento programmato di questo prestito, quindi esso e l'addebito bancario che questa regola salda pagherebbero entrambi la stessa rata. Disattiva la registrazione automatica del pagamento programmato."
+        "autoPostBody": "La registrazione automatica è attiva per il pagamento programmato di questo prestito, quindi esso e l'addebito bancario che questa regola salda pagherebbero entrambi la stessa rata. Disattiva la registrazione automatica del pagamento programmato.",
+        "autoPostBodyOccurrence": "Una rata imminente del pagamento programmato di questo prestito è impostata per registrarsi da sola, quindi essa e l'addebito bancario che questa regola salda potrebbero pagarla entrambi. Disattiva la registrazione automatica di quella rata in Modifica occorrenza."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "è riconciliata e bloccata",
-      "transfer_leg_category": "è un trasferimento, che non ha categoria",
+      "transfer_category_on_category_row": "non è un trasferimento, e una categoria di trasferimento può essere usata solo su un trasferimento",
       "split_category": "è suddivisa, quindi la categoria appartiene alle suddivisioni",
       "cross_owner_transfer_payee": "è un trasferimento verso un altro proprietario, il cui beneficiario questa regola non può modificare",
       "empty_render": "il testo di un'azione è risultato vuoto per essa",

@@ -180,7 +180,8 @@
       "saved": "Đã lưu sở thích",
       "saveFailed": "Không thể lưu sở thích",
       "themeSaveFailed": "Không thể lưu giao diện",
-      "colorThemeSaveFailed": "Không thể lưu giao diện màu sắc"
+      "colorThemeSaveFailed": "Không thể lưu giao diện màu sắc",
+      "uiStyleSaveFailed": "Không thể lưu kiểu giao diện"
     },
     "browserLocale": "Sử dụng ngôn ngữ trình duyệt (tự động phát hiện)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Sáng",
       "dark": "Tối"
     },
+    "uiStyleLabel": "Kiểu giao diện",
+    "uiStyleHint": "Thay đổi kiểu chữ, hình dạng và kiểu bảng. Dùng được với mọi giao diện màu.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Tiêu chuẩn",
+        "description": "Diện mạo quen thuộc của Monize."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Lấy cảm hứng từ sổ cái: tiêu đề có chân, bảng kẻ dòng, góc vuông."
+      },
+      "pebble": {
+        "name": "Sỏi",
+        "description": "Chữ đậm, khối màu bo tròn và nút điều khiển hình viên thuốc."
+      }
+    },
     "colorThemeLabel": "Giao diện màu sắc",
     "colorThemeHint": "Bản xem trước sử dụng chế độ sáng hoặc tối hiện tại của bạn.",
+    "colorThemeStyleHint": "Đang hiển thị các giao diện màu được thiết kế cho kiểu {style}.",
     "colorThemeOptions": {
       "default": "Mặc định",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Sổ cái",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Độ tương phản cao",
       "colorblind": "An toàn cho người mù màu"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Chọn tối đa ba tab cho thanh ở cuối điện thoại hoặc máy tính bảng. Nút thêm và Thêm luôn hiển thị.",
       "slotLabel": "Tab {number}",
-      "none": "Không có"
+      "none": "Không có",
+      "addOpensLabel": "Nút + mở",
+      "addOpensOptions": {
+        "quickAdd": "Thêm nhanh",
+        "fullForm": "Biểu mẫu Giao dịch mới"
+      },
+      "addOpensHelp": "Áp dụng ở nơi nút + bắt đầu một giao dịch mới: trên trang Giao dịch và trên trang không có mục riêng nào để thêm. Thêm nhanh có nút Biểu mẫu đầy đủ cho phần còn lại."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Báo cáo tùy chỉnh, thẻ và ánh xạ nhập",
         "actionHistory": "Lịch sử thao tác (hoàn tác/làm lại)",
         "rules": "Tất cả quy tắc giao dịch",
-        "institutions": "Các tổ chức tài chính"
+        "institutions": "Các tổ chức tài chính",
+        "deletedTransactions": "Nhật ký giao dịch đã xóa"
       },
       "optionalHeading": "Tùy chọn cũng xóa:",
       "accountsOption": "Tài khoản",
+      "accountsOptionDetail": "Cũng xóa các báo cáo đầu tư và kịch bản Monte Carlo có chỉ định một tài khoản.",
       "categoriesOption": "Danh mục",
       "payeesOption": "Người nhận",
       "currencyPreferencesOption": "Tùy chọn tiền tệ",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Không bao giờ"
+    }
+  },
+  "connectedApps": {
+    "heading": "Ứng dụng đã kết nối",
+    "description": "Các ứng dụng bạn đã cho phép truy cập vào tài khoản Monize từ màn hình đồng ý, chẳng hạn trợ lý AI kết nối qua MCP. Mỗi dòng bắt đầu bằng nơi các ủy quyền của ứng dụng được gửi đến, vì tên của một ứng dụng là tên do chính nó chọn. Hãy thu hồi mọi ứng dụng bạn không nhận ra.",
+    "emptyTitle": "Chưa có ứng dụng nào được kết nối",
+    "emptyDescription": "Khi bạn cho phép một ứng dụng trên màn hình đồng ý của Monize, ứng dụng đó sẽ xuất hiện ở đây.",
+    "loadError": "Không thể tải các ứng dụng đã kết nối, nên danh sách này có thể chưa đầy đủ.",
+    "retryButton": "Thử lại",
+    "callsItself": "Tự gọi mình là “{name}”",
+    "destinationUnknown": "Không rõ đích đến",
+    "registrationExpired": "Đăng ký đã hết hạn; ứng dụng sẽ đăng ký lại khi kết nối lại",
+    "scopes": {
+      "read": "Đọc",
+      "write": "Ghi"
+    },
+    "connectedOn": "Đã kết nối {date}",
+    "lastUsed": "Dùng lần cuối {time}",
+    "notUsedYet": "Chưa được sử dụng",
+    "expiresOn": "Quyền truy cập kết thúc vào {date}",
+    "separator": " · ",
+    "revokeButton": "Thu hồi",
+    "revokeAriaLabel": "Thu hồi {name}",
+    "revokeModal": {
+      "title": "Thu hồi ứng dụng này?",
+      "message": "“{name}” mất quyền truy cập vào tài khoản Monize của bạn ngay lập tức. Để dùng lại, hãy kết nối lại từ ứng dụng.",
+      "confirmLabel": "Thu hồi",
+      "revoking": "Đang thu hồi..."
+    },
+    "toasts": {
+      "loadFailed": "Không thể tải các ứng dụng đã kết nối",
+      "revoked": "Đã thu hồi ứng dụng",
+      "revokeFailed": "Không thể thu hồi ứng dụng"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Bút toán cá nhân cho chi tiêu chung",
         "sharedLedgerLinks": "Giao dịch cá nhân được liên kết",
         "budgetBuckets": "Hũ ngân sách",
-        "budgetPeriodBuckets": "Hũ kỳ ngân sách"
+        "budgetPeriodBuckets": "Hũ kỳ ngân sách",
+        "investmentTransactionCharges": "Phí và thuế đầu tư",
+        "deletedTransactions": "Giao dịch đã xóa"
+      },
+      "delegationRowsLost": "Số mục truy cập chia sẻ không thể khôi phục: {count}. Đó là quyền được cấp, hoặc mục yêu thích hay mục loại trừ khỏi giá trị ròng mà người dùng khác đặt cho một trong các tài khoản của bạn. Tài khoản không có trong bản sao lưu, hoặc việc chia sẻ đã bị gỡ. Hãy chia sẻ lại tài khoản với người dùng đó.",
+      "delegationRowsKept": "Số mục truy cập chia sẻ được giữ lại: {count}. Những người bạn chia sẻ tài khoản vẫn giữ quyền truy cập, mục yêu thích và mục loại trừ khỏi giá trị ròng trên các tài khoản đã khôi phục.",
+      "severedReferences": "Một số dòng trỏ tới dữ liệu không có trong bản sao lưu. Chúng được khôi phục mà không có liên kết đó:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Số khoản chuyển từ hoặc đến người dùng khác bị mất giao dịch đối ứng: {count}. Phía người dùng khác không có trong bản sao lưu của bạn.",
+        "accounts_institution_id": "Số tài khoản bị mất tổ chức: {count}. Bản sao lưu không chứa tổ chức đó. Hãy chọn lại tổ chức trên tài khoản.",
+        "budget_categories_bucket_id": "Số danh mục ngân sách bị mất nhóm: {count}. Chúng được tính là chưa gán.",
+        "other": "Số dòng bị mất một liên kết ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Truy cập chia sẻ",
     "emergencyAccess": "Truy cập khẩn cấp",
     "apiAccess": "Truy cập API",
+    "connectedApps": "Ứng dụng đã kết nối",
     "aiSettings": "Cài đặt AI",
     "emailReceipts": "Hóa đơn qua email",
     "backupRestore": "Sao lưu & Khôi phục",

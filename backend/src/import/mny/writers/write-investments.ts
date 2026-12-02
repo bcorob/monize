@@ -1,3 +1,5 @@
+import { writeLegacyCommissionLines } from "../../../securities/investment-charge-lines";
+import { fitMnyCategory, type MnyCategoryInput } from "./fit-mny-category";
 import { randomUUID } from "node:crypto";
 import { BondProgramCache } from "../../../bonds/bond-series-resolver";
 import {
@@ -10,7 +12,7 @@ import { Security } from "../../../securities/entities/security.entity";
 import { assertSecurityCurrencyIsFiatIn } from "../../../securities/security-currency-kind.util";
 import { InvestmentTransaction } from "../../../securities/entities/investment-transaction.entity";
 import { Transaction } from "../../../transactions/entities/transaction.entity";
-import { roundMoney } from "../../../common/round.util";
+import { FIAT_MONEY_DECIMALS, roundMoney } from "../../../common/round.util";
 import { formatInvestmentCashPayeeName } from "../../../securities/investment-cash-payee.util";
 import {
   MappedInvestmentTransaction,
@@ -95,8 +97,9 @@ export async function writeSecurities(
       symbol: security.symbol,
       name: security.name,
       // Money's `sct` codes are not stable across releases, so the type is
-      // left for the user rather than guessed (design 6.3).
-      securityType: null,
+      // left for the user rather than guessed (design 6.3). A source whose
+      // format does name the type (KMyMoney) supplies it.
+      securityType: security.securityType ?? null,
       exchange: null,
       currencyCode: security.currencyCode,
       isActive: true,
@@ -127,7 +130,7 @@ function resolveReference(
   return written === undefined || written.has(id) ? id : null;
 }
 
-export interface WriteInvestmentsInput {
+export interface WriteInvestmentsInput extends MnyCategoryInput {
   readonly transactions: readonly MappedInvestmentTransaction[];
   /** Import-local account key -> Monize account id. */
   readonly accountIdByKey: ReadonlyMap<string, string>;
@@ -155,6 +158,8 @@ export interface WriteInvestmentsInput {
    */
   readonly tagIdByHandle: ReadonlyMap<number, string>;
   readonly onProgress?: (processed: number, total: number) => Promise<void>;
+  /** Currency code -> the places a cash leg is written at; absent: four (Money). */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
 }
 
 export interface WrittenInvestments {
@@ -304,7 +309,11 @@ export async function writeInvestments(
           userId,
           accountId: cashAccountId,
           transactionDate: transaction.transactionDate,
-          amount: roundMoney(transaction.cashAmount),
+          amount: roundMoney(
+            transaction.cashAmount,
+            input.moneyPlaces?.get(transaction.currencyCode) ??
+              FIAT_MONEY_DECIMALS,
+          ),
           currencyCode: transaction.currencyCode,
           exchangeRate: 1,
           status: transaction.status,
@@ -314,11 +323,12 @@ export async function writeInvestments(
           // is an unlinked name, exactly as the native and QIF paths write it.
           payeeId: hasMoneyPayee ? moneyPayeeId : null,
           payeeName: hasMoneyPayee ? moneyPayeeName : activityPayeeName,
-          categoryId:
-            transaction.categoryHandle === null
-              ? null
-              : (input.categoryIdByHandle.get(transaction.categoryHandle) ??
-                null),
+          // An ordinary cash row: a category row (INV-CATEGORY-001).
+          categoryId: fitMnyCategory(
+            input,
+            transaction.categoryHandle,
+            "category",
+          ),
           description,
           isSplit: false,
           isTransfer: false,
@@ -388,6 +398,17 @@ export async function writeInvestments(
       tagLinksApplied += await writeTransactionTagLinks(manager, cashTagLinks);
     }
     await investmentRepo.insert(investmentRows);
+    // A file states one commission per row: it becomes the row's one FEE line,
+    // so the commission is the sum of the row's lines (INV-CHARGE-001).
+    await writeLegacyCommissionLines(
+      manager,
+      userId,
+      investmentRows.map((row) => ({
+        id: row.id as string,
+        action: row.action as string,
+        commission: row.commission as number | null,
+      })),
+    );
 
     processed += investmentRows.length;
     await input.onProgress?.(processed, writable.length);

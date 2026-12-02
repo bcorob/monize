@@ -127,8 +127,12 @@
       "deletedTransaction": "[XX-Deleted transaction {payee} {amount}-XX]",
       "convertedToTransfer": "[XX-Converted transaction {payee} {amount} to a transfer-XX]",
       "convertedToTransaction": "[XX-Converted transfer {payee} {amount} to a transaction-XX]",
+      "confirmedTransactionAmount": "[XX-Confirmed the estimated amount of {payee} {amount}-XX]",
       "bulkUpdatedTransactions": "[XX-Bulk updated {count, plural, one {# transaction} other {# transactions}}-XX]",
       "createdTransfer": "[XX-Created transfer {amount} from {from} to {to}-XX]",
+      "editedTransfer": "[XX-Edited a transfer-XX]",
+      "changedTransferStatus": "[XX-Changed the status of a transfer-XX]",
+      "deletedTransfer": "[XX-Deleted a transfer-XX]",
       "createdInvestmentTransaction": "[XX-Created {action} transaction-XX]",
       "updatedInvestmentTransaction": "[XX-Updated {action} transaction-XX]",
       "deletedInvestmentTransaction": "[XX-Deleted {action} transaction-XX]",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "[XX-Ran rule \"{name}\" on {count, plural, one {# transaction} other {# transactions}}-XX]"
     },
     "undonePrefix": "[XX-Undone: {description}-XX]",
-    "redonePrefix": "[XX-Redone: {description}-XX]"
+    "redonePrefix": "[XX-Redone: {description}-XX]",
+    "deletedTransactionsLink": "[XX-Deleted Transactions-XX]"
   },
   "pageHeader": {
     "helpAriaLabel": "[XX-Help for this page-XX]",
-    "helpTooltip": "[XX-Help for this page-XX]"
+    "helpTooltip": "[XX-Help for this page-XX]",
+    "collapsedTitleWithContext": "[XX-{title} – {context}-XX]"
   },
   "bootSplash": {
     "loading": "[XX-Loading Monize-XX]",

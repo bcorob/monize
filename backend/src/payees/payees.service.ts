@@ -7,12 +7,18 @@ import {
 } from "@nestjs/common";
 import { isEmail } from "class-validator";
 import { tr } from "../i18n/translate";
-import { DataSource, Like, In, Not, IsNull } from "typeorm";
+import { DataSource, In, Not, IsNull } from "typeorm";
 import { Payee } from "./entities/payee.entity";
 import { PayeeAlias } from "./entities/payee-alias.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Category } from "../categories/entities/category.entity";
+import {
+  assertCategoryTakesCategoryRow,
+  transferCategoryRefusal,
+} from "../categories/category-fit";
+import { categoryIdForCategoryRow } from "../categories/category-row-gate";
+import { isTransferCategory } from "../categories/category-type.util";
 import {
   loadQualifiedCategoryNames,
   qualifiedNamesById,
@@ -25,8 +31,19 @@ import { MergePayeeDto } from "./dto/merge-payee.dto";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { toCountMap } from "../common/count-map.util";
 import { matchesAliasPattern } from "./alias-match.util";
+import { aliasesConflict } from "./alias-overlap.util";
 import { insertPayeeAliasIgnoringDuplicate } from "./insert-payee-alias.util";
-import { reassignPayeeReferences } from "./payee-references";
+import {
+  recordInUseException,
+  recordInUseSummary,
+  RecordInUseEntry,
+} from "../common/helpers/record-in-use";
+import {
+  countPayeeUsage,
+  findPayeeReferences,
+  reassignPayeeReferences,
+} from "./payee-references";
+import { countPayeeJsonReferences } from "./payee-json-references";
 import {
   applyPayeeCategoryToAll,
   backfillPayeeCategory,
@@ -49,6 +66,10 @@ import { ContactLookupOutcome } from "./lookup/payee-contact-lookup.types";
 import { buildLookupContext } from "./lookup/lookup-context";
 import { PayeeContactEnrichmentService } from "./lookup/payee-contact-enrichment.service";
 import { ContactLookupSource } from "./lookup/payee-contact-lookup.types";
+import {
+  searchIncludes,
+  searchStartsWith,
+} from "../common/helpers/search-match";
 
 /**
  * What a preview established about a contact lookup, carried to the commit
@@ -141,11 +162,20 @@ export interface DeletePayeePreview {
   name: string;
 }
 
-function escapeLikeWildcards(value: string): string {
-  // Escape backslash first, then the LIKE wildcards. Escaping only the
-  // wildcards would leave backslashes unescaped, letting an attacker submit
-  // '\%' and neutralise the escaping (CWE-20).
-  return value.replace(/\\/g, "\\\\").replace(/[%_]/g, "\\$&");
+/** Refuse (409) while any row outside the payee's own aliases still uses it. */
+function refuseWhileReferenced(
+  name: string,
+  references: RecordInUseEntry[],
+): void {
+  if (references.length === 0) return;
+  throw recordInUseException(
+    tr(
+      "errors.payees.inUse",
+      `Payee "${name}" cannot be deleted: it is still used by ${recordInUseSummary(references)}. Merge it into another payee instead, or remove these first.`,
+      { name, summary: recordInUseSummary(references) },
+    ),
+    references,
+  );
 }
 
 /**
@@ -321,6 +351,14 @@ export class PayeesService {
         );
       }
 
+      // A Transfer category goes only on a transfer, and a payee's default is
+      // copied onto ordinary rows (INV-CATEGORY-001).
+      await assertCategoryTakesCategoryRow(
+        m,
+        userId,
+        createPayeeDto.defaultCategoryId,
+      );
+
       const payee = repo.create({
         ...createPayeeDto,
         website,
@@ -479,6 +517,7 @@ export class PayeesService {
             tr("errors.transactions.categoryNotFound", "Category not found"),
           );
         }
+        if (isTransferCategory(cat)) throw transferCategoryRefusal(cat.name);
         // Qualified: this name goes on a confirmation card the user approves,
         // and "Cell Phone" alone does not say which "Cell Phone" they are
         // about to file every future transaction under.
@@ -510,10 +549,16 @@ export class PayeesService {
     const match = await withScopedDb(this.dataSource, async (m) => {
       const categories = await m.getRepository(Category).find({
         where: { userId },
-        select: ["id", "name", "parentId"],
+        select: ["id", "name", "parentId", "categoryType"],
       });
       const [resolution] = resolveCategoryNamePaths(categories, [categoryName]);
       const names = qualifiedNamesById(categories);
+      // A payee's default lands on ordinary rows, which refuse a Transfer
+      // category (INV-CATEGORY-001): say so rather than "unknown".
+      const resolved = categories.find((c) => c.id === resolution.id);
+      if (resolved && isTransferCategory(resolved)) {
+        throw transferCategoryRefusal(resolved.name);
+      }
       return resolution.id
         ? { id: resolution.id, name: names.get(resolution.id) ?? categoryName }
         : null;
@@ -671,15 +716,25 @@ export class PayeesService {
     input: { name: string },
   ): Promise<DeletePayeePreview> {
     const payee = await this.resolvePayeeForManage(userId, input.name);
+    refuseWhileReferenced(
+      payee.name,
+      await withScopedDb(this.dataSource, (m) =>
+        findPayeeReferences(m, userId, payee.id),
+      ),
+    );
     return { payeeId: payee.id, name: payee.name };
   }
 
   async findAll(
     userId: string,
     status?: "active" | "inactive" | "all",
+    // The usage counts cost a query per reference kind; only the list page
+    // that shows them asks (`GET /payees?usage=true`).
+    options: { withUsage?: boolean } = {},
   ): Promise<
     (Payee & {
       transactionCount: number;
+      usageCount?: number;
       lastUsedDate: string | null;
       aliasCount: number;
       uncategorizedCount: number;
@@ -758,10 +813,16 @@ export class PayeesService {
         userId,
       );
 
+      // What the delete refuses for, so the list never reads 0 on a 409.
+      const usageMap = options.withUsage
+        ? await countPayeeUsage(m, userId)
+        : undefined;
+
       // Merge stats with payees
       return payees.map((payee) => ({
         ...payee,
         transactionCount: countMap.get(payee.id) || 0,
+        ...(usageMap && { usageCount: usageMap.get(payee.id) || 0 }),
         lastUsedDate: lastUsedMap.get(payee.id) || null,
         aliasCount: aliasCountMap.get(payee.id) || 0,
         uncategorizedCount: uncategorizedCountMap.get(payee.id) || 0,
@@ -780,7 +841,8 @@ export class PayeesService {
    * Two things it will not do. The search is a case-insensitive SUBSTRING match
    * -- `search` used SQL `LIKE`, which Postgres evaluates case-sensitively, so
    * "amazon" matched nothing while "Amazon" did, and the tool looked like it
-   * only accepted exact names. And a truncated list says so: `totalCount` is
+   * only accepted exact names. Punctuation is ignored too ("zehrs" finds
+   * "Zehr's Supermarket"). And a truncated list says so: `totalCount` is
    * what matched, `payees.length` is what came back, and `truncated` is the
    * difference, because a capped list presented as the whole one is the same
    * defect as a subtotal presented as a total.
@@ -791,7 +853,7 @@ export class PayeesService {
   ): Promise<LlmPayeeList> {
     const rows = await this.findAll(userId, options.status ?? "all");
 
-    const search = options.search?.trim().toLowerCase();
+    const search = options.search?.trim();
     const wanted = (
       required: boolean | undefined,
       value: string | null | undefined,
@@ -799,7 +861,7 @@ export class PayeesService {
 
     const matched = rows.filter(
       (payee) =>
-        (!search || payee.name.toLowerCase().includes(search)) &&
+        (!search || searchIncludes(payee.name, search)) &&
         wanted(options.hasWebsite, payee.website) &&
         wanted(options.hasAddress, payee.address) &&
         wanted(options.hasEmail, payee.email) &&
@@ -948,32 +1010,28 @@ export class PayeesService {
     query: string,
     limit: number = 10,
   ): Promise<Payee[]> {
-    return withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Payee).find({
-        where: {
-          userId,
-          isActive: true,
-          name: Like(`%${escapeLikeWildcards(query)}%`),
-        },
-        relations: ["defaultCategory"],
-        order: { name: "ASC" },
-        take: limit,
-      }),
-    );
+    // Matched in memory, not with SQL LIKE, so case and punctuation are
+    // ignored the same way the frontend pickers ignore them.
+    const active = await this.findActiveWithCategory(userId);
+    return active
+      .filter((payee) => searchIncludes(payee.name, query))
+      .slice(0, limit);
   }
 
   async autocomplete(userId: string, query: string): Promise<Payee[]> {
     // Return active payees that start with the query (for autocomplete)
+    const active = await this.findActiveWithCategory(userId);
+    return active
+      .filter((payee) => searchStartsWith(payee.name, query))
+      .slice(0, 10);
+  }
+
+  private findActiveWithCategory(userId: string): Promise<Payee[]> {
     return withScopedDb(this.dataSource, (m) =>
       m.getRepository(Payee).find({
-        where: {
-          userId,
-          isActive: true,
-          name: Like(`${escapeLikeWildcards(query)}%`),
-        },
+        where: { userId, isActive: true },
         relations: ["defaultCategory"],
         order: { name: "ASC" },
-        take: 10,
       }),
     );
   }
@@ -1212,6 +1270,18 @@ export class PayeesService {
     const transactionsCategorized = await withScopedDb(
       this.dataSource,
       async (m) => {
+        // A change of default is a value difference: a form resends the one
+        // the payee holds, and a stored one is never refused again.
+        if (
+          updatePayeeDto.defaultCategoryId !== undefined &&
+          updatePayeeDto.defaultCategoryId !== payee.defaultCategoryId
+        ) {
+          await assertCategoryTakesCategoryRow(
+            m,
+            userId,
+            updatePayeeDto.defaultCategoryId,
+          );
+        }
         if (Object.keys(updateFields).length > 0) {
           await m.update(Payee, { id, userId }, updateFields);
         }
@@ -1230,9 +1300,17 @@ export class PayeesService {
         }
 
         if (applyMode !== "none" && effectiveCategoryId) {
+          // A stored Transfer default (a previous release's write) is skipped:
+          // the rows it would reach are ordinary rows (INV-CATEGORY-001).
+          const usableCategoryId = await categoryIdForCategoryRow(
+            m,
+            userId,
+            effectiveCategoryId,
+          );
+          if (usableCategoryId === null) return 0;
           return applyMode === "all"
-            ? applyPayeeCategoryToAll(m, userId, id, effectiveCategoryId)
-            : backfillPayeeCategory(m, userId, id, effectiveCategoryId);
+            ? applyPayeeCategoryToAll(m, userId, id, usableCategoryId)
+            : backfillPayeeCategory(m, userId, id, usableCategoryId);
         }
         return 0;
       },
@@ -1294,9 +1372,24 @@ export class PayeesService {
       defaultCategoryId: payee.defaultCategoryId,
       isActive: payee.isActive,
     };
-    await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Payee).remove(payee),
-    );
+    // Lock, count and delete in one transaction: a reference committed while
+    // this waits for the lock is counted, and a refusal has written nothing.
+    await withScopedDb(this.dataSource, async (m) => {
+      const locked = await m.getRepository(Payee).findOne({
+        where: { id, userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        throw new NotFoundException(
+          tr("errors.payees.notFound", `Payee with ID ${id} not found`, { id }),
+        );
+      }
+      refuseWhileReferenced(
+        locked.name,
+        await findPayeeReferences(m, userId, id),
+      );
+      await m.getRepository(Payee).remove(locked);
+    });
     this.actionHistoryService.record(userId, {
       entityType: "payee",
       entityId: id,
@@ -1724,9 +1817,13 @@ export class PayeesService {
       const ownedCategories = await withScopedDb(this.dataSource, (m) =>
         m.getRepository(Category).find({
           where: { id: In(uniqueCategoryIds), userId },
-          select: ["id"],
+          select: ["id", "name", "categoryType"],
         }),
       );
+      const transferCategory = ownedCategories.find(isTransferCategory);
+      if (transferCategory) {
+        throw transferCategoryRefusal(transferCategory.name);
+      }
       const ownedCategoryIds = new Set(ownedCategories.map((c) => c.id));
       const invalidIds = uniqueCategoryIds.filter(
         (id) => !ownedCategoryIds.has(id),
@@ -1853,22 +1950,8 @@ export class PayeesService {
       });
 
       for (const existing of allAliases) {
-        // Check if the new alias would match any existing alias patterns
-        if (matchesAliasPattern(trimmedAlias, existing.alias)) {
-          throw new ConflictException(
-            tr(
-              "errors.payees.aliasOverlap",
-              `Alias "${trimmedAlias}" overlaps with existing alias "${existing.alias}" on payee "${existing.payee?.name || "unknown"}". Consider modifying one of them.`,
-              {
-                alias: trimmedAlias,
-                existingAlias: existing.alias,
-                payeeName: existing.payee?.name || "unknown",
-              },
-            ),
-          );
-        }
-        // Check if any existing alias pattern would match the new one
-        if (matchesAliasPattern(existing.alias, trimmedAlias)) {
+        // Equal ignoring case, or either one matches the other as a pattern
+        if (aliasesConflict(trimmedAlias, existing.alias)) {
           throw new ConflictException(
             tr(
               "errors.payees.aliasOverlap",
@@ -1941,6 +2024,17 @@ export class PayeesService {
     }
 
     return null;
+  }
+
+  /** What a merge of this payee repoints besides transactions, for the dialog. */
+  async getMergeImpact(
+    userId: string,
+    payeeId: string,
+  ): Promise<{ rules: number; reports: number }> {
+    await this.findOne(userId, payeeId);
+    return withScopedDb(this.dataSource, (m) =>
+      countPayeeJsonReferences(m, userId, payeeId),
+    );
   }
 
   /**

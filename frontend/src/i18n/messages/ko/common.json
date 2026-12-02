@@ -20,6 +20,7 @@
     "englishOnly": "아래 릴리스 노트는 영어로만 제공됩니다. 가이드 투어를 포함한 Monize 자체는 언어 설정을 따릅니다."
   },
   "transferPayee": "{direction, select, to {{name}(으)로 이체} other {{name}에서 이체}}",
+  "transferBadge": "이체",
   "save": "저장",
   "cancel": "취소",
   "delete": "삭제",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "사용자 지정",
     "startDate": "시작 날짜",
-    "endDate": "종료 날짜"
+    "endDate": "종료 날짜",
+    "previousPeriod": "이전 기간",
+    "nextPeriod": "다음 기간",
+    "choosePeriod": "기간: {period}. 다른 기간 선택",
+    "periods": "기간",
+    "startYear": "시작 연도",
+    "endYear": "종료 연도"
   },
   "colorPicker": {
     "custom": "사용자 지정:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "\"{value}\" 만들기",
     "deleteOption": "\"{value}\" 삭제"
+  },
+  "iconSelect": {
+    "filter": "검색...",
+    "noMatches": "일치하는 항목 없음"
   },
   "passwordInput": {
     "show": "입력 표시",
@@ -258,6 +269,10 @@
     "explanation": "부분 합계: {count, plural, other {# 개의 금액}}을(를) 포함할 수 없어 표시된 수치에서 제외했습니다. {currencies}에 대한 {displayCurrency} 환율이 없습니다.",
     "explanationExcluded": "부분 합계: {count, plural, other {# 개의 금액}}을(를) 계산할 수 없어 표시된 수치에서 제외했습니다."
   },
+  "provisionalTotal": {
+    "srSuffix": "(추정 금액 포함)",
+    "explanation": "추정 금액 포함: 이 수치의 {count, plural, other {# 개 금액}}은 Monize가 통화 간 이체의 상대편에 대해 과거 환율로 추정한 값입니다. 해당 계좌의 자체 파일을 가져오거나 금액을 확인할 때까지 추정치로 남습니다. 목록을 보려면 거래에서 is:provisional을 검색하세요."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "금액을 확인할 수 없음",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "연체된 예정 거래 {count, plural, one {#건} other {#건}} 포함"
+  },
+  "recordInUse": {
+    "intro": "아래 항목이 사용 중인 동안에는 삭제할 수 없습니다. 항목을 열어 확인하세요:",
+    "kinds": {
+      "transactions": "{count, plural, other {#건의 거래}}",
+      "scheduledTransactions": "{count, plural, other {#건의 예정 거래}}",
+      "warranties": "{count, plural, other {#건의 보증}}",
+      "emailReceiptParsers": "{count, plural, other {#개의 이메일 영수증 프로필}}",
+      "loanOverpaymentPayee": "{count, plural, other {#개의 대출 계좌(추가 상환 수취인)}}",
+      "sharedPeople": "{count, plural, other {#명의 공동 지출 인원}}",
+      "sharedPostings": "{count, plural, other {#건의 공동 지출 항목}}",
+      "rules": "{count, plural, other {#개의 규칙}}",
+      "subcategories": "{count, plural, other {#개의 하위 카테고리}}",
+      "budgetLines": "{count, plural, other {#개의 예산 항목}}",
+      "budgetPeriods": "{count, plural, other {#개의 예산 기간}}",
+      "payrollDeductionRules": "{count, plural, other {#개의 급여 공제 규칙}}",
+      "loanFees": "{count, plural, other {#개의 대출 수수료}}",
+      "loanAccounts": "{count, plural, other {#개의 대출 계좌}}",
+      "customReports": "{count, plural, other {#개의 사용자 지정 보고서}}",
+      "monteCarloScenarios": "{count, plural, other {#개의 몬테카를로 시나리오}}",
+      "investmentReports": "{count, plural, other {#개의 투자 보고서}}",
+      "holdings": "{count, plural, other {#개의 보유 종목}}",
+      "investmentTransactions": "{count, plural, other {#개의 투자 거래}}",
+      "gemStrategies": "{count, plural, other {#개의 GEM 전략}}",
+      "securityDocuments": "{count, plural, other {#개의 증권 문서}}",
+      "bankSyncLinks": "{count, plural, other {#개의 은행 동기화 연결}}",
+      "sharedIntegrations": "{count, plural, other {#개의 공유 경비 연동}}",
+      "linkedAccounts": "{count, plural, other {#개의 연결된 계좌}}",
+      "securities": "{count, plural, other {#개의 증권}}"
+    },
+    "title": "\"{name}\"을(를) 삭제할 수 없습니다",
+    "close": "닫기"
   }
 }

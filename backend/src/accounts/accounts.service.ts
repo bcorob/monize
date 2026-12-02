@@ -6,7 +6,8 @@ import {
   forwardRef,
   Logger,
 } from "@nestjs/common";
-import { DataSource, EntityManager, In, Not } from "typeorm";
+import { assertCategoryTakesCategoryRow } from "../categories/category-fit";
+import { DataSource, EntityManager, In } from "typeorm";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,7 +22,7 @@ import {
 } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { InvestmentTransaction } from "../securities/entities/investment-transaction.entity";
-import { Holding } from "../securities/entities/holding.entity";
+import { HELD_QUANTITY_THRESHOLD } from "../securities/investment-replay.util";
 import { Institution } from "../institutions/entities/institution.entity";
 import { CreateAccountDto } from "./dto/create-account.dto";
 import { UpdateAccountDto } from "./dto/update-account.dto";
@@ -35,6 +36,8 @@ import {
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import { memoizedRateResolver } from "../common/converting-total";
+import { FxAggregate } from "../common/fx-aggregate";
+import { reportPlacesOf } from "../common/report-figure";
 import {
   DetectMortgageTypeDto,
   MortgageTypeHistoryDetectionResponseDto,
@@ -56,7 +59,6 @@ import {
   MONEY_SCALE,
   moneyDecimalsFor,
   roundMoney,
-  sumMoney,
 } from "../common/round.util";
 import { assertAmountPrecision } from "../common/amount-precision.util";
 import {
@@ -75,6 +77,7 @@ import {
 } from "./account-name.util";
 import { formatDateYMD, todayInTimezone, todayYMD } from "../common/date-utils";
 import { getUsersByEffectiveTimezone } from "../common/users-by-timezone.util";
+import { stripAccountIdsFromWidgetConfig } from "../users/widget-config-merge";
 import { didYouMean } from "../common/name-suggestions.util";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { withSystemContext } from "../common/db/with-context";
@@ -85,6 +88,7 @@ import {
   LEDGER_MOVEMENT_PREDICATE,
   ledgerMovementPredicate,
 } from "../common/ledger-balance.sql";
+import { loadProvisionalCounts } from "../common/provisional-count.util";
 import {
   MortgageType,
   PrepaymentMode,
@@ -97,6 +101,11 @@ import { assertMortgageMethodTerms } from "./mortgage-installment.util";
 import { assertAccountCurrencyKindIn } from "./account-currency-kind.util";
 import { applyMortgageMethodColumns } from "./mortgage-method-columns.util";
 import { countSchedulesReferencingAccounts } from "./account-schedule-references";
+import { findAccountReferences } from "./account-references";
+import {
+  recordInUseException,
+  recordInUseSummary,
+} from "../common/helpers/record-in-use";
 import {
   assertLoanSourceAccount,
   reassignLoanSourceAccount,
@@ -137,6 +146,16 @@ export interface NetWorthTotals {
   /** The securities behind `pricesComplete: false`. */
   unpricedSecurityIds: string[];
   unpricedSymbols: string[];
+  /**
+   * How many provisional transfer amounts (Monize's estimates, awaiting the
+   * other account's own import) are inside `netWorth`, `totalAssets` and
+   * `totalLiabilities`: the sum over their accounts, as of the latest month's
+   * end or today. None of the figures changes or is withheld because of them
+   * (`docs/specs/provisional-amounts.md` section 6, P5).
+   */
+  provisionalCount: number;
+  assetsProvisionalCount: number;
+  liabilitiesProvisionalCount: number;
 }
 
 /**
@@ -156,6 +175,13 @@ export interface LlmAccountRow {
   balance: number | null;
   /** Equal to `balance` when `valuationComplete`; otherwise the partial sum. */
   knownBalanceSubtotal: number;
+  /**
+   * How many provisional transfer amounts (estimates awaiting the other
+   * account's import) are inside `currentBalance`: rows dated on or before
+   * today. A future-dated leg is in `balance` but not counted (design
+   * section 10): the count speaks for the balance as of today.
+   */
+  provisionalCount: number;
   /** False when a held position had no price or no rate into the account's currency. */
   valuationComplete: boolean;
   currentBalance: number;
@@ -532,6 +558,13 @@ export class AccountsService {
       await assertAccountAmountsPrecision(m, accountData.currencyCode, {
         openingBalance,
       });
+      // The importers write the asset category on this account's ordinary rows,
+      // which refuse a Transfer category (INV-CATEGORY-001).
+      await assertCategoryTakesCategoryRow(
+        m,
+        userId,
+        accountData.assetCategoryId,
+      );
       const repo = m.getRepository(Account);
       const account = repo.create({
         ...accountData,
@@ -636,6 +669,7 @@ export class AccountsService {
       futureTransactionsSum?: number;
       lastReconciledDate?: string | null;
       unreconciledCount?: number;
+      provisionalCount?: number;
     })[]
   > {
     return withScopedDb(this.dataSource, async (m) => {
@@ -751,6 +785,11 @@ export class AccountsService {
         ],
       );
 
+      // The provisional legs inside each `currentBalance` above: its rows,
+      // so dated on or before today. A future-dated leg is in
+      // `futureTransactionsSum`, not in the balance this counts for.
+      const provisional = await loadProvisionalCounts(m, accountIds, [today]);
+
       // Each account's sums are in its own currency, rounded at its precision.
       const places = await loadCurrencyPlacesForRead(
         m,
@@ -801,6 +840,7 @@ export class AccountsService {
         futureTransactionsSum: futureSumMap.get(account.id) ?? 0,
         lastReconciledDate: lastReconciledMap.get(account.id) ?? null,
         unreconciledCount: unreconciledCountMap.get(account.id) ?? 0,
+        provisionalCount: provisional.of(account.id, today),
       }));
     });
   }
@@ -825,7 +865,8 @@ export class AccountsService {
 
   /**
    * Resolve a list of account names to an account-id filter. Case-insensitive
-   * exact match over the user's OPEN accounts. Returns:
+   * exact match over open accounts by default. Historical reads include closed
+   * accounts and accept an ID to disambiguate a reused name. Returns:
    * - `{ accountIds: undefined }` when no names are supplied (treat as "all
    *   accounts");
    * - `{ accountIds }` when every name resolves;
@@ -840,17 +881,48 @@ export class AccountsService {
   async resolveAccountFilter(
     userId: string,
     names?: string[],
+    scope: "open" | "historical" = "open",
   ): Promise<{ accountIds?: string[]; error?: string }> {
-    if (!names || names.length === 0) return { accountIds: undefined };
+    if (!names?.length) return { accountIds: undefined };
 
-    const accounts = await this.findAll(userId, false);
-    const nameMap = new Map(accounts.map((a) => [a.name.toLowerCase(), a.id]));
-
+    const historical = scope === "historical";
+    const accounts = await this.findAll(userId, historical);
+    const accountsById = new Map(accounts.map((a) => [a.id, a]));
+    const accountsByName = new Map<string, typeof accounts>();
+    for (const account of accounts) {
+      const key = account.name.toLowerCase();
+      const group = accountsByName.get(key);
+      if (group) group.push(account);
+      else accountsByName.set(key, [account]);
+    }
     const accountIds: string[] = [];
     const unresolved: string[] = [];
     for (const name of names) {
-      const id = nameMap.get(name.toLowerCase());
-      if (id) accountIds.push(id);
+      const key = name.toLowerCase();
+      const byId = historical && accountsById.get(key);
+      if (byId) {
+        accountIds.push(byId.id);
+        continue;
+      }
+      const matches = accountsByName.get(key) ?? [];
+      if (historical && matches.length > 1) {
+        const idsFor = (closed: boolean) =>
+          matches
+            .filter((a) => a.isClosed === closed)
+            .map((a) => a.id)
+            .join(", ") || "—";
+        const openIds = idsFor(false);
+        const closedIds = idsFor(true);
+        return {
+          error: tr(
+            "errors.accounts.historicalNameAmbiguous",
+            `Choose an account ID for "${name}". Open: ${openIds}. Closed: ${closedIds}.`,
+            { name, openIds, closedIds },
+          ),
+        };
+      }
+      const match = matches[matches.length - 1];
+      if (match) accountIds.push(match.id);
       else unresolved.push(name);
     }
 
@@ -1408,8 +1480,20 @@ export class AccountsService {
           account.overpaymentPayeeId = updateAccountDto.overpaymentPayeeId;
         if (updateAccountDto.fxFeePercent !== undefined)
           account.fxFeePercent = updateAccountDto.fxFeePercent;
-        if (updateAccountDto.assetCategoryId !== undefined)
+        if (updateAccountDto.assetCategoryId !== undefined) {
+          // A value difference: a form resends the category the account holds.
+          if (
+            updateAccountDto.assetCategoryId !==
+            (account.assetCategoryId ?? undefined)
+          ) {
+            await assertCategoryTakesCategoryRow(
+              m,
+              userId,
+              updateAccountDto.assetCategoryId,
+            );
+          }
           account.assetCategoryId = updateAccountDto.assetCategoryId;
+        }
         if (updateAccountDto.dateAcquired !== undefined)
           account.dateAcquired = updateAccountDto.dateAcquired
             ? new Date(updateAccountDto.dateAcquired)
@@ -1592,9 +1676,10 @@ export class AccountsService {
   }
 
   /**
-   * What would stop the account's delete: its ledger rows and the schedules
-   * naming it. The one answer both the refusal and `getTransactionCount` read,
-   * so the can-delete answer and the delete cannot disagree.
+   * The ledger rows and schedules naming the account, as counts. A cheap
+   * pre-check for the account list; the delete itself refuses on every kind
+   * `findAccountReferences` finds, so `canDelete` from the list can say true
+   * where the delete's 409 lists more (`getTransactionCount` asks the finder).
    */
   private async countDeletionBlockers(
     m: EntityManager,
@@ -1626,45 +1711,26 @@ export class AccountsService {
   }
 
   /**
-   * Refuses the delete of an account that holds any ledger row or that a
-   * scheduled transaction names.
+   * Refuses (409 RECORD_IN_USE, with the counts) the delete of an account that
+   * any other row still uses. The loan's own payment schedule is not counted:
+   * `delete` removes it.
    */
-  private async assertAccountEmpty(
+  private async assertAccountUnreferenced(
     m: EntityManager,
-    accountId: string,
+    userId: string,
+    account: { id: string; name: string },
   ): Promise<void> {
-    const {
-      transactionCount,
-      investmentTransactionCount,
-      scheduledTransactionCount,
-    } = await this.countDeletionBlockers(m, accountId);
-    if (transactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.accounts.deleteWithTransactions",
-          `Cannot delete account with ${transactionCount} transaction(s). Close the account instead.`,
-          { transactionCount },
-        ),
-      );
-    }
-    if (investmentTransactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.accounts.deleteWithInvestmentTransactions",
-          `Cannot delete account with ${investmentTransactionCount} investment transaction(s). Close the account instead.`,
-          { investmentTransactionCount },
-        ),
-      );
-    }
-    if (scheduledTransactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.accounts.deleteWithScheduledTransactions",
-          `Cannot delete account used by ${scheduledTransactionCount} scheduled transaction(s). Remove the account from those bills and deposits first, or close the account instead.`,
-          { scheduledTransactionCount },
-        ),
-      );
-    }
+    const references = await findAccountReferences(m, userId, account.id);
+    if (references.length === 0) return;
+    const summary = recordInUseSummary(references);
+    throw recordInUseException(
+      tr(
+        "errors.accounts.inUse",
+        `Account "${account.name}" cannot be deleted: it is still used by ${summary}. Remove these first, or close the account instead.`,
+        { name: account.name, summary },
+      ),
+      references,
+    );
   }
 
   /**
@@ -1761,22 +1827,30 @@ export class AccountsService {
       }
 
       // A brokerage's `current_balance` is deliberately kept at 0 and its worth
-      // lives in its holdings, so the balance check above says nothing about
-      // whether it still holds securities. Without this, closing an account
-      // full of positions succeeded silently.
+      // lives in its holdings, so the balance says nothing about whether it
+      // still holds securities. Without this, closing an account full of
+      // positions succeeded silently. "Holds" is the portfolio's own predicate
+      // (`HELD_QUANTITY_THRESHOLD`): a residue below it is not shown on the
+      // Investments page, and refusing over it left a user with an account
+      // reading 0 holdings that could not be closed (#2271). The refusal names
+      // the securities, so the reader knows what to sell or transfer.
       if (account.accountType === AccountType.INVESTMENT) {
-        const openPositions = await m.count(Holding, {
-          where: {
-            accountId: In(halves.map((half) => half.id)),
-            quantity: Not(0),
-          },
-        });
-        if (openPositions > 0) {
+        const held: { symbol: string }[] = await m.query(
+          `SELECT DISTINCT s.symbol AS symbol
+             FROM holdings h
+             JOIN securities s ON s.id = h.security_id
+            WHERE h.account_id = ANY($1)
+              AND ABS(h.quantity) >= $2
+            ORDER BY s.symbol`,
+          [halves.map((half) => half.id), HELD_QUANTITY_THRESHOLD],
+        );
+        if (held.length > 0) {
+          const symbols = held.map((row) => row.symbol).join(", ");
           throw new BadRequestException(
             tr(
               "errors.accounts.closeWithHoldings",
-              `Cannot close an investment account that still holds securities. It has ${openPositions} holding(s) with a non-zero quantity; sell or transfer them first.`,
-              { holdingCount: openPositions },
+              `Cannot close an investment account that still holds securities (${symbols}); sell or transfer them first.`,
+              { symbols },
             ),
           );
         }
@@ -2072,6 +2146,9 @@ export class AccountsService {
       missingRatePairs: [],
       assetsFxComplete: true,
       liabilitiesFxComplete: true,
+      provisionalCount: 0,
+      assetsProvisionalCount: 0,
+      liabilitiesProvisionalCount: 0,
     };
 
     const pairs = new Set(month.missingRatePairs);
@@ -2120,15 +2197,32 @@ export class AccountsService {
       missingRatePairs: [...pairs].sort(),
       unpricedSecurityIds: [...unpriced.keys()].sort(),
       unpricedSymbols: [...unpriced.values()].sort(),
+      provisionalCount: month.provisionalCount,
+      assetsProvisionalCount: month.assetsProvisionalCount,
+      liabilitiesProvisionalCount: month.liabilitiesProvisionalCount,
     };
   }
 
   /**
    * Get account summary statistics for a user
    */
-  async getSummary(
-    userId: string,
-  ): Promise<{ totalAccounts: number; totalBalance: number } & NetWorthTotals> {
+  async getSummary(userId: string): Promise<
+    {
+      totalAccounts: number;
+      /** Book balances converted into the default currency; `null` unless every one converted. */
+      totalBalance: number | null;
+      /** What converted, in the default currency; beside a `null` `totalBalance`. */
+      knownTotalBalanceSubtotal: number;
+      /** The currency `totalBalance` is in: the default currency. */
+      totalBalanceCurrency: string;
+      /** False when `totalBalance` is `null`; the response's `fxComplete` is the net-worth snapshot's. */
+      totalBalanceFxComplete: boolean;
+      /** `"CAD->USD"` for each pair `totalBalance` lacks; the snapshot's are `missingRatePairs`. */
+      totalBalanceMissingRatePairs: string[];
+      /** The provisional legs inside `knownTotalBalanceSubtotal`: the sum over the accounts that converted. */
+      totalBalanceProvisionalCount: number;
+    } & NetWorthTotals
+  > {
     // totalAccounts counts open accounts. totalBalance also sums a closed
     // account that still holds a balance (`accountCarriesBalance`), which net
     // worth counts too; a closed account at zero adds nothing to either. Every
@@ -2138,7 +2232,8 @@ export class AccountsService {
     const accounts = allAccounts.filter((account) => !account.isClosed);
     const balanceAccounts = allAccounts.filter(accountCarriesBalance);
 
-    // totalBalance is the raw book-balance sum across accounts. Assets,
+    // totalBalance is the book-balance sum across accounts, converted into the
+    // default currency (null when a rate is missing). Assets,
     // liabilities and net worth are derived from the same canonical source as
     // the dashboard Net Worth widget and the `get_account_balances` tool
     // (the latest monthly net-worth snapshot) so every surface reports an
@@ -2146,13 +2241,51 @@ export class AccountsService {
     // here ignored brokerage market value and futureTransactionsSum, producing
     // a different number than the rest of the app.
     //
-    // The sum crosses currencies, so it is summed at the column scale: every
-    // balance is already at its own currency's precision, so a fiat-only sum
-    // is the four-place figure it always was and a coin's places survive.
-    const totalBalance = sumMoney(
-      balanceAccounts.map((account) => Number(account.currentBalance)),
-      MONEY_SCALE,
+    const defaultCurrency = await resolveUserDefaultCurrency(
+      this.dataSource,
+      userId,
     );
+    // A summary read is not a licence to wait on a provider fetch: a missing
+    // rate is a null total naming its pair (`fetchMissing: false`). The
+    // resolver always has a date, so the dateless slot is answered for today
+    // through the same door rather than with a newest-rate read.
+    const asOf = todayYMD();
+    const rateForDate = (from: string, to: string, date: string) =>
+      this.exchangeRateService.getRateForDate(from, to, date, {
+        fetchMissing: false,
+      });
+    const rateFor = memoizedRateResolver(
+      {
+        getRateForDate: rateForDate,
+        getLatestRate: (from, to) => rateForDate(from, to, asOf),
+      },
+      defaultCurrency,
+      asOf,
+    );
+    const balanceTotal = new FxAggregate();
+    // An account whose balance did not convert is outside the subtotal and
+    // outside its provisional count (docs/specs/provisional-amounts.md s.8).
+    let convertedProvisional = 0;
+    for (const account of balanceAccounts) {
+      const amount = Number(account.currentBalance);
+      if (account.currencyCode === defaultCurrency) {
+        balanceTotal.addConverted(amount);
+      } else if (amount !== 0) {
+        // Zero is zero at any rate; only a real balance needs one.
+        const rate = await rateFor(account.currencyCode);
+        balanceTotal.add(
+          rate === null ? null : amount * rate,
+          account.currencyCode,
+          defaultCurrency,
+        );
+        if (rate === null) continue;
+      }
+      // Each balance's count is over the rows inside its `currentBalance`
+      // (`findAll`), so the total's is their sum.
+      convertedProvisional += account.provisionalCount ?? 0;
+    }
+    // Read at the default currency's own places, as the reports read theirs.
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
 
     const marketValues =
       await this.portfolioService.getAccountMarketValues(userId);
@@ -2164,7 +2297,12 @@ export class AccountsService {
 
     return {
       totalAccounts: accounts.length,
-      totalBalance,
+      totalBalance: balanceTotal.totalAt(places),
+      knownTotalBalanceSubtotal: balanceTotal.knownSubtotalAt(places),
+      totalBalanceCurrency: defaultCurrency,
+      totalBalanceFxComplete: balanceTotal.isComplete,
+      totalBalanceMissingRatePairs: balanceTotal.missingPairs,
+      totalBalanceProvisionalCount: convertedProvisional,
       ...totals,
     };
   }
@@ -2379,6 +2517,7 @@ export class AccountsService {
         subType: a.accountSubType ?? null,
         balance,
         knownBalanceSubtotal,
+        provisionalCount: a.provisionalCount ?? 0,
         valuationComplete: marketValueOf(a)?.valuationComplete ?? true,
         currentBalance,
         creditLimit: a.creditLimit ?? null,
@@ -2458,13 +2597,9 @@ export class AccountsService {
 
     return withScopedDb(this.dataSource, async (m) => {
       const counts = await this.countDeletionBlockers(m, accountId);
-      return {
-        ...counts,
-        canDelete:
-          counts.transactionCount === 0 &&
-          counts.investmentTransactionCount === 0 &&
-          counts.scheduledTransactionCount === 0,
-      };
+      // The same finder the delete refuses on, so the answer cannot disagree.
+      const references = await findAccountReferences(m, userId, accountId);
+      return { ...counts, canDelete: references.length === 0 };
     });
   }
 
@@ -2483,9 +2618,8 @@ export class AccountsService {
     // its schedule, and a failure to remove it went on to delete the account
     // anyway, which set the schedule's transfer to NULL (an uncategorized
     // payment from then on) and dropped any split line into the loan.
-    const { removedSchedule, unlinkedSchedule } = await withScopedDb(
-      this.dataSource,
-      async (m) => {
+    const { removedSchedule, unlinkedSchedule, widgetConfigRefs } =
+      await withScopedDb(this.dataSource, async (m) => {
         // A bank sync or import that wrote into the account after an unlocked
         // count would be cascaded away with it, leaving its transfer legs in
         // other accounts one-sided (A26-M19). The account row lock is the one
@@ -2495,7 +2629,7 @@ export class AccountsService {
         // can land before the removal: a writer either committed (and the count
         // sees it) or waits for this delete.
         await lockAccountsForBalanceWrite(m, [id], userId);
-        await this.assertAccountEmpty(m, id);
+        await this.assertAccountUnreferenced(m, userId, account);
 
         // The loan's own schedule as it stands under the lock, the one the
         // count just left out: a concurrent edit may have replaced the schedule
@@ -2541,17 +2675,27 @@ export class AccountsService {
           );
         }
 
+        // Widget settings name accounts in JSONB with no foreign key.
+        const refs = await stripAccountIdsFromWidgetConfig(m, userId, [id]);
         await m.remove(account);
-        return { removedSchedule: removed, unlinkedSchedule: !!ownSchedule };
-      },
-    );
+        return {
+          removedSchedule: removed,
+          unlinkedSchedule: !!ownSchedule,
+          widgetConfigRefs: refs,
+        };
+      });
 
     // The account as it was, less the pointer to the schedule this delete
     // removed: undo restores the account first, and a pointer to a schedule
     // not yet restored would fail its foreign key and the whole undo.
+    // The widget settings that named it, so undo can put the id back.
+    const withRefs =
+      widgetConfigRefs.length > 0
+        ? { ...snapshot, widgetConfigRefs }
+        : snapshot;
     const beforeData = unlinkedSchedule
-      ? { ...snapshot, scheduledTransactionId: null }
-      : snapshot;
+      ? { ...withRefs, scheduledTransactionId: null }
+      : withRefs;
 
     // After the commit, in the order an undo has to reverse them: the
     // account's entry is the newer, so undo restores the loan before the

@@ -16,7 +16,8 @@
     "switchCategory": "Przejdź do innej kategorii",
     "switchPlaceholder": "Filtruj kategorie...",
     "switchNoMatches": "Brak dopasowanych kategorii",
-    "since": "Kategoria od {date}"
+    "since": "Kategoria od {date}",
+    "transferPill": "Przelew"
   },
   "summary": {
     "spentThisYear": "Wydatki w tym roku",
@@ -29,7 +30,10 @@
     "sinceYear": "Od {year}",
     "lastTransaction": "Ostatnia transakcja",
     "convertedNote": "Przeliczono na {currency}",
-    "partialRatesNote": "Dla niektórych miesięcy brak kursu wymiany"
+    "partialRatesNote": "Dla niektórych miesięcy brak kursu wymiany",
+    "outgoingThisYear": "Wychodzące w tym roku",
+    "incomingThisYear": "Przychodzące w tym roku",
+    "netThisYear": "Netto w tym roku"
   },
   "topPayees": {
     "title": "Najczęstsi odbiorcy",
@@ -56,6 +60,8 @@
     "title": "Nadchodzące zaplanowane",
     "subtitle": "Rachunki i wpłaty w tej kategorii",
     "empty": "Nic nie zaplanowano w tej kategorii",
+    "loadFailed": "Nie udało się wczytać zaplanowanych rachunków.",
+    "categoriesLoadFailed": "Nie udało się wczytać listy kategorii, więc nie można znaleźć zaplanowanych rachunków jej podkategorii.",
     "noPayee": "Brak odbiorcy"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} dnia {date}",
     "defaultFor": "Domyślna kategoria dla",
     "defaultForMore": "+{count} więcej",
-    "description": "Opis"
+    "description": "Opis",
+    "transfer": "Przelew"
   },
   "tabs": {
     "ariaLabel": "Sekcje kategorii",
@@ -93,6 +100,7 @@
     "openInRegister": "Otwórz w rejestrze"
   },
   "subcategoriesTab": {
+    "loadFailed": "Nie udało się wczytać listy kategorii, więc nie można pokazać podkategorii.",
     "empty": "Ta kategoria nie ma podkategorii",
     "name": "Nazwa",
     "total": "Łącznie",

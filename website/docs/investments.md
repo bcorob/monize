@@ -44,9 +44,17 @@ When you create an investment account, both components are created automatically
 
 ## Portfolio View
 
+On a phone or tablet, once you scroll the page title away, the header bar reads **Investments** followed by the accounts in view, the same label the **Portfolio Summary** shows in brackets (for example **Investments – RRSP, TFSA** or **Investments – All Accounts**). The arrow beside it narrows the page to one account, with your favourites first, or goes back to **All Investment Accounts**. If the line does not fit, the header shows just the accounts.
+
+On a desktop, as soon as the account picker scrolls out of view, a bar pins across the top of the page and slides away when you scroll back up. It reads **Investments** followed by the accounts in view, the same label as the phone header (for example **Investments – RRSP, TFSA** or **Investments – All but TFSA**). The arrow beside it opens the account picker: tick one or more accounts, or clear it to go back to **All Investment Accounts**, without scrolling up. On the right are the **Refresh** button, the **Total Portfolio Value** (marked when it is a partial figure, as on the Portfolio Summary), and a **+** that starts an investment or a cash transaction.
+
+![The accounts bar pinned to the top of the Investments page while scrolled down](images/investments-floating-bar.png)
+
 ### Portfolio Summary
 
 The **Portfolio Summary** card shows the **Total Portfolio Value** (holdings plus cash), then two groups of figures. Hover over any figure for an explanation of how it is worked out.
+
+In the Folio and Pebble [UI styles](settings-and-security.md#theme-and-colour-theme), a faint chart behind the **Total Portfolio Value** shows the shape of your portfolio's value over its whole history, from the first month the accounts in view held anything to today. It is the line the **Portfolio Value Over Time** chart draws with **All** selected, so it plots your securities without the cash beside them, and it follows the account picker and redraws after a price refresh or a new transaction. A month that could not be valued, because a price or an exchange rate is missing, is left as a gap rather than drawn as a dip. The chart has no scale of its own: read the figures on the **Portfolio Value Over Time** chart further down the page. In Pebble, the coloured pill under the **Total Portfolio Value** is the **Gain/Loss** listed below it, in money and as a percentage.
 
 ![The Portfolio Summary card, with its values and returns](images/investments-portfolio-summary.png)
 
@@ -79,7 +87,11 @@ The **Asset Allocation** donut chart has a grouping toggle:
 
 ![The Asset Allocation chart, grouped by security](images/investments-asset-allocation.png)
 
-Each view shows the top 10 slices plus an **Other** band that groups the remaining smaller holdings. Allocation percentages always reconcile against the drawn slices, so the legend and the chart agree exactly.
+Each view shows the top 10 slices plus an **Other** band that groups the remaining smaller holdings. Allocation percentages always reconcile against the drawn slices, so the labels and the chart agree exactly. Each label shows the slice name and, on one line beneath it, its value followed by its share in brackets (for example `$12,300 (24.6%)`).
+
+In every [UI style](settings-and-security.md#theme-and-colour-theme) the donut fills the card and each slice is named in a label beside it, with its value and share; hover over a slice for the full breakdown. Grouped by security, holdings past the ten largest are combined into one **Other** slice so that each slice keeps a label. Where the labels do not fit beside the donut, as on a phone, the chart shows the legend under it instead.
+
+When a holding has no price, or no exchange rate into your reporting currency, it cannot be valued and is left out of every grouping. The chart then says that the percentages cover the known value only and names what is missing (the securities with no price and the currency pairs with no rate), so a share of 100% is never a share of the whole portfolio. Add the missing price on the security's price history, or the missing rate on the Currencies page.
 
 - **By key** charts your portfolio's value-weighted split across the values of a chosen [tag key](tags.md#portfolio-allocation-by-key) (for example, splitting by a `country` or `strategy` key).
 - **By country** performs a **geographic look-through**: rather than grouping by an ETF's listing exchange, it looks *through* your funds to their underlying holdings and reports true country-level exposure -- the top 10 countries individually, with the rest collapsed into an **Other Countries** band.
@@ -143,7 +155,9 @@ The **Recent Transactions** section at the bottom of the page is the investment 
 - **Brokerage** / **Cash** -- the security transactions, or the transactions in the investment accounts' cash
 - **Table** / **Calendar** -- a list, or a month calendar (see below)
 
-In the table, the **Filter** button filters by **Symbol**, **Action**, and date range (**From** / **To**); the Cash register filters by **Payees**, **Categories**, and dates. Each row shows its date, account, action, symbol, shares, price, total, and reconciliation status, with **Edit** and **Delete** buttons. **+ New Brokerage Transaction** (or **+ New Cash Transaction**) adds a transaction.
+In the table, the **Filter** button filters by **Symbol**, **Action**, and date range (**From** / **To**); the Cash register filters by **Payees**, **Categories**, and dates. Each row shows its date, account, action, symbol, shares, price, total, and reconciliation status, with **Edit**, **Duplicate** and **Delete** buttons (see [Duplicating a Transaction](#duplicating-a-transaction)). **+ New Brokerage Transaction** (or **+ New Cash Transaction**) adds a transaction.
+
+In the Folio and Pebble [UI styles](settings-and-security.md#theme-and-colour-theme), the Brokerage register takes the same look as the Cash register. In Folio it is a ledger: each day's transactions sit under a row naming the date, in place of the Date column, and the status shows as a letter, **C** for cleared or **R** for reconciled, with a key under the table. In Pebble it is a list of day blocks headed Today, Yesterday, then the date, and clicking a transaction opens it for editing. Both styles look the same on a phone, where you press and hold a transaction for Edit, Duplicate and Delete. In the Cash register, the figure beside each day is the cash balance at the end of that day when one cash account is in view, the same balance as the [Transactions](transactions.md) register shows, and the day's net amount when several are. The Brokerage register shows the date on its own, because security transactions have no running balance.
 
 ### Investments Calendar
 
@@ -217,12 +231,34 @@ A bond linked to a government bond programme also asks for its **Bond series**. 
 
 Use the arrow beside **Create Transaction** to choose **Create Transaction & New**, which saves and clears the form for the next entry, keeping the account, the date and the transaction type. To change a transaction, click **Edit** on its row (the form then has **Update Transaction**).
 
+### Duplicating a Transaction
+
+Click **Duplicate** on a row in the brokerage register to start a new transaction from it, such as next quarter's dividend from the same fund. The **Duplicate Investment Transaction** form opens with the row's account, transaction type, security, funding or deposit account, shares, price, commission and description filled in. Change whatever differs, usually the date and the amount, then click **Create Transaction**.
+
+![The Duplicate Investment Transaction form, copied from a dividend and dated today](images/investment-duplicate-form.png)
+
+The original row is not changed. The copy is dated today and starts as **Unreconciled**. For a security priced in another currency, the exchange rate is looked up again for the new date rather than copied from the original. Duplicating either side of a transfer opens a new **Transfer** between the same two accounts.
+
+### Quick Fill from Recent Transactions
+
+A new investment transaction has a **history button** (clock icon) next to the **Brokerage Account**. Click it to list your most recent investment transactions, then pick one to fill the form with its transaction type, security, amounts, funding or deposit account and description. The account and the date stay as you set them, and the status starts as **Unreconciled**.
+
+![The history list beside the Brokerage Account, showing the account's recent transactions](images/investment-quick-fill.png)
+
+| Form state | What the list shows |
+|------------|---------------------|
+| **No security chosen** | The most recent transactions in the chosen account (in every account, if none is chosen yet) |
+| **Security chosen** | The most recent transactions for that security in the chosen account |
+
+The list holds as many entries as the cash form's quick fill: set it under **Settings -> Preferences -> Transactions -> Recent transactions in quick-fill** (see [Transactions](transactions.md#quick-fill-from-recent-transactions)). The history button only appears on a new transaction, not when you edit or duplicate one. If you pick a transfer, the form becomes a new **Transfer** from the chosen account, and you choose the **To Account** yourself.
+
 ### Total Amount or Price: Which One Wins
 
 **Quantity**, **Price per Share** and **Total Amount** describe the same trade, so changing one recalculates another -- but only one direction at a time, decided by whichever you last typed:
 
 - Edit **Quantity**, **Price per Share** or **Commission / Fees** and the **Total Amount** recalculates from them.
 - Edit **Total Amount** directly and Monize works out the **Price per Share** that produces it, keeping every cent of what you typed. A brokerage statement that says a sale of 141 shares came to $820.91 is stored as exactly $820.91, rather than rounded to a price of $5.82 and multiplied back out to $820.62.
+- Type **Quantity** and **Price per Share** yourself, then a **Total Amount** that is more than the shares cost (or, for a sale, less than they fetched), and the difference goes into **Commission / Fees** instead, the way Microsoft Money reads a broker's confirmation: 10 shares at $100.00 for a total of $1,005.00 is a $5.00 fee, not a price of $100.50. A total that leaves no such difference works out the price as above.
 
 Whichever of the two you edited last is what gets saved; reopening the transaction later and editing only the description does not re-trigger either recalculation.
 
@@ -284,7 +320,7 @@ Securities can be added:
 
 ### Deactivating and Deleting Securities
 
-A security you no longer hold can be **Deactivated** from its row: it disappears from the Active list but keeps its history. A security that is not used by any holding or investment transaction can be **Deleted**, which also deletes its price history. A security that is still referenced cannot be deleted until those transactions are removed.
+A security you no longer hold can be **Deactivated** from its row: it disappears from the Active list but keeps its history. While it is deactivated its investment transactions cannot be added, edited, deleted or voided, so its share count stays where it was; to correct one, **Activate** it from its row first (the button is always offered on an inactive security), make the change, and deactivate it again. A security that nothing uses can be **Deleted**, which also deletes its price history. The delete is refused, with a count and a link to each kind of item, while a holding, an investment transaction, a bill or deposit (including a changed upcoming occurrence that buys or sells it), a GEM strategy or a security document still uses the security. Remove or change those first, or deactivate the security instead.
 
 ### Exchange Priority
 
@@ -307,7 +343,7 @@ To track a coin as a security:
 
 Then record buys and sells in the account like any other security, with quantities of up to eight decimal places (`0.00512340` BTC).
 
-- **Prices** are refreshed daily, weekends included, because crypto markets do not close. The last year of prices is fetched when you add the security; to value a past date further back, use **Add Another Year of History** on its Price history tab (see [Historical Prices](#historical-prices)). Bitcoin's history reaches back to 2014 at most, and most other coins have less
+- **Prices** are refreshed daily, weekends included, because crypto markets do not close, and every 15 minutes while Monize is open (see [Automatic Updates](#automatic-updates)). The last year of prices is fetched when you add the security; to value a past date further back, use **Add Another Year of History** on its Price history tab (see [Historical Prices](#historical-prices)). Bitcoin's history reaches back to 2014 at most, and most other coins have less
 - **Value in your reporting currency** is converted through your normal [exchange rates](currency-management.md), like any other holding. A `BTC-EUR` holding in a EUR account shows in your reporting currency, say CAD, at the EUR rate
 - **A coin per currency**: if you buy the same coin in two currencies, add a security for each (`BTC-EUR` and `BTC-USD`) and keep each in an account in that currency
 
@@ -318,7 +354,7 @@ Then record buys and sells in the account like any other security, with quantiti
 
 ## Security Detail Page
 
-Click a security on the Securities page, or its symbol in the holdings list, to open its detail page. The header shows the latest price with the day's change ("today", or "last move" when the market has not traded today), whether the market is open, and the buttons **Favourites**, **Edit**, and **Refresh**. The arrow beside the name switches to another security.
+Click a security on the Securities page, or its symbol in the holdings list, to open its detail page. The header shows the latest price with the day's change ("today", or "last move" when the market has not traded today), whether the market is open, and the buttons **Favourites**, **Edit**, and **Refresh**. The arrow beside the name switches to another active security (inactive securities are not listed). On a phone or tablet, once you scroll the name away, the header bar reads **Securities – *security name*** with a chevron that opens the same menu.
 
 ![A security's detail page: price, position cards, price chart and key information](images/security-detail.png)
 
@@ -334,7 +370,7 @@ The tabs below hold the rest:
 | Tab | What it shows |
 |-----|---------------|
 | **Overview** | **About** (the description, sector, industry, country, website, and tags), **Security performance** over standard periods, **Position info** (first and last transaction, total invested and sold, dividends, fees, realized P/L, total return), and the **Accounts** holding it |
-| **Transactions** | Every transaction in this security, with **+ Add transaction** and **Adjust shares** |
+| **Transactions** | Every transaction in this security, with **+ Add transaction** and **Adjust shares** (on a deactivated security, a note saying to activate it first instead) |
 | **Price history** | Every stored price, by year and month, with the tools to manage them (see below) |
 | **Documents** | Links to the security's paperwork: factsheet, KIID, prospectus, annual reports, tax documents, research |
 | **News** | Recent news about the security from the price provider |
@@ -347,9 +383,12 @@ Security prices are updated automatically and can also be refreshed manually.
 
 ### Automatic Updates
 
-- **Schedule:** Weekdays (Monday-Friday) at 5:00 PM New York time
+- **Schedule:** Weekdays (Monday-Friday) at 5:00 PM New York time, and weekends too for cryptocurrency
+- **While Monize is open:** Every 15 minutes, on whatever page you are on, Monize also refreshes the price of each security whose market is trading at that moment. A cryptocurrency trades around the clock, every day; any other security trades during its exchange's session, in the exchange's own time zone. A security priced by the London Stock Exchange or Deutsche Börse is refreshed during that exchange's session (8:00 AM to 4:30 PM London time, or 9:00 AM to 5:30 PM Frankfurt time), and one whose provider reports no session (MSN, a web page, or one never refreshed yet) during the New York session, 9:30 AM to 4:00 PM. The figures on screen update in place, with no message and no reload. Nothing is refreshed while the Monize tab is in the background; coming back to it after 15 minutes or more refreshes at once
 - **Source:** Each security's quote provider -- Yahoo Finance by default, or MSN, the London Stock Exchange, Deutsche Börse, a table on a web page, or the bond engine
 - **Data:** Daily prices (close, plus open, high, low and volume where the provider supplies them)
+
+A security with **Disable automatic price updates** turned on is never refreshed automatically, and neither is one linked to a bond program: its price comes from the bond engine, and its issuer's offer is fetched only when you ask for it.
 
 ### Manual Refresh
 
@@ -441,7 +480,7 @@ You can also build your own holdings reports with the **Investment Report** buil
 
 ## Importing Investment Data
 
-Importing investment data from Microsoft Money requires special handling. See the [Importing from Microsoft Money](importing-from-microsoft-money.md) guide for complete details.
+Importing investment data from Microsoft Money requires special handling. See the [Importing from Microsoft Money](importing-from-microsoft-money.md) guide for complete details. KMyMoney users: the [Importing from KMyMoney](importing-from-kmymoney.md) guide covers the same ground for `.kmy` and `.xml` files, including how a KMyMoney investment account and its brokerage cash account become Monize's cash and brokerage pair.
 
 ### Key Points
 

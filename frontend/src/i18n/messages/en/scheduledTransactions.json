@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Date modified for this occurrence",
     "splitBadge": "Split ({count})",
     "autoPostBadge": "On",
+    "autoPostNextOnBadge": "Next on",
+    "autoPostNextOffBadge": "Next off",
+    "autoPostNextOnTitle": "The occurrence on {date} posts automatically, though this bill is otherwise posted by hand. Change it in Edit Occurrence.",
+    "autoPostNextOffTitle": "The occurrence on {date} is left for you to post, though this bill otherwise posts automatically. Change it in Edit Occurrence.",
     "inactiveSuffix": " — Inactive",
     "actionTitles": {
       "post": "Post transaction",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "Post {action} {security} on {account}. Adjust quantity / price / total below if this occurrence differs.",
     "descriptionTransfer": "Post transfer \"{name}\" from {sourceAccount} to {targetAccount}.",
     "descriptionRegular": "Post \"{name}\" to {account}. Modify values below if needed for this posting only.",
+    "paymentWebsite": "Payment website: <link>{site}</link>",
     "transactionDateLabel": "Transaction Date",
     "todayButton": "Today",
     "quantityLabel": "Quantity (Shares)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "Total amount is required"
     },
     "estimatedHint": "This amount is the estimate for this occurrence. Leave it as it is and the occurrence keeps following the estimate as new payments arrive. {detail}",
-    "keepEstimate": "Keep this amount, even when new payments change the estimate"
+    "keepEstimate": "Keep this amount, even when new payments change the estimate",
+    "autoPostLabel": "Auto-post on due date",
+    "autoPostNeedsAmount": "Enter this occurrence's amount to post it automatically. While it follows the estimate, you confirm it by posting it yourself."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Select destination account...",
     "transferAmountLabel": "Transfer Amount",
     "transferCategoryLabel": "Category (optional)",
-    "transferCategoryNote": "Optional: categorize this transfer (e.g. a recurring investment contribution) so it appears in the monthly category breakdown. It does not count as income or an expense.",
+    "transferCategoryNote": "Optional: categorize this transfer (e.g. a recurring investment contribution). A Transfer category lists it under that category in the monthly category breakdown. It does not count as income or an expense.",
     "actionLabel": "Action",
     "securityLabel": "Security",
     "securityPlaceholder": "Select security...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Auto-post on due date",
     "tagsLabel": "Tags",
     "tagsPlaceholder": "Select tags...",
+    "paymentWebsiteLabel": "Payment Website",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Create new tag...",
     "newTagTitle": "New Tag",
     "noPriceHistory": "No price history yet for this security. Enter the price manually.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "Name is required",
-    "dueDateRequired": "Due date is required"
+    "dueDateRequired": "Due date is required",
+    "paymentWebsiteInvalid": "Enter a web address, such as example.com"
   },
   "estimate": {
     "thePayee": "this payee",

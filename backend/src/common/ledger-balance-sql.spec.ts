@@ -6,8 +6,13 @@ import {
   ACCOUNT_BALANCES_AS_OF_DATES_SQL,
   LEDGER_EXCLUDES_VOID,
   LEDGER_MOVEMENT_PREDICATE,
+  LEDGER_BALANCE_EXPRESSION,
   LEDGER_TOP_LEVEL_ONLY,
+  PROVISIONAL_COUNTS_AS_OF_DATES_SQL,
+  ledgerBalanceAsOfExpression,
   ledgerBalanceJoin,
+  ledgerMovementPredicate,
+  ledgerProvisionalPredicate,
 } from "./ledger-balance.sql";
 
 /**
@@ -43,6 +48,20 @@ const BALANCE_FAMILY = [
   "action-history/",
   "delegation/",
   "import/",
+  "net-worth/",
+  "scheduled-transactions/",
+];
+
+/**
+ * The balance readers that report a provisional count. They read it through
+ * `loadProvisionalCounts` and never name the column, so what counts (non-VOID,
+ * top level, flagged, dated on or before the balance's day) is one predicate
+ * (`docs/specs/provisional-amounts.md` section 6, P5). The importer and
+ * the action history WRITE the flag, which is why they are not in this list.
+ */
+const PROVISIONAL_COUNT_READERS = [
+  "accounts/",
+  "delegation/",
   "net-worth/",
   "scheduled-transactions/",
 ];
@@ -92,6 +111,49 @@ describe("as-of ledger balance SQL", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("counts provisional legs through one predicate, never a balance reader's own", () => {
+    const offenders: string[] = [];
+    for (const relative of gitListFiles(SOURCE_ROOT)) {
+      if (!relative.endsWith(".ts") || relative.endsWith(".spec.ts")) continue;
+      if (!PROVISIONAL_COUNT_READERS.some((dir) => relative.startsWith(dir))) {
+        continue;
+      }
+      const source = stripComments(
+        readFileSync(join(SOURCE_ROOT, relative), "utf8"),
+      );
+      if (/amount_is_provisional|amountIsProvisional/.test(source)) {
+        offenders.push(relative);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("states a provisional leg as a ledger movement that carries the flag", () => {
+    expect(ledgerProvisionalPredicate()).toBe(
+      `(${LEDGER_MOVEMENT_PREDICATE} AND t.amount_is_provisional)`,
+    );
+    expect(ledgerProvisionalPredicate("")).toBe(
+      `(${ledgerMovementPredicate("")} AND amount_is_provisional)`,
+    );
+  });
+
+  it("bounds the provisional count at each as-of date, as the balance join is", () => {
+    expect(PROVISIONAL_COUNTS_AS_OF_DATES_SQL).toContain(
+      ledgerProvisionalPredicate(),
+    );
+    expect(PROVISIONAL_COUNTS_AS_OF_DATES_SQL).toContain(
+      "legs.transaction_date <= d.as_of",
+    );
+    expect(PROVISIONAL_COUNTS_AS_OF_DATES_SQL).toContain(
+      "t.account_id = ANY($1::uuid[])",
+    );
+    // The snapshot's bound, on request: the user's today, never CURRENT_DATE.
+    expect(PROVISIONAL_COUNTS_AS_OF_DATES_SQL).toContain(
+      "($3::date IS NULL OR t.transaction_date <= $3::date)",
+    );
+    expect(PROVISIONAL_COUNTS_AS_OF_DATES_SQL).not.toContain("CURRENT_DATE");
+  });
+
   it("scans a family that actually exists", () => {
     // A directory renamed out from under this list would silently scan
     // nothing, which looks exactly like compliance.
@@ -129,5 +191,17 @@ describe("as-of ledger balance SQL", () => {
       ledgerBalanceJoin("d.as_of"),
     );
     expect(ACCOUNT_BALANCES_AS_OF_DATES_SQL).toContain("unnest($3::date[])");
+  });
+
+  it("states a one-pass as-of balance as the balance expression filtered at its date", () => {
+    // The same opening balance plus the same sum, keeping only the rows on or
+    // before the date, so several balances of one account read in one pass
+    // over a join bounded at the latest of them equal the per-date reads.
+    expect(ledgerBalanceAsOfExpression("d.as_of")).toBe(
+      LEDGER_BALANCE_EXPRESSION.replace(
+        "SUM(t.amount)",
+        "SUM(t.amount) FILTER (WHERE t.transaction_date <= d.as_of)",
+      ),
+    );
   });
 });

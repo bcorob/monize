@@ -1,3 +1,5 @@
+import type { CategoryType } from '@/lib/category-type';
+
 export interface Category {
   id: string;
   userId: string;
@@ -18,15 +20,21 @@ export interface Category {
   /**
    * This category's own explicit automatic-sign choice, or `null` to inherit
    * from the nearest ancestor that has one (a root with none behaves as on).
-   * Never forced to match a parent the way `isIncome` is.
+   * Never forced to match a parent the way the type is.
    */
   autoSign: boolean | null;
   /** Resolved server-side by walking the ancestor chain; always a concrete boolean. */
   effectiveAutoSign: boolean;
-  isIncome: boolean;
+  /**
+   * Income, expense or transfer; a Transfer category goes only on a transfer.
+   * Read it through `@/lib/category-type`.
+   */
+  categoryType: CategoryType;
   isSystem: boolean;
   createdAt: string;
   transactionCount?: number;
+  /** Every row the delete guard refuses for (schedules, budget lines, ...); the list shows this. */
+  usageCount?: number;
 }
 
 /**
@@ -45,6 +53,11 @@ export interface CategoryAccountBreakdownRow {
   convertedCurrency?: string;
   /** `total` converted by the server at each row's own rate or date; null without one. */
   convertedTotal?: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate of what the other account
+   * received or sent) inside `total`; above 0 the panel marks the row.
+   */
+  provisionalCount?: number;
 }
 
 /**
@@ -89,7 +102,8 @@ export interface CreateCategoryData {
   description?: string;
   icon?: string;
   color?: string;
-  isIncome?: boolean;
+  /** The category type; a subcategory takes its parent's. */
+  type?: CategoryType;
   autoSign?: boolean | null;
 }
 

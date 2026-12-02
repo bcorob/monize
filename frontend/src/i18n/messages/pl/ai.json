@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "Asystent AI",
-    "subtitle": "Zadawaj pytania o swoje finanse w naturalnym języku"
+    "subtitle": "Zadawaj pytania o swoje finanse w naturalnym języku",
+    "eyebrow": "Asystent"
   },
   "bubble": {
     "launcherAriaLabel": "Otwórz asystenta AI",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "Pominięto",
     "reconciledBadge": "Uzgodniona",
     "reconciledWarning": "Ta transakcja jest uzgodniona. Jej zmiana wpłynie na zakończone uzgodnienie.",
+    "splitLineDeleteNote": "Usunie to tylko tę linię przelewu z transakcji podzielonej z {payee} z dnia {date} i przeliczy sumę podziału. Podział i jego pozostałe linie zostaną.",
+    "splitLineDeleteNoteNoPayee": "Usunie to tylko tę linię przelewu z transakcji podzielonej z dnia {date} i przeliczy sumę podziału. Podział i jego pozostałe linie zostaną.",
     "investmentActions": {
       "BUY": "Kupno",
       "SELL": "Sprzedaż",
@@ -232,7 +235,7 @@
     "tagColor": "Kolor",
     "tagIcon": "Ikona",
     "tagRemovedFrom": "Usunięty z",
-    "tagCarriedCount": "{count, plural, =0 {żadnej transakcji} one {# transakcji lub linii podziału} other {# transakcji i linii podziału}}",
+    "tagCarriedCount": "{count, plural, =0 {żadnej pozycji} one {# pozycji (transakcji, linii podziału, zaplanowanej transakcji lub papieru wartościowego)} other {# pozycji (transakcji, linii podziału, zaplanowanych transakcji i papierów wartościowych)}}",
     "createRuleTitle": "Utworzyć tę regułę?",
     "updateRuleTitle": "Zastosować tę zmianę reguły?",
     "deleteRuleTitle": "Usunąć tę regułę?",

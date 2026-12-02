@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Bu gerçekleşme için tarih değiştirildi",
     "splitBadge": "Bölünmüş ({count})",
     "autoPostBadge": "Açık",
+    "autoPostNextOnBadge": "Sonraki açık",
+    "autoPostNextOffBadge": "Sonraki kapalı",
+    "autoPostNextOnTitle": "{date} tarihli tekrar otomatik kaydedilir, ancak bu fatura normalde elle kaydedilir. Tekrarı Düzenle'den değiştirin.",
+    "autoPostNextOffTitle": "{date} tarihli tekrarı sizin kaydetmeniz için bırakılır, ancak bu fatura normalde otomatik kaydedilir. Tekrarı Düzenle'den değiştirin.",
     "inactiveSuffix": " — Pasif",
     "actionTitles": {
       "post": "İşlemi kaydet",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "{account} hesabında {security} için {action} işlemini kaydet. Bu tekrar farklıysa aşağıdan miktar / fiyat / toplamı ayarlayın.",
     "descriptionTransfer": "\"{name}\" transferini {sourceAccount} hesabından {targetAccount} hesabına kaydet.",
     "descriptionRegular": "\"{name}\" işlemini {account} hesabına kaydet. Yalnızca bu kayıt için gerekirse değerleri değiştirin.",
+    "paymentWebsite": "Ödeme web sitesi: <link>{site}</link>",
     "transactionDateLabel": "İşlem Tarihi",
     "todayButton": "Bugün",
     "quantityLabel": "Miktar (hisse)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "Toplam tutar zorunludur"
     },
     "estimatedHint": "Bu tutar bu tekrarın tahminidir. Olduğu gibi bırakırsanız yeni ödemeler geldikçe bu tekrar tahmini izlemeye devam eder. {detail}",
-    "keepEstimate": "Yeni ödemeler tahmini değiştirse bile bu tutarı koru"
+    "keepEstimate": "Yeni ödemeler tahmini değiştirse bile bu tutarı koru",
+    "autoPostLabel": "Vade tarihinde otomatik kaydet",
+    "autoPostNeedsAmount": "Bu tekrarı otomatik kaydetmek için tutarını girin. Tahmine bağlı kaldığı sürece onu kendiniz kaydederek onaylarsınız."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Hedef hesap seçin...",
     "transferAmountLabel": "Transfer Tutarı",
     "transferCategoryLabel": "Kategori (isteğe bağlı)",
-    "transferCategoryNote": "İsteğe bağlı: Bu transferi kategorilendirin (ör. düzenli bir yatırım katkısı) ki aylık kategori dökümünde görünsün. Gelir veya gider olarak sayılmaz.",
+    "transferCategoryNote": "İsteğe bağlı: bu transferi kategorilendirin (ör. yinelenen bir yatırım katkısı). Bir transfer kategorisi, transferi aylık kategori dökümünde o kategorinin altında listeler. Gelir veya gider sayılmaz.",
     "actionLabel": "İşlem",
     "securityLabel": "Menkul Kıymet",
     "securityPlaceholder": "Menkul kıymet seçin...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Vade tarihinde otomatik kaydet",
     "tagsLabel": "Etiketler",
     "tagsPlaceholder": "Etiket seçin...",
+    "paymentWebsiteLabel": "Ödeme Web Sitesi",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Yeni etiket oluştur...",
     "newTagTitle": "Yeni Etiket",
     "noPriceHistory": "Bu menkul kıymet için henüz fiyat geçmişi yok. Fiyatı manuel olarak girin.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "Ad zorunludur",
-    "dueDateRequired": "Vade tarihi zorunludur"
+    "dueDateRequired": "Vade tarihi zorunludur",
+    "paymentWebsiteInvalid": "Bir web adresi girin, ör. example.com"
   },
   "estimate": {
     "thePayee": "bu alıcı",

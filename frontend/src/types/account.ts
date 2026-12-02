@@ -211,6 +211,10 @@ export interface Account {
   // How many top-level rows are UNRECONCILED or CLEARED, whatever their date:
   // what the reconcile screen lists. Absent means no information, as above.
   unreconciledCount?: number;
+  // How many provisional transfer amounts (Monize's estimates, awaiting the
+  // other account's own import) are inside `currentBalance`. Absent means no
+  // information; read with `provisionalCountOf` (`lib/provisional-amount.ts`).
+  provisionalCount?: number;
   // ── Joint accounts ──
   // Present on rows shared TO the current user (grantee view): the account
   // belongs to another user but appears natively in this user's lists.
@@ -345,7 +349,16 @@ export interface UpdateAccountData extends Partial<CreateAccountData> {}
  */
 export interface AccountSummary {
   totalAccounts: number;
-  totalBalance: number;
+  /** Book balances converted into the default currency; `null` when one could not be converted. */
+  totalBalance: number | null;
+  /** The part of `totalBalance` that converted. */
+  knownTotalBalanceSubtotal?: number;
+  /** The currency `totalBalance` is in. */
+  totalBalanceCurrency?: string;
+  /** False when `totalBalance` is `null`; `fxComplete` below is the net-worth snapshot's. Read as `=== false`. */
+  totalBalanceFxComplete?: boolean;
+  /** `"ZZZ->USD"` for each pair `totalBalance` lacks. */
+  totalBalanceMissingRatePairs?: string[];
   totalAssets: number | null;
   totalLiabilities: number | null;
   netWorth: number | null;
@@ -361,6 +374,14 @@ export interface AccountSummary {
   missingRatePairs?: string[];
   unpricedSecurityIds?: string[];
   unpricedSymbols?: string[];
+  /**
+   * The provisional amounts inside `netWorth`, `totalAssets`,
+   * `totalLiabilities` and `totalBalance`. Absent means no information.
+   */
+  provisionalCount?: number;
+  assetsProvisionalCount?: number;
+  liabilitiesProvisionalCount?: number;
+  totalBalanceProvisionalCount?: number;
 }
 
 /**

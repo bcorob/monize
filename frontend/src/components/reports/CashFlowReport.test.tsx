@@ -21,8 +21,8 @@ vi.mock('@/hooks/useNumberFormat', async () => {
     }),
 };
 });
-vi.mock("@/hooks/useDateRange", () => ({
-  useDateRange: () => ({
+vi.mock("@/hooks/useReportPeriod", () => ({
+  useReportPeriod: () => ({
     dateRange: "6m",
     setDateRange: vi.fn(),
     startDate: "",
@@ -177,9 +177,32 @@ describe("CashFlowReport", () => {
     await waitFor(() => {
       expect(screen.getByText("Inflows by Category")).toBeInTheDocument();
     });
-    expect(screen.getByText("Outflows by Category")).toBeInTheDocument();
+    expect(screen.getByText("Spending After Refunds by Category")).toBeInTheDocument();
     expect(screen.getByText("Salary")).toBeInTheDocument();
     expect(screen.getByText("Groceries")).toBeInTheDocument();
+  });
+
+  it("shows a 100 purchase and a 150 refund as -50 in the category and its PDF row", async () => {
+    const netSpending = 100 - 150;
+    mockGetCashFlow.mockResolvedValue({
+      data: [],
+      totals: { income: 150, knownIncome: 150, expenses: 100, knownExpenses: 100, net: 50, knownNet: 50 },
+    });
+    mockGetIncomeBySource.mockResolvedValue({ data: [], totalIncome: 0, knownIncome: 0 });
+    mockGetSpendingByCategory.mockResolvedValue({
+      data: [{ categoryId: "groceries", categoryName: "Groceries", color: null, total: netSpending }],
+      totalSpending: netSpending, knownSpending: netSpending, netSpending: true,
+    });
+    await act(async () => { render(<CashFlowReport />); });
+    const heading = screen.getByRole("heading", { name: "Spending After Refunds by Category" });
+    const categoryRow = within(heading.parentElement!.parentElement!).getByText("Groceries").parentElement!;
+    expect(within(categoryRow).getByText("$-50")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByTestId("export-pdf")); });
+    expect(mockExportToPdf.mock.calls[0][0].additionalTables).toContainEqual(expect.objectContaining({
+      title: "Spending After Refunds by Category",
+      rows: [["Groceries", "$-50"]],
+      totalRow: ["Total Expenses", "$-50"],
+    }));
   });
 
   it("renders negative cash flow with orange styling", async () => {
@@ -233,7 +256,7 @@ describe("CashFlowReport", () => {
     });
     fireEvent.click(screen.getByTestId("bar-chart"));
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?startDate=2024-07-01&endDate=2024-07-31",
+      "/transactions?accountStatus=all&startDate=2024-07-01&endDate=2024-07-31",
     );
   });
 
@@ -270,11 +293,13 @@ describe("CashFlowReport", () => {
     });
     fireEvent.click(screen.getByText("Salary"));
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?categoryId=cat-salary&startDate=2024-07-01&endDate=2025-01-01",
+      "/transactions?categoryId=cat-salary&accountStatus=all&startDate=2024-07-01&endDate=2025-01-01",
     );
   });
 
   it("navigates on outflow category click", async () => {
+    mockGetAllAccounts.mockResolvedValue([{ id: 'acct-a', name: 'Checking', accountType: 'CHEQUING' }]);
+    localStorage.setItem('monize-reports-cash-flow-accounts', JSON.stringify(['acct-a']));
     mockGetCashFlow.mockResolvedValue({
       data: [],
       totals: { income: 0, expenses: 2000, net: -2000, knownIncome: 0, knownExpenses: 2000, knownNet: -2000 },
@@ -295,9 +320,10 @@ describe("CashFlowReport", () => {
     await waitFor(() => {
       expect(screen.getByText("Rent")).toBeInTheDocument();
     });
+    await waitFor(() => expect(mockGetSpendingByCategory.mock.lastCall?.[0].accountIds).toEqual(['acct-a']));
     fireEvent.click(screen.getByText("Rent"));
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?categoryId=cat-rent&startDate=2024-07-01&endDate=2025-01-01",
+      "/transactions?categoryId=cat-rent&accountIds=acct-a&accountStatus=all&startDate=2024-07-01&endDate=2025-01-01",
     );
   });
 
@@ -577,6 +603,50 @@ describe("CashFlowReport", () => {
       });
       const cards = mockExportToPdf.mock.calls[0][0].summaryCards as Array<{ note?: string }>;
       expect(cards.every((c) => c.note === undefined)).toBe(true);
+    });
+
+    // The category tables print Income by Source's and Spending by Category's
+    // rows, so each total row is that report's own total, partial marker
+    // included: the cash-flow total of the same window read 2.50 under two
+    // rows of 1.2474 whose total is 2.49 (issue #2413).
+    it("totals each PDF category table from its own report, marked when that report is partial", async () => {
+      mockGetCashFlow.mockResolvedValue({
+        data: [],
+        totals: { income: 2.5, expenses: 3000, net: -2997.5, knownIncome: 2.5, knownExpenses: 3000, knownNet: -2997.5 },
+        currency: "CAD",
+        missingCurrencies: [],
+        excludedCount: 0,
+      });
+      mockGetIncomeBySource.mockResolvedValue({
+        data: [
+          { categoryId: "c-1", categoryName: "Interest", total: 1.25 },
+          { categoryId: "c-2", categoryName: "Refunds", total: 1.25 },
+        ],
+        totalIncome: 2.49,
+        knownIncome: 2.49,
+        missingCurrencies: [],
+        excludedCount: 0,
+      });
+      mockGetSpendingByCategory.mockResolvedValue({
+        data: [{ categoryId: "c-3", categoryName: "Rent", total: 1000 }],
+        totalSpending: null,
+        knownSpending: 1000,
+        missingCurrencies: ["EUR"],
+        excludedCount: 1,
+      });
+      mockExportToPdf.mockResolvedValue(undefined);
+      await act(async () => {
+        render(<CashFlowReport />);
+      });
+      await screen.findByText("Total Inflows");
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("export-pdf"));
+      });
+      const tables = mockExportToPdf.mock.calls[0][0].additionalTables as Array<{ rows: string[][]; totalRow: string[] }>;
+      expect(tables[0].rows).toEqual([["Interest", "$1"], ["Refunds", "$1"]]);
+      expect(tables[0].totalRow[1]).toBe("$2");
+      expect(tables[1].totalRow[1]).toContain("$1000");
+      expect(tables[1].totalRow[1]).not.toBe("$1000");
     });
 
     it("disables the export while the data is loading", async () => {
@@ -948,6 +1018,29 @@ describe("CashFlowReport", () => {
         expect(lines).toContain("Tagged outflows: household: $25");
         expect(lines).toContain("Balance: $-65");
         expect(lines).toContain("Balance %: \u2014");
+      });
+
+      it("on: the tooltip keeps a tagged outflow under half a unit (issue #2412)", async () => {
+        // 0.40 rounded to a whole unit read 0, and the tooltip drops a zero
+        // outflow: the period's outflow vanished from it.
+        mockGetCashFlow.mockResolvedValue({
+          ...augResponse(),
+          data: [{ ...aug, income: 100, expenses: 40, net: 60 }],
+          buckets: [
+            {
+              ...augResponse().buckets[0],
+              data: [{ ...aug, income: 0, expenses: 0, net: 0, taggedInflows: 0, taggedOutflows: 0.4 }],
+              taggedInflows: 0,
+              taggedOutflows: 0.4,
+            },
+          ],
+        });
+        render(<CashFlowReport />);
+        fireEvent.click(await screen.findByRole("switch", switchName));
+
+        const lines = tooltipFor(["Income", "Expenses", "Balance", "TaggedInflows", "TaggedOutflows"]);
+        expect(lines).toContain("Tagged outflows: household: $0");
+        expect(lastChartData[0]).toMatchObject({ TaggedOutflows: 0.4, Balance: 59.6 });
       });
 
       it("the untagged tab returns to Net Cash Flow", async () => {

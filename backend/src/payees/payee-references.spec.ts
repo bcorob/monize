@@ -1,14 +1,15 @@
-import { readFileSync } from "fs";
-import { join } from "path";
 import { EntityManager } from "typeorm";
 import { Account } from "../accounts/entities/account.entity";
 import { EmailReceiptParser } from "../email-receipts/entities/email-receipt-parser.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { Warranty } from "../warranties/entities/warranty.entity";
+import { foreignKeysTo } from "../common/schema-references.test-helpers";
 import { PayeeAlias } from "./entities/payee-alias.entity";
 import {
   PAYEE_REFERENCE_MOVES,
+  countPayeeUsage,
+  findPayeeReferences,
   reassignPayeeReferences,
 } from "./payee-references";
 
@@ -24,46 +25,8 @@ import {
  * schema rather than against a list somebody has to remember to update.
  */
 
-const SCHEMA_PATH = join(__dirname, "..", "..", "..", "database", "schema.sql");
-
-/** Schema text with `--` comments blanked, so documentation cannot match. */
-const uncommented = readFileSync(SCHEMA_PATH, "utf8")
-  .split("\n")
-  .map((line) => line.replace(/--.*$/, ""))
-  .join("\n");
-
-/** Every `table.column` with a foreign key to `payees(id)`. */
-function parsePayeeReferences(sql: string): string[] {
-  const references: string[] = [];
-  const target = String.raw`REFERENCES\s+payees\s*\(\s*id\s*\)`;
-  const tableBlocks = sql.matchAll(
-    /CREATE TABLE(?: IF NOT EXISTS)?\s+(\w+)\s*\(([\s\S]*?)\n\);/g,
-  );
-  for (const [, table, body] of tableBlocks) {
-    for (const match of body.matchAll(
-      new RegExp(String.raw`^\s*(\w+)\s+[A-Za-z0-9_() ,]*?${target}`, "gim"),
-    )) {
-      references.push(`${table}.${match[1]}`);
-    }
-    for (const match of body.matchAll(
-      new RegExp(String.raw`FOREIGN KEY\s*\((\w+)\)\s*${target}`, "gi"),
-    )) {
-      references.push(`${table}.${match[1]}`);
-    }
-  }
-  for (const match of sql.matchAll(
-    new RegExp(
-      String.raw`ALTER TABLE\s+(?:IF EXISTS\s+)?(\w+)\s+ADD CONSTRAINT\s+\w+\s+FOREIGN KEY\s*\((\w+)\)\s*${target}`,
-      "gi",
-    ),
-  )) {
-    references.push(`${match[1]}.${match[2]}`);
-  }
-  return references.sort();
-}
-
 describe("PAYEE_REFERENCE_MOVES", () => {
-  const schemaReferences = parsePayeeReferences(uncommented);
+  const schemaReferences = foreignKeysTo("payees");
   const moved = Object.keys(PAYEE_REFERENCE_MOVES).sort();
 
   it("finds the references the schema is known to declare", () => {
@@ -99,7 +62,9 @@ describe("reassignPayeeReferences", () => {
   function makeManager() {
     return {
       update: jest.fn().mockResolvedValue({ affected: 2 }),
-      query: jest.fn().mockResolvedValue([[], 1]),
+      query: jest.fn((sql: string) =>
+        Promise.resolve(sql.startsWith("SELECT") ? [] : [[], 1]),
+      ),
     };
   }
 
@@ -148,8 +113,9 @@ describe("reassignPayeeReferences", () => {
       );
     }
     expect(Object.keys(result).sort()).toEqual(
-      Object.keys(PAYEE_REFERENCE_MOVES).sort(),
+      [...Object.keys(PAYEE_REFERENCE_MOVES), "json"].sort(),
     );
+    expect(result.json).toEqual({ rules: 0, reports: 0 });
     expect(result["transactions.payee_id"]).toBe(2);
     expect(result["shared_people.payee_id"]).toBe(1);
   });
@@ -175,5 +141,45 @@ describe("reassignPayeeReferences", () => {
     );
 
     expect(result["transactions.payee_id"]).toBe(0);
+  });
+});
+
+describe("findPayeeReferences and saved reports", () => {
+  it("refuses a payee named only by a saved report's filters, by kind and count", async () => {
+    const m = {
+      query: jest.fn((sql: string) =>
+        Promise.resolve(
+          sql.startsWith("SELECT id FROM")
+            ? []
+            : [{ count: sql.includes("FROM custom_reports") ? 2 : 0 }],
+        ),
+      ),
+    };
+    expect(
+      await findPayeeReferences(m as unknown as EntityManager, "u", "p-1"),
+    ).toEqual([{ kind: "customReports", count: 2 }]);
+    expect(m.query).toHaveBeenCalledWith(
+      expect.stringContaining("lower(filters::text) LIKE $2"),
+      ["u", "%p-1%"],
+    );
+  });
+
+  it("counts the same references in the list as in the guard", async () => {
+    const m = { query: jest.fn().mockResolvedValue([]) };
+    await countPayeeUsage(m as unknown as EntityManager, "u");
+    expect(
+      m.query.mock.calls.some(([sql]) => sql.includes("FROM custom_reports")),
+    ).toBe(true);
+  });
+});
+
+describe("findPayeeReferences with an uppercase id", () => {
+  it("matches rule JSON by the lowercase id", async () => {
+    const m = { query: jest.fn().mockResolvedValue([{ count: 0 }]) };
+    await findPayeeReferences(m as unknown as EntityManager, "u", "ABC-1");
+    expect(m.query).toHaveBeenCalledWith(
+      expect.stringContaining("FROM transaction_rules"),
+      ["u", "%abc-1%"],
+    );
   });
 });

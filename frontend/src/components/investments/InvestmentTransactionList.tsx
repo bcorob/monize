@@ -1,5 +1,6 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useMemo, useCallback, memo, Fragment } from 'react';
 import { useTranslations } from 'next-intl';
 import { useDateFormat } from '@/hooks/useDateFormat';
@@ -28,6 +29,9 @@ import { Account } from '@/types/account';
 import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useLongPress, type LongPressRowHandlers } from '@/hooks/useLongPress';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { useUiStyle } from '@/hooks/useUiStyle';
+import { InvestmentDayHeading } from '@/components/investments/variants/InvestmentDayHeading';
+import { InvestmentPebbleRegister } from '@/components/investments/variants/InvestmentPebbleRegister';
 import { RowActions } from '@/components/ui/row-actions/RowActions';
 import { RowActionSheet } from '@/components/ui/row-actions/RowActionSheet';
 import { DensityToggle } from '@/components/ui/DensityToggle';
@@ -54,6 +58,8 @@ interface InvestmentTransactionListProps {
   isLoading: boolean;
   onDelete?: (id: string) => void;
   onEdit?: (transaction: InvestmentTransaction) => void;
+  /** Opens a new entry pre-filled from the row (the row itself is untouched). */
+  onDuplicate?: (transaction: InvestmentTransaction) => void;
   onNewTransaction?: () => void;
   /**
    * Called after a status change committed. A VOID crossing moves holdings
@@ -112,6 +118,7 @@ interface InvestmentTransactionRowProps {
   formatQuantity: (value: number) => string;
   getRowHandlers: (tx: InvestmentTransaction) => LongPressRowHandlers;
   onEdit?: (tx: InvestmentTransaction) => void;
+  onDuplicate?: (tx: InvestmentTransaction) => void;
   onDeleteClick: (tx: InvestmentTransaction) => void;
   onCycleStatus: (tx: InvestmentTransaction) => void;
   hasActions: boolean;
@@ -175,6 +182,17 @@ interface InvestmentTransactionRowProps {
    * card cannot carry.
    */
   wrapped?: boolean;
+  /**
+   * The row sits under a date heading (`InvestmentDayHeading`, Folio at every
+   * width), so it drops its own date: the card's, and the
+   * tier row's Date cell (issues #2508, #2510).
+   */
+  groupedByDate?: boolean;
+  /**
+   * Folio's ledger: the status reads as its single-letter mark, which the
+   * legend under the table explains, as in the cash register.
+   */
+  ledger?: boolean;
 }
 
 const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
@@ -189,11 +207,14 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
   formatQuantity,
   getRowHandlers,
   onEdit,
+  onDuplicate,
   onDeleteClick,
   onCycleStatus,
   hasActions,
   hidden,
   wrapped = false,
+  groupedByDate = false,
+  ledger = false,
 }: InvestmentTransactionRowProps) {
   const tc = useTranslations('common');
   const actionInfoFor = useInvestmentActionInfo();
@@ -201,8 +222,8 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
 
   const actions = buildInvestmentTxActions(
     tx,
-    { edit: tc('actions.edit'), delete: tc('actions.delete') },
-    { onEdit, onDeleteClick },
+    { edit: tc('actions.edit'), duplicate: tc('actions.duplicate'), delete: tc('actions.delete') },
+    { onEdit, onDuplicate, onDeleteClick },
   );
 
   // Same treatment as the cash register: a VOID row is struck through and
@@ -226,7 +247,8 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
     return (
       <tr
         {...getRowHandlers(tx)}
-        className={`group hover:bg-gray-100 dark:hover:bg-gray-800 select-none bg-white dark:bg-gray-900 ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
+        data-band={index % 2}
+        className={`ui-register-row group hover:bg-gray-100 dark:hover:bg-gray-800 select-none bg-white dark:bg-gray-900 ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
       >
         <td className="p-0">
           {/* The inset is this table's own `cellPadding` -- the `wide` scale
@@ -251,6 +273,7 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
               onCycleStatus={onCycleStatus}
               voidText={voidText}
               hidden={hidden}
+              showDate={!groupedByDate}
             />
           </div>
         </td>
@@ -261,11 +284,14 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
   return (
     <tr
       {...getRowHandlers(tx)}
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
+      data-band={index % 2}
+      className={`ui-register-row group hover:bg-gray-100 dark:hover:bg-gray-800 select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${onEdit ? 'cursor-pointer' : ''} ${isVoid ? 'opacity-50' : ''}`}
     >
-      <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${voidText}`}>
-        {formatDate(tx.transactionDate)}
-      </td>
+      {!groupedByDate && (
+        <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${voidText}`}>
+          {formatDate(tx.transactionDate)}
+        </td>
+      )}
       <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 hidden lg:table-cell`}>
         <span title={accountName}>{accountName || '-'}</span>
       </td>
@@ -298,7 +324,7 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
           />
         </td>
       )}
-      <td className={`${cellPadding} whitespace-nowrap text-right text-sm font-medium text-gray-900 dark:text-gray-100 ${voidText}`}>
+      <td className={`${cellPadding} ui-register-money whitespace-nowrap text-right text-sm font-medium text-gray-900 dark:text-gray-100 ${voidText}`}>
         <InvestmentTotalValue
           tx={tx}
           formatCurrency={formatCurrency}
@@ -309,7 +335,7 @@ const InvestmentTransactionRow = memo(function InvestmentTransactionRow({
         <td className={`${cellPadding} whitespace-nowrap text-center hidden lg:table-cell`}>
           <StatusCellButton
             status={tx.status}
-            dense={density === 'dense'}
+            dense={density === 'dense' || ledger}
             onCycle={() => onCycleStatus(tx)}
           />
         </td>
@@ -329,6 +355,7 @@ export function InvestmentTransactionList({
   isLoading,
   onDelete,
   onEdit,
+  onDuplicate,
   onNewTransaction,
   onStatusChanged,
   filters,
@@ -424,7 +451,7 @@ export function InvestmentTransactionList({
   const { getRowHandlers } = useLongPress<InvestmentTransaction>({
     onLongPress: setContextTx,
     onClick: (transaction) => onEdit?.(transaction),
-    enabled: !!(onDelete || onEdit),
+    enabled: !!(onDelete || onEdit || onDuplicate),
   });
 
   const handleDeleteConfirm = useCallback(() => {
@@ -480,6 +507,17 @@ export function InvestmentTransactionList({
   // the `accounts` they pass, so neither has a column the card cannot carry.
   const isMobile = useIsMobile();
   const wrapped = isMobile && density === 'normal';
+  // Folio and Pebble draw this register the way they draw the cash register
+  // beside it (issues #2508, #2510). Folio is a ledger at every width: rules,
+  // green bars and the date as a group row over each day's trades, with no
+  // Date column. Pebble groups the day's trades into white blocks
+  // (`InvestmentPebbleRegister`) at every width and density, phones included,
+  // as the cash register's `PebbleRegister` does. The server orders this
+  // register by date, so a change of date is a new day. Standard is unchanged.
+  const uiStyle = useUiStyle();
+  const ledger = uiStyle === 'folio';
+  const pebbleList = uiStyle === 'pebble';
+  const groupedByDate = ledger;
 
   // The stored `investmentRegister` set (one per table kind), so the
   // Investments page and the account detail page's register panel follow the
@@ -519,13 +557,15 @@ export function InvestmentTransactionList({
     />
   );
 
-  // Eight data columns less the hidden ones, plus Actions when this surface
-  // offers any. Loop invariant, so it is resolved once rather than per row.
-  const colCount = 8 - hiddenColumns.size + (onDelete || onEdit ? 1 : 0);
+  // Eight data columns less the hidden ones (and the Date column a group row
+  // replaces), plus Actions when this surface offers any. Loop invariant, so
+  // it is resolved once rather than per row.
+  const colCount =
+    8 - hiddenColumns.size - (groupedByDate ? 1 : 0) + (onDelete || onEdit || onDuplicate ? 1 : 0);
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+      <div className={`${CARD_CLASS} p-3 sm:p-4`}>
         <div className="flex items-center gap-3 mb-3">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {t('transactionList.title')}
@@ -551,7 +591,7 @@ export function InvestmentTransactionList({
 
   if (transactions.length === 0 && !hasActiveFilters) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-4">
+      <div className={`${CARD_CLASS} p-3 sm:p-4`}>
         <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
           <div className="flex items-center gap-3">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -589,7 +629,7 @@ export function InvestmentTransactionList({
   };
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+    <div className={`${CARD_CLASS} overflow-hidden`}>
       <div className="px-3 pt-3 sm:px-4 sm:pt-4 flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-3">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -642,7 +682,8 @@ export function InvestmentTransactionList({
         {!ownsPaging && (
           <div className="ml-auto flex items-center gap-2">
             {columnChooser}
-            <DensityToggle view={densityView} size="md" />
+            {/* Pebble's block list has no row density to set. */}
+            {!pebbleList && <DensityToggle view={densityView} size="md" />}
           </div>
         )}
         </div>
@@ -729,7 +770,7 @@ export function InvestmentTransactionList({
 
       {ownsPaging && (
         <ListTopToolbar
-          densityView={densityView}
+          densityView={pebbleList ? undefined : densityView}
           viewToggle={viewModeToggle}
           currentPage={currentPage}
           totalPages={totalPages}
@@ -742,8 +783,27 @@ export function InvestmentTransactionList({
       )}
 
       {/* Brokerage Transactions Table */}
+      {pebbleList ? (
+        <InvestmentPebbleRegister
+          transactions={transactions}
+          today={today}
+          futureBoundaryIndex={futureBoundaryIndex}
+          accountMap={accountMap}
+          defaultCurrency={defaultCurrency}
+          formatCurrency={formatCurrency}
+          formatQuantity={formatQuantity}
+          getRowHandlers={getRowHandlers}
+          onEdit={onEdit}
+          onDuplicate={onDuplicate}
+          onDeleteClick={handleDeleteClick}
+          hasActions={!!(onDelete || onEdit || onDuplicate)}
+          onCycleStatus={handleCycleStatus}
+          hidden={hiddenColumns}
+          emptyText={t('transactionList.noTransactionsFiltered')}
+        />
+      ) : (
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className={`min-w-full divide-y divide-gray-200 dark:divide-gray-700 ${ledger ? 'ui-register' : ''}`}>
           {/* On a phone the wrapped card labels its own values, so the column
               header goes with the columns. Unlike the cash register and the
               list tables, there is nothing in this header row to keep: it
@@ -756,9 +816,11 @@ export function InvestmentTransactionList({
           {!wrapped && (
           <thead className="bg-gray-50 dark:bg-gray-800">
             <tr>
-              <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
-                {t('transactionList.dateColumn')}
-              </th>
+              {!groupedByDate && (
+                <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
+                  {t('transactionList.dateColumn')}
+                </th>
+              )}
               <th className={`${headerPadding} text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden lg:table-cell`}>
                 {t('transactionList.accountColumn')}
               </th>
@@ -778,7 +840,7 @@ export function InvestmentTransactionList({
                   {t('transactionList.priceColumn')}
                 </th>
               )}
-              <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
+              <th className={`${headerPadding} ui-register-money text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider`}>
                 {t('transactionList.totalColumn')}
               </th>
               {isVisible('status') && (
@@ -786,7 +848,7 @@ export function InvestmentTransactionList({
                   {tStatus('list.header.status')}
                 </th>
               )}
-              {(onDelete || onEdit) && (
+              {(onDelete || onEdit || onDuplicate) && (
                 <th className={`${headerPadding} text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider hidden min-[480px]:table-cell sticky right-0 bg-gray-50 dark:bg-gray-800`}>
                   {t('transactionList.actionsColumn')}
                 </th>
@@ -821,6 +883,14 @@ export function InvestmentTransactionList({
                       </td>
                     </tr>
                   )}
+                  {groupedByDate &&
+                    (index === 0 || transactions[index - 1].transactionDate !== tx.transactionDate) && (
+                      <InvestmentDayHeading
+                        date={tx.transactionDate}
+                        today={today}
+                        colSpan={wrapped ? 1 : colCount}
+                      />
+                    )}
                   <InvestmentTransactionRow
                     tx={tx}
                     accountName={accountMap.get(tx.accountId)}
@@ -833,11 +903,14 @@ export function InvestmentTransactionList({
                     formatQuantity={formatQuantity}
                     getRowHandlers={getRowHandlers}
                     onEdit={onEdit}
+                    onDuplicate={onDuplicate}
                     onDeleteClick={handleDeleteClick}
                     onCycleStatus={handleCycleStatus}
-                    hasActions={!!(onDelete || onEdit)}
+                    hasActions={!!(onDelete || onEdit || onDuplicate)}
                     hidden={hiddenColumns}
                     wrapped={wrapped}
+                    groupedByDate={groupedByDate}
+                    ledger={ledger}
                   />
                 </Fragment>
               );
@@ -845,6 +918,20 @@ export function InvestmentTransactionList({
           </tbody>
         </table>
       </div>
+      )}
+      {/* Folio's ledger prints each status as its mark; the legend reads them,
+          as under the cash register. Absent with the Status column, and below
+          `lg`, where that column's cells are not drawn. The wrapper carries
+          the breakpoint because the legend's own `display` rule is unlayered
+          and would override a utility on it. */}
+      {ledger && !wrapped && isVisible('status') && (
+        <div className="hidden lg:block">
+          <p className="ui-register-legend">
+            <span><span className="ui-register-mark">{tStatus('list.folio.markCleared')}</span> {tStatus('list.folio.legendCleared')}</span>
+            <span><span className="ui-register-mark">{tStatus('list.folio.markReconciled')}</span> {tStatus('list.folio.legendReconciled')}</span>
+          </p>
+        </div>
+      )}
 
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog
@@ -870,8 +957,8 @@ export function InvestmentTransactionList({
         actions={contextTx
           ? buildInvestmentTxActions(
               contextTx,
-              { edit: tc('actions.edit'), delete: tc('actions.delete') },
-              { onEdit, onDeleteClick: handleDeleteClick },
+              { edit: tc('actions.edit'), duplicate: tc('actions.duplicate'), delete: tc('actions.delete') },
+              { onEdit, onDuplicate, onDeleteClick: handleDeleteClick },
             )
           : []}
         onClose={() => setContextTx(null)}

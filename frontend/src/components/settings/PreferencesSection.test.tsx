@@ -52,6 +52,7 @@ const mockPreferences: UserPreferences = {
   timezone: 'UTC',
   theme: 'system',
   colorTheme: 'default',
+  uiStyle: 'standard',
   defaultCurrency: 'CAD',
   notificationEmail: false,
   twoFactorEnabled: false,
@@ -156,6 +157,21 @@ describe('PreferencesSection', () => {
       expect(toast.error).toHaveBeenCalledWith('Failed to save preferences');
     });
     await waitFor(() => expect(weekStart.value).toBe('1'));
+  });
+
+  it('saves what the + button opens as a view default, and puts it back when refused', async () => {
+    (userSettingsApi.updatePreferences as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('fail'));
+
+    render(<PreferencesSection preferences={mockPreferences} onPreferencesUpdated={mockOnPreferencesUpdated} />);
+
+    const addOpens = screen.getByLabelText('The + button opens') as HTMLSelectElement;
+    expect(addOpens.value).toBe('quickAdd');
+    await act(async () => {
+      fireEvent.change(addOpens, { target: { value: 'fullForm' } });
+    });
+    await act(async () => {}); // drain the rejection handler
+    expect(userSettingsApi.updatePreferences).toHaveBeenCalledWith({ viewDefaults: { mobileAddOpens: 'fullForm' } });
+    await waitFor(() => expect(addOpens.value).toBe('quickAdd'));
   });
 
   it('sends updated recent-transactions limit when changed and saved', async () => {
@@ -515,6 +531,26 @@ describe('PreferencesSection', () => {
 
     await waitFor(() => {
       expect(userSettingsApi.updatePreferences).toHaveBeenCalledWith({ colorTheme: 'latte' });
+    });
+  });
+
+  it('persists the UI style immediately on change, above the colour theme', async () => {
+    (userSettingsApi.updatePreferences as ReturnType<typeof vi.fn>).mockResolvedValue(mockPreferences);
+
+    render(<PreferencesSection preferences={mockPreferences} onPreferencesUpdated={mockOnPreferencesUpdated} />);
+
+    const groups = screen.getAllByRole('radiogroup');
+    const uiIndex = groups.findIndex((g) => g.getAttribute('aria-labelledby') === 'ui-style-label');
+    const colourIndex = groups.findIndex((g) => g.getAttribute('aria-labelledby') === 'color-theme-label');
+    expect(uiIndex).toBeGreaterThanOrEqual(0);
+    expect(uiIndex).toBeLessThan(colourIndex);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('radio', { name: /pebble/i }));
+    });
+
+    await waitFor(() => {
+      expect(userSettingsApi.updatePreferences).toHaveBeenCalledWith({ uiStyle: 'pebble' });
     });
   });
 

@@ -14,6 +14,7 @@ import { Modal } from '@/components/ui/Modal';
 import { HelpLink } from '@/components/help/HelpLink';
 import { ArrowsRightLeftIcon } from '@heroicons/react/24/outline';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { SplitEditor, SplitRow, createEmptySplits, toSplitRows } from '@/components/transactions/SplitEditor';
 import { toOverrideSplits } from './splitSerialization';
 import { bookSplitRowsAtMinorUnit } from '@/lib/minor-unit-booking';
@@ -31,7 +32,8 @@ import { Category } from '@/types/category';
 import { Account } from '@/types/account';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { investmentsApi } from '@/lib/investments';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
 import { totalFromQuantity, quantityFromTotal, roundPrice, usableClose } from '@/lib/investmentFold';
 import {
   roundToEntryPlaces,
@@ -48,6 +50,7 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useCurrencyDecimalsVersion } from '@/hooks/useCurrencyDecimalsVersion';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
 
 const logger = createLogger('OverrideEditorDialog');
 interface OverrideEditorDialogProps {
@@ -85,7 +88,11 @@ interface OverrideEditorDialogProps {
    * created category. The page owns the category list, so it owns the creation.
    * When omitted the pickers only select from what already exists.
    */
-  onCreateCategory?: (name: string) => Promise<Category | null | undefined>;
+  /** `holder` "transfer" creates a Transfer category (INV-CATEGORY-001). */
+  onCreateCategory?: (
+    name: string,
+    holder?: CategoryHolder,
+  ) => Promise<Category | null | undefined>;
 }
 
 export function OverrideEditorDialog({
@@ -126,6 +133,9 @@ export function OverrideEditorDialog({
   // Keep the estimate shown as this occurrence's own amount, so later
   // payments no longer move it.
   const [keepEstimate, setKeepEstimate] = useState(false);
+  // This occurrence's own auto-post switch, as shown: the override's choice,
+  // or what the schedule does when it has none.
+  const [autoPost, setAutoPost] = useState(false);
   const estimateText = useAmountEstimateText();
   const [categoryId, setCategoryId] = useState<string>('');
   const [description, setDescription] = useState<string>('');
@@ -184,6 +194,11 @@ export function OverrideEditorDialog({
     isInvestmentKind &&
     investmentAction != null &&
     ['DIVIDEND', 'INTEREST', 'CAPITAL_GAIN', 'RETURN_OF_CAPITAL'].includes(baseInvestmentAction(investmentAction));
+
+  // Whether an occurrence with no choice of its own auto-posts. An estimated
+  // schedule's never does: the estimate is confirmed by a person posting it.
+  const scheduleAutoPosts =
+    scheduledTransaction.autoPost && !scheduledTransaction.amountIsEstimated;
 
   // Re-render when the currency decimals registry fills, so a coin amount
   // loaded before `GET /currencies` answered is redrawn at the coin's places.
@@ -300,6 +315,7 @@ export function OverrideEditorDialog({
           : undefined;
       setEstimateSeed(seed === undefined ? undefined : seed === null ? null : toLoadedPlaces(seed));
       setKeepEstimate(false);
+      setAutoPost(existingOverride?.autoPost ?? scheduleAutoPosts);
       if (seed === null) {
         setAmount(0);
         setAmountUnknown(true);
@@ -578,17 +594,36 @@ export function OverrideEditorDialog({
     }
   };
 
-  const categoryOptions = useMemo(() => {
-    return buildCategoryTree(categories).map(({ category }) => {
-      const parentCategory = category.parentId
-        ? categories.find(c => c.id === category.parentId)
-        : null;
-      return {
-        value: category.id,
-        label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-      };
-    });
-  }, [categories]);
+  // The picker is shown for a scheduled ordinary transaction only (a transfer
+  // shows its category read-only), so it offers Income and Expense
+  // (INV-CATEGORY-001). A split line's picker is the split editor's own.
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(
+        categories,
+        'category',
+        (category, label) => ({
+          value: category.id,
+          label,
+          icon: categoryPickerIcon(category),
+        }),
+      ),
+    [categories],
+  );
+
+  // An estimate saved unchanged is not a stated amount: the occurrence
+  // keeps following the estimate as new payments arrive (issue #2096).
+  const followsEstimate =
+    !isSplit &&
+    ((typeof estimateSeed === 'number' && amount === estimateSeed && !keepEstimate) ||
+      (estimateSeed === null && amountUnknown));
+  // An estimated schedule's occurrence auto-posts only once it states its own
+  // amount (INV-OCCURRENCE-004); until then the switch is off and locked.
+  const autoPostLocked = !!scheduledTransaction.amountIsEstimated && followsEstimate;
+  const autoPostShown = autoPost && !autoPostLocked;
+  // Saved as the occurrence's own choice only where it differs from what the
+  // schedule does, so a later change to the schedule still reaches it.
+  const autoPostChoice = autoPostShown === scheduleAutoPosts ? null : autoPostShown;
 
   const handleSave = async () => {
     if (isInvestmentKind) {
@@ -624,10 +659,6 @@ export function OverrideEditorDialog({
       // For transfers, negate the amount (user enters positive, stored as negative)
       // An estimate saved unchanged is not a stated amount: the occurrence
       // keeps following the estimate as new payments arrive (issue #2096).
-      const followsEstimate =
-        !isSplit &&
-        ((typeof estimateSeed === 'number' && amount === estimateSeed && !keepEstimate) ||
-          (estimateSeed === null && amountUnknown));
       const savedAmount = followsEstimate
         ? null
         : scheduledTransaction.isTransfer
@@ -642,6 +673,7 @@ export function OverrideEditorDialog({
               investmentPrice === '' ? null : Number(investmentPrice),
             investmentTotalAmount:
               investmentTotalAmount === '' ? null : Number(investmentTotalAmount),
+            autoPost: autoPostChoice,
           }
         : {
             amount: savedAmount,
@@ -649,6 +681,7 @@ export function OverrideEditorDialog({
             description: description || null,
             isSplit,
             splits: isSplit ? toOverrideSplits(splits) : null,
+            autoPost: autoPostChoice,
           };
 
       // originalDate = the calculated occurrence date from the picker (overrideDate prop)
@@ -968,7 +1001,10 @@ export function OverrideEditorDialog({
                   onCreateNew={
                     onCreateCategory
                       ? async (name) => {
-                          const created = await onCreateCategory(name);
+                          const created = await onCreateCategory(
+                            name,
+                            'category',
+                          );
                           if (created) setCategoryId(created.id);
                         }
                       : undefined
@@ -995,6 +1031,30 @@ export function OverrideEditorDialog({
             maxLength={TRANSACTION_NOTE_MAX_LENGTH}
           />
         </div>
+
+        {/* This occurrence's own auto-post choice, both ways: on for one
+            occurrence of a manual schedule, off for one of an auto-posting
+            schedule. */}
+        <span className="inline-flex items-center">
+          <label className="flex items-center gap-2 cursor-pointer w-fit">
+            <ToggleSwitch
+              checked={autoPostShown}
+              onChange={setAutoPost}
+              label={t('overrideEditor.autoPostLabel')}
+              disabled={autoPostLocked}
+            />
+            <span className="text-sm text-gray-700 dark:text-gray-300">
+              {t('overrideEditor.autoPostLabel')}
+            </span>
+          </label>
+          {autoPostLocked && (
+            <InfoTooltip
+              text={t('overrideEditor.autoPostNeedsAmount')}
+              placement="top"
+              usePortal
+            />
+          )}
+        </span>
       </div>
 
       {/* Actions */}

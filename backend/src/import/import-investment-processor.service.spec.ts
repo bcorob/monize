@@ -13,6 +13,10 @@ import {
 import { Security } from "../securities/entities/security.entity";
 import { Holding } from "../securities/entities/holding.entity";
 import { ImportResultDto } from "./dto/import.dto";
+import {
+  answerCategoryFindOne,
+  categoryFitRepoMock,
+} from "../test-helpers/category-fit-testing";
 
 describe("ImportInvestmentProcessorService", () => {
   let service: ImportInvestmentProcessorService;
@@ -50,6 +54,8 @@ describe("ImportInvestmentProcessorService", () => {
   const managerOf = (ctx: ImportContext): Record<string, jest.Mock> =>
     ctx.manager as unknown as Record<string, jest.Mock>;
 
+  const chargeInsert = jest.fn().mockResolvedValue({});
+
   const makeMockManager = () => ({
     save: jest.fn().mockImplementation((entity: any) => {
       if (!entity.id) {
@@ -57,7 +63,11 @@ describe("ImportInvestmentProcessorService", () => {
       }
       return Promise.resolve(entity);
     }),
-    findOne: jest.fn().mockResolvedValue(null),
+    // A category the file maps to is the person's (`categoryIdForCategoryRow`
+    // reads it); every other read finds nothing.
+    findOne: jest
+      .fn()
+      .mockImplementation(answerCategoryFindOne(categoryFitRepoMock())),
     update: jest.fn().mockResolvedValue({ affected: 1 }),
     // `updateAccountBalance` moves a balance with one atomic
     // `current_balance = current_balance + $1` statement.
@@ -66,9 +76,12 @@ describe("ImportInvestmentProcessorService", () => {
     createQueryBuilder: jest.fn().mockReturnValue(makeMockQueryBuilder()),
     // `currencyMoneyDecimals` reads a transfer target's decimal places; no
     // row reads as the fiat default.
+    // Also the charge-line repository: a row's commission is written as one
+    // FEE line (`writeLegacyCommissionLines`, INV-CHARGE-001).
     getRepository: jest.fn().mockReturnValue({
       find: jest.fn().mockResolvedValue([]),
       query: jest.fn().mockResolvedValue([]),
+      insert: chargeInsert,
     }),
   });
 
@@ -103,6 +116,7 @@ describe("ImportInvestmentProcessorService", () => {
   };
 
   beforeEach(() => {
+    chargeInsert.mockClear();
     // The importer resolves a rate when a security's currency differs from the
     // cash account's rather than posting the security-currency number at par
     // (audit P5-003/P5-009 in the import path). Same-currency trades never reach
@@ -117,6 +131,56 @@ describe("ImportInvestmentProcessorService", () => {
   });
 
   describe("processTransaction", () => {
+    it("writes a trade's commission as one uncategorized FEE line of the same amount (INV-CHARGE-001)", async () => {
+      const ctx = makeContext({
+        securityMap: new Map<string, string | null>([["Apple Inc", "sec-1"]]),
+      });
+      await service.processTransaction(ctx, {
+        action: "Buy",
+        security: "Apple Inc",
+        quantity: 10,
+        price: 150,
+        commission: 9.99,
+        date: "2025-01-15",
+      });
+      const row = managerOf(ctx).save.mock.calls[0][0] as InvestmentTransaction;
+      expect(Number(row.commission)).toBe(9.99);
+      expect(chargeInsert).toHaveBeenCalledTimes(1);
+      expect(chargeInsert.mock.calls[0][0]).toEqual([
+        {
+          userId,
+          investmentTransactionId: row.id,
+          kind: "FEE",
+          amount: 9.99,
+          categoryId: null,
+          memo: null,
+          sortOrder: 0,
+          needsReview: false,
+        },
+      ]);
+    });
+
+    it("writes no line for a row with no commission, or for an action that takes none", async () => {
+      const ctx = makeContext({
+        securityMap: new Map<string, string | null>([["Apple Inc", "sec-1"]]),
+      });
+      await service.processTransaction(ctx, {
+        action: "Buy",
+        security: "Apple Inc",
+        quantity: 10,
+        price: 150,
+        date: "2025-01-15",
+      });
+      await service.processTransaction(ctx, {
+        action: "StkSplit",
+        security: "Apple Inc",
+        quantity: 2,
+        commission: 5,
+        date: "2025-01-16",
+      });
+      expect(chargeInsert).not.toHaveBeenCalled();
+    });
+
     it("should map BUY action and create investment transaction", async () => {
       const securityMap = new Map<string, string | null>();
       securityMap.set("Apple Inc", "sec-1");
@@ -147,6 +211,68 @@ describe("ImportInvestmentProcessorService", () => {
       expect(firstSaveArg.commission).toBe(9.99);
       // BUY: totalAmount = quantity * price + commission
       expect(firstSaveArg.totalAmount).toBe(1509.99);
+    });
+
+    it("refuses an action the map does not know instead of storing a BUY", async () => {
+      const ctx = makeContext({
+        securityMap: new Map([["Apple Inc", "sec-1"]]),
+      });
+
+      await expect(
+        service.processTransaction(ctx, {
+          action: "Reprice",
+          security: "Apple Inc",
+          price: 12.5,
+          amount: -100,
+          date: "2025-01-15",
+        }),
+      ).rejects.toThrow(/"Reprice".*amount -100/);
+      expect(managerOf(ctx).save).not.toHaveBeenCalled();
+      expect(ctx.importResult.imported).toBe(0);
+    });
+
+    it("keeps an empty action as a BUY", async () => {
+      const ctx = makeContext({
+        securityMap: new Map([["Apple Inc", "sec-1"]]),
+      });
+
+      await service.processTransaction(ctx, {
+        action: "",
+        security: "Apple Inc",
+        quantity: 1,
+        price: 10,
+        date: "2025-01-15",
+      });
+
+      expect(managerOf(ctx).save.mock.calls[0][0].action).toBe(
+        InvestmentAction.BUY,
+      );
+      expect(ctx.importResult.imported).toBe(1);
+    });
+
+    it("refuses a row for a deactivated security, saving nothing (#2323)", async () => {
+      const ctx = makeContext({
+        securityMap: new Map([["Vanguard 500", "sec-1"]]),
+      });
+      managerOf(ctx).query.mockImplementation(async (sql: string) =>
+        String(sql).includes("FROM securities") &&
+        String(sql).includes("FOR KEY SHARE")
+          ? [{ symbol: "VFIAX", is_active: false }]
+          : [[], 1],
+      );
+
+      await expect(
+        service.processTransaction(ctx, {
+          action: "Buy",
+          security: "Vanguard 500",
+          quantity: 10,
+          price: 100,
+          commission: 0,
+          date: "2025-01-15",
+        }),
+      ).rejects.toThrow(/VFIAX is deactivated/);
+      expect(managerOf(ctx).save).not.toHaveBeenCalled();
+      expect(ctx.importResult.imported).toBe(0);
     });
 
     describe("the bond series of a program-linked security (INV-BOND-007)", () => {
@@ -503,6 +629,40 @@ describe("ImportInvestmentProcessorService", () => {
       expect(firstSaveArg.totalAmount).toBe(25.5);
     });
 
+    it("stores a distribution the file gives no amount for at its net, the gross less its commission (INV-CHARGE-002)", async () => {
+      const ctx = makeContext({
+        securityMap: new Map<string, string | null>([
+          ["Vanguard ETF", "sec-2"],
+        ]),
+      });
+      await service.processTransaction(ctx, {
+        action: "Div",
+        security: "Vanguard ETF",
+        price: 25.5,
+        commission: 1.5,
+        date: "2025-03-01",
+      });
+      const row = managerOf(ctx).save.mock.calls[0][0];
+      // 25.50 paid, 1.50 taken off it: 24.00 arrived. Never 27.00.
+      expect(row.totalAmount).toBe(24);
+      expect(row.commission).toBe(1.5);
+
+      // With an amount, the file's figure is the fact, as before.
+      const stated = makeContext({
+        securityMap: new Map<string, string | null>([
+          ["Vanguard ETF", "sec-2"],
+        ]),
+      });
+      await service.processTransaction(stated, {
+        action: "Div",
+        security: "Vanguard ETF",
+        amount: 24,
+        commission: 1.5,
+        date: "2025-03-01",
+      });
+      expect(managerOf(stated).save.mock.calls[0][0].totalAmount).toBe(24);
+    });
+
     it("should map IntInc action to INTEREST", async () => {
       const ctx = makeContext();
       const qifTx = {
@@ -616,21 +776,6 @@ describe("ImportInvestmentProcessorService", () => {
       const qifTx = {
         action: "BuyX",
         security: "Test Stock",
-        quantity: 10,
-        price: 100,
-        date: "2025-03-01",
-      };
-
-      await service.processTransaction(ctx, qifTx);
-
-      const firstSaveArg = managerOf(ctx).save.mock.calls[0][0];
-      expect(firstSaveArg.action).toBe(InvestmentAction.BUY);
-    });
-
-    it("should default to BUY for unknown actions", async () => {
-      const ctx = makeContext();
-      const qifTx = {
-        action: "UnknownAction",
         quantity: 10,
         price: 100,
         date: "2025-03-01",
@@ -1148,6 +1293,75 @@ describe("ImportInvestmentProcessorService", () => {
       expect(cashTx).toBeDefined();
     });
 
+    it("writes a brokerage's cash leg as one plain row the investment row points at (#2436)", async () => {
+      // The investment row used to point at a brokerage-side transfer
+      // counterpart. An edit tears down the row `transaction_id` names, so it
+      // deleted the counterpart, orphaned the real cash row and wrote a second
+      // one in the cash account.
+      const securityMap = new Map<string, string | null>([
+        ["Vanguard ETF", "sec-2"],
+      ]);
+      const ctx = makeContext({
+        securityMap,
+        account: {
+          id: accountId,
+          currencyCode: "CAD",
+          accountSubType: AccountSubType.INVESTMENT_BROKERAGE,
+          linkedAccountId: "linked-acc-1",
+          name: "Brokerage",
+        } as any,
+      });
+      managerOf(ctx).findOne.mockImplementation((entity: any, opts: any) => {
+        if (entity === Security && opts?.where?.id === "sec-2") {
+          return Promise.resolve({
+            id: "sec-2",
+            symbol: "VTI",
+            currencyCode: "USD",
+          });
+        }
+        if (opts?.where?.id === "linked-acc-1") {
+          return Promise.resolve({ id: "linked-acc-1", currencyCode: "CAD" });
+        }
+        return Promise.resolve(null);
+      });
+      exchangeRateService.getRateForDate.mockResolvedValue(1.35);
+
+      await service.processTransaction(ctx, {
+        action: "Div",
+        security: "Vanguard ETF",
+        amount: 100,
+        date: "2025-03-01",
+      });
+
+      const saved = managerOf(ctx).save.mock.calls.map((c: any[]) => c[0]);
+      const cashRows = saved.filter(
+        (arg: any) => arg instanceof Transaction,
+      ) as Transaction[];
+      expect(cashRows).toHaveLength(1);
+      expect(cashRows[0]).toMatchObject({
+        accountId: "linked-acc-1",
+        amount: 135,
+        currencyCode: "CAD",
+        exchangeRate: 1.35,
+        isTransfer: false,
+      });
+      expect(cashRows[0].linkedTransactionId).toBeUndefined();
+      expect(
+        saved.some(
+          (arg: any) =>
+            arg?.accountId === accountId && arg instanceof Transaction,
+        ),
+      ).toBe(false);
+
+      const investmentTx = saved.find(
+        (arg: any) => arg instanceof InvestmentTransaction,
+      ) as InvestmentTransaction;
+      expect(investmentTx.transactionId).toBe(cashRows[0].id);
+      // The row's own rate is the one its cash leg was converted at, so an
+      // edit re-derives the same amount (INV-FX-002).
+      expect(investmentTx.exchangeRate).toBe(1.35);
+    });
+
     it("should format payee name with Buy label and security details", async () => {
       const securityMap = new Map<string, string | null>();
       securityMap.set("Test Stock", "sec-1");
@@ -1364,34 +1578,6 @@ describe("ImportInvestmentProcessorService", () => {
       await testActionMapping("RtrnCap", InvestmentAction.RETURN_OF_CAPITAL);
     });
 
-    it("maps MargInt to INTEREST", async () => {
-      await testActionMapping("MargInt", InvestmentAction.INTEREST);
-    });
-
-    it("maps MiscExp to INTEREST", async () => {
-      await testActionMapping("MiscExp", InvestmentAction.INTEREST);
-    });
-
-    it("maps MiscInc to INTEREST", async () => {
-      await testActionMapping("MiscInc", InvestmentAction.INTEREST);
-    });
-
-    it("maps Contrib to BUY", async () => {
-      await testActionMapping("Contrib", InvestmentAction.BUY);
-    });
-
-    it("maps ContribX to BUY when no transfer account (X suffix stripped)", async () => {
-      await testActionMapping("ContribX", InvestmentAction.BUY);
-    });
-
-    it("maps Withdrw to SELL", async () => {
-      await testActionMapping("Withdrw", InvestmentAction.SELL);
-    });
-
-    it("maps WithdrwX to SELL when no transfer account (X suffix stripped)", async () => {
-      await testActionMapping("WithdrwX", InvestmentAction.SELL);
-    });
-
     it("maps Exercise to BUY", async () => {
       await testActionMapping("Exercise", InvestmentAction.BUY);
     });
@@ -1406,10 +1592,6 @@ describe("ImportInvestmentProcessorService", () => {
 
     it("maps Vest to ADD_SHARES", async () => {
       await testActionMapping("Vest", InvestmentAction.ADD_SHARES);
-    });
-
-    it("maps Cash to INTEREST when no transfer account", async () => {
-      await testActionMapping("Cash", InvestmentAction.INTEREST);
     });
 
     it("Cash with transfer account is handled as a cash transfer, not an investment transaction", async () => {
@@ -1553,7 +1735,6 @@ describe("ImportInvestmentProcessorService", () => {
   describe("a named account on an action that is not a cash transfer", () => {
     it.each([
       ["DivX", InvestmentAction.DIVIDEND, 130],
-      ["MiscInc", InvestmentAction.INTEREST, 3],
       ["SellX", InvestmentAction.SELL, 91111.51],
     ])(
       "writes a %s row's cash into the investment account, not the named one",
@@ -1608,6 +1789,191 @@ describe("ImportInvestmentProcessorService", () => {
         expect(ctx.affectedAccountIds.has("acc-icici")).toBe(false);
       },
     );
+  });
+
+  // Quicken's cash-only actions have no investment action: each is a plain cash
+  // transaction in the cash account with no investment row. They used to map to
+  // INTEREST/SELL/BUY, so MiscExp and MargInt raised the balance, and
+  // Withdrw/Contrib were stored as security-less SELL/BUY rows with the
+  // opposite cash sign.
+  describe("Quicken cash-only actions post plain cash rows", () => {
+    const cashRowsOf = (ctx: ImportContext) => [
+      ...new Set(
+        managerOf(ctx)
+          .save.mock.calls.map(([e]) => e)
+          .filter((e) => e instanceof Object && "accountId" in e),
+      ),
+    ];
+    const balanceDeltas = (ctx: ImportContext) =>
+      managerOf(ctx).query.mock.calls.map(([, params]) => params);
+
+    it.each([
+      ["MiscExp", 25, -25],
+      ["MargInt", 40, -40],
+      ["MiscExp", -25, -25],
+      ["MiscInc", 12.5, 12.5],
+      ["MiscInc", -12.5, 12.5],
+      ["Withdrw", 300, -300],
+      ["Contrib", 300, 300],
+      ["MiscExpX", 25, -25],
+      ["WithdrwX", 300, -300],
+      ["ContribX", 300, 300],
+      ["Cash", -3016, -3016],
+      ["Cash", 3016, 3016],
+    ])(
+      "%s with amount %s moves the cash balance by %s, no investment row",
+      async (action, amount, delta) => {
+        const ctx = makeContext({
+          categoryMap: new Map([["Fees", "cat-fees"]]),
+        });
+
+        await service.processTransaction(ctx, {
+          action,
+          date: "2025-01-15",
+          amount,
+          category: "Fees",
+          payee: "P",
+        });
+
+        const rows = cashRowsOf(ctx);
+        expect(rows.some((e) => e instanceof InvestmentTransaction)).toBe(
+          false,
+        );
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          accountId,
+          amount: delta,
+          categoryId: "cat-fees",
+          currencyCode: "USD",
+          isTransfer: false,
+        });
+        expect(balanceDeltas(ctx)).toEqual([[delta, accountId]]);
+        expect(ctx.importResult.imported).toBe(1);
+      },
+    );
+
+    it("leaves a row uncategorized when its category is not mapped", async () => {
+      const ctx = makeContext();
+      await service.processTransaction(ctx, {
+        action: "MiscExp",
+        date: "2025-01-15",
+        amount: 25,
+        category: "Unmapped",
+      });
+      expect(cashRowsOf(ctx)[0]).toMatchObject({
+        amount: -25,
+        categoryId: null,
+      });
+    });
+
+    it("posts to the linked cash account of a brokerage", async () => {
+      const ctx = makeContext({
+        account: {
+          id: accountId,
+          currencyCode: "CAD",
+          accountSubType: AccountSubType.INVESTMENT_BROKERAGE,
+          linkedAccountId: "acc-cash",
+          name: "Brokerage",
+        } as any,
+      });
+      managerOf(ctx).findOne.mockResolvedValue({
+        id: "acc-cash",
+        currencyCode: "CAD",
+      });
+      await service.processTransaction(ctx, {
+        action: "MargInt",
+        date: "2025-01-15",
+        amount: 40,
+      });
+      expect(cashRowsOf(ctx)[0]).toMatchObject({
+        accountId: "acc-cash",
+        amount: -40,
+        currencyCode: "CAD",
+      });
+      expect(balanceDeltas(ctx)).toEqual([[-40, "acc-cash"]]);
+    });
+
+    it("ignores a named account on MiscExp: no transfer pair", async () => {
+      const ctx = makeContext({
+        accountMap: new Map([["ICICI Bank", "acc-icici"]]),
+      });
+      await service.processTransaction(ctx, {
+        action: "MiscExp",
+        date: "2025-01-15",
+        amount: 25,
+        isTransfer: true,
+        transferAccount: "ICICI Bank",
+      });
+      const rows = cashRowsOf(ctx);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ amount: -25, isTransfer: false });
+      expect(ctx.affectedAccountIds.has("acc-icici")).toBe(false);
+    });
+
+    it.each([
+      ["Withdrw", 300, -300, 300],
+      ["Contrib", 300, 300, -300],
+      ["Cash", -3016, -3016, 3016],
+    ])(
+      "%s naming a mapped account is a transfer pair (%s)",
+      async (action, amount, own, other) => {
+        const ctx = makeContext({
+          accountMap: new Map([["Chequing", "acc-chq"]]),
+        });
+        managerOf(ctx).findOne.mockImplementation((_e: any, opts: any) =>
+          Promise.resolve(
+            opts?.where?.id === "acc-chq"
+              ? { id: "acc-chq", currencyCode: "USD" }
+              : null,
+          ),
+        );
+        await service.processTransaction(ctx, {
+          action,
+          date: "2025-01-15",
+          amount,
+          isTransfer: true,
+          transferAccount: "Chequing",
+        });
+        const rows = cashRowsOf(ctx);
+        expect(rows.some((e) => e instanceof InvestmentTransaction)).toBe(
+          false,
+        );
+        expect(rows[0]).toMatchObject({
+          accountId,
+          amount: own,
+          isTransfer: true,
+        });
+        expect(rows[1]).toMatchObject({
+          accountId: "acc-chq",
+          amount: other,
+          isTransfer: true,
+          linkedTransactionId: rows[0].id,
+        });
+        expect(balanceDeltas(ctx)).toEqual([
+          [own, accountId],
+          [other, "acc-chq"],
+        ]);
+      },
+    );
+
+    it("skips a Withdrw that duplicates an existing transfer", async () => {
+      const ctx = makeContext({
+        accountMap: new Map([["Chequing", "acc-chq"]]),
+      });
+      managerOf(ctx).createQueryBuilder.mockReturnValue(
+        makeMockQueryBuilder(1),
+      );
+      await service.processTransaction(ctx, {
+        action: "Withdrw",
+        date: "2025-01-15",
+        amount: 300,
+        isTransfer: true,
+        transferAccount: "Chequing",
+      });
+      expect(ctx.importResult.skipped).toBe(1);
+      expect(ctx.importResult.imported).toBe(0);
+      expect(managerOf(ctx).save).not.toHaveBeenCalled();
+    });
   });
 
   describe("XIn / XOut cash transfers", () => {

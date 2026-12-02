@@ -12,7 +12,9 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 
 // Stub the heavy portfolio components -- they have their own tests.
 vi.mock('@/components/investments/PortfolioSummaryCard', () => ({
-  PortfolioSummaryCard: () => <div data-testid="portfolio-summary" />,
+  PortfolioSummaryCard: ({ summary }: { summary: { totalPortfolioValue: number } | null }) => (
+    <div data-testid="portfolio-summary">{summary ? summary.totalPortfolioValue : 'no summary'}</div>
+  ),
 }));
 vi.mock('@/components/investments/AssetAllocationChart', () => ({
   AssetAllocationChart: () => <div data-testid="allocation" />,
@@ -22,8 +24,25 @@ vi.mock('@/components/investments/InvestmentValueChart', () => ({
     <div data-testid="value-chart">{refreshKey}</div>
   ),
 }));
+// The stub exposes the two click handlers as buttons, so where a symbol or the
+// cash row navigates to is observable without the real list.
 vi.mock('@/components/investments/GroupedHoldingsList', () => ({
-  GroupedHoldingsList: () => <div data-testid="holdings" />,
+  GroupedHoldingsList: ({
+    onSecurityClick,
+    onCashClick,
+  }: {
+    onSecurityClick: (securityId: string) => void;
+    onCashClick: (cashAccountId: string) => void;
+  }) => (
+    <div data-testid="holdings">
+      <button type="button" onClick={() => onSecurityClick('sec-1')}>
+        open security
+      </button>
+      <button type="button" onClick={() => onCashClick('cash-1')}>
+        open cash
+      </button>
+    </div>
+  ),
 }));
 vi.mock('@/components/investments/InvestmentTransactionList', () => ({
   InvestmentTransactionList: () => <div data-testid="inv-tx-list" />,
@@ -274,6 +293,47 @@ describe('InvestmentDetailView', () => {
     await waitFor(() => expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(2));
   });
 
+  // A price refresh (the header's, or the automatic one every 15 minutes) moves
+  // the valuation only: the pair, the year's income and the realized gains are
+  // not priced, so they are not asked again.
+  it('re-asks only the summary when only the refresh key moved', async () => {
+    let rendered: ReturnType<typeof render>;
+    await act(async () => {
+      rendered = render(<InvestmentDetailView account={brokerage} refreshKey={0} />);
+    });
+    await waitFor(() => expect(screen.getByText('$60.00')).toBeInTheDocument());
+    mockGetPortfolioSummary.mockResolvedValueOnce({ totalPortfolioValue: 10400, holdings: [], holdingsByAccount: [], allocation: [] });
+
+    await act(async () => {
+      rendered!.rerender(<InvestmentDetailView account={brokerage} refreshKey={1} />);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('portfolio-summary')).toHaveTextContent('10400'));
+    expect(mockGetPortfolioSummary).toHaveBeenLastCalledWith(['br-1', 'cash-1']);
+    expect(mockGetInvestmentPair).toHaveBeenCalledTimes(1);
+    expect(mockGetRealizedGains).toHaveBeenCalledTimes(1);
+  });
+
+  // Nobody is waiting on that reload, and the figures it would replace are
+  // still a valuation: "No data", no income and no gains would be invented.
+  it('keeps every figure when the summary fails after a price refresh', async () => {
+    let rendered: ReturnType<typeof render>;
+    await act(async () => {
+      rendered = render(<InvestmentDetailView account={brokerage} refreshKey={0} />);
+    });
+    await waitFor(() => expect(screen.getByText('$60.00')).toBeInTheDocument());
+    mockGetPortfolioSummary.mockRejectedValueOnce(new Error('timeout'));
+
+    await act(async () => {
+      rendered!.rerender(<InvestmentDetailView account={brokerage} refreshKey={1} />);
+    });
+
+    expect(mockGetPortfolioSummary).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('portfolio-summary')).toHaveTextContent('10000');
+    expect(screen.getByText('$60.00')).toBeInTheDocument();
+    expect(screen.getByText('$100.00')).toBeInTheDocument();
+  });
+
   // Issue #1190: a cash deposit changed the cash balance the Holdings by Account
   // list draws, and only the register below it reloaded -- the holdings, the
   // summary card and the allocation kept their pre-write figures until the page
@@ -304,6 +364,20 @@ describe('InvestmentDetailView', () => {
     await waitFor(() =>
       expect(screen.getByTestId('value-chart')).toHaveTextContent('1'),
     );
+  });
+
+  // Issue #2255: the list was rendered without its click handlers, so the
+  // symbol drew as a link and clicking it did nothing.
+  it('opens the security when a holding is clicked', async () => {
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'open security' }));
+    expect(mockPush).toHaveBeenCalledWith('/securities/sec-1');
+  });
+
+  it('opens the cash register when the cash row is clicked', async () => {
+    await renderView();
+    fireEvent.click(screen.getByRole('button', { name: 'open cash' }));
+    expect(mockPush).toHaveBeenCalledWith('/transactions?accountId=cash-1');
   });
 
   it('falls back to a standalone brokerage when there is no pair', async () => {

@@ -16,7 +16,10 @@
     "summaryTotal": "Total Kategori",
     "summaryIncome": "Kategori Pendapatan",
     "summaryExpense": "Kategori Pengeluaran",
-    "summaryTopLevel": "Tingkat Atas"
+    "summaryTopLevel": "Tingkat Atas",
+    "eyebrow": "Bagan kategori",
+    "filterTransfers": "Transfer ({count})",
+    "summaryTransfer": "Kategori transfer"
   },
   "empty": {
     "heading": "Belum ada kategori",
@@ -69,7 +72,8 @@
     "iconNone": "Tanpa ikon",
     "descriptionLabel": "Deskripsi (opsional)",
     "submitCreate": "Buat Kategori",
-    "submitUpdate": "Perbarui Kategori"
+    "submitUpdate": "Perbarui Kategori",
+    "typeTransfer": "Transfer"
   },
   "list": {
     "emptyHeading": "Tidak ada kategori ditemukan",
@@ -83,15 +87,17 @@
     "badgeExpense": "Pengeluaran",
     "systemBadge": "(Sistem)",
     "inheritedColorTitle": "Diwarisi dari induk",
-    "viewTransactionsTitle": "Lihat transaksi dalam kategori ini"
+    "viewTransactionsTitle": "Lihat transaksi dalam kategori ini",
+    "badgeTransfer": "Transfer"
   },
   "deleteDialog": {
     "title": "Hapus \"{name}\"",
     "checkingUsage": "Memeriksa penggunaan...",
-    "usedBy": "Kategori ini digunakan oleh {count, plural, one {# item} other {# item}} (transaksi dan/atau tagihan & setoran terjadwal).",
+    "usedBy": "Kategori ini digunakan oleh {count, plural, other {# catatan}}: transaksi, tagihan & setoran terjadwal, anggaran, aturan, laporan, dan lainnya.",
     "reassignLabel": "Tetapkan ulang ke:",
     "leaveUncategorized": "Biarkan tanpa kategori",
     "safeToDelete": "Kategori ini tidak digunakan. Kategori ini dapat dihapus dengan aman.",
+    "usageUnknown": "Tidak dapat memeriksa di mana kategori ini digunakan. Jika masih digunakan, penghapusan ditolak dan tidak ada yang berubah.",
     "cannotUndo": "Tindakan ini tidak dapat dibatalkan."
   },
   "validation": {

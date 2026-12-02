@@ -20,6 +20,7 @@
     "englishOnly": "Las notas de esta versión solo están en inglés. Monize, incluidas las visitas guiadas, sigue tu configuración de idioma."
   },
   "transferPayee": "{direction, select, to {Transferencia a {name}} other {Transferencia desde {name}}}",
+  "transferBadge": "Transferencia",
   "save": "Guardar",
   "cancel": "Cancelar",
   "delete": "Eliminar",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Personalizado",
     "startDate": "Fecha de inicio",
-    "endDate": "Fecha de fin"
+    "endDate": "Fecha de fin",
+    "previousPeriod": "Período anterior",
+    "nextPeriod": "Período siguiente",
+    "choosePeriod": "Período: {period}. Elegir otro",
+    "periods": "Períodos",
+    "startYear": "Año de inicio",
+    "endYear": "Año de fin"
   },
   "colorPicker": {
     "custom": "Personalizado:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Crear \"{value}\"",
     "deleteOption": "Eliminar «{value}»"
+  },
+  "iconSelect": {
+    "filter": "Buscar...",
+    "noMatches": "Sin coincidencias"
   },
   "passwordInput": {
     "show": "Mostrar entrada",
@@ -258,6 +269,10 @@
     "explanation": "Total parcial: {count, plural, one {# importe} other {# importes}} no se pudieron incluir, por lo que la cifra mostrada los excluye. No hay tipo de cambio a {displayCurrency} para {currencies}.",
     "explanationExcluded": "Total parcial: {count, plural, one {# importe} other {# importes}} no se pudieron calcular, por lo que la cifra mostrada los excluye."
   },
+  "provisionalTotal": {
+    "srSuffix": "(incluye importes estimados)",
+    "explanation": "Incluye importes estimados: {count, plural, one {# importe de esta cifra es una estimación} other {# importes de esta cifra son estimaciones}} que Monize hizo al tipo de cambio histórico para el otro lado de una transferencia entre divisas. Cada uno sigue siendo una estimación hasta que se importe el archivo propio de esa cuenta o se confirme el importe. Busca is:provisional en las transacciones para verlos."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Importe no disponible",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Incluye {count, plural, one {# transacción planificada vencida} other {# transacciones planificadas vencidas}}"
+  },
+  "recordInUse": {
+    "intro": "No se puede eliminar mientras estos elementos lo usen. Abra uno para verlo:",
+    "kinds": {
+      "transactions": "{count, plural, one {# transacción} other {# transacciones}}",
+      "scheduledTransactions": "{count, plural, one {# transacción programada} other {# transacciones programadas}}",
+      "warranties": "{count, plural, one {# garantía} other {# garantías}}",
+      "emailReceiptParsers": "{count, plural, one {# perfil de recibos por correo} other {# perfiles de recibos por correo}}",
+      "loanOverpaymentPayee": "{count, plural, one {# cuenta de préstamo (beneficiario de pagos extra)} other {# cuentas de préstamo (beneficiario de pagos extra)}}",
+      "sharedPeople": "{count, plural, one {# persona de gastos compartidos} other {# personas de gastos compartidos}}",
+      "sharedPostings": "{count, plural, one {# apunte de gastos compartidos} other {# apuntes de gastos compartidos}}",
+      "rules": "{count, plural, one {# regla} other {# reglas}}",
+      "subcategories": "{count, plural, one {# subcategoría} other {# subcategorías}}",
+      "budgetLines": "{count, plural, one {# línea de presupuesto} other {# líneas de presupuesto}}",
+      "budgetPeriods": "{count, plural, one {# período presupuestario} other {# períodos presupuestarios}}",
+      "payrollDeductionRules": "{count, plural, one {# regla de deducción de nómina} other {# reglas de deducción de nómina}}",
+      "loanFees": "{count, plural, one {# comisión de préstamo} other {# comisiones de préstamo}}",
+      "loanAccounts": "{count, plural, one {# cuenta de préstamo} other {# cuentas de préstamo}}",
+      "customReports": "{count, plural, one {# informe personalizado} other {# informes personalizados}}",
+      "monteCarloScenarios": "{count, plural, one {# escenario de Monte Carlo} other {# escenarios de Monte Carlo}}",
+      "investmentReports": "{count, plural, one {# informe de inversión} other {# informes de inversión}}",
+      "holdings": "{count, plural, one {# posición} other {# posiciones}}",
+      "investmentTransactions": "{count, plural, one {# transacción de inversión} other {# transacciones de inversión}}",
+      "gemStrategies": "{count, plural, one {# estrategia GEM} other {# estrategias GEM}}",
+      "securityDocuments": "{count, plural, one {# documento de valor} other {# documentos de valores}}",
+      "bankSyncLinks": "{count, plural, one {# vínculo de sincronización bancaria} other {# vínculos de sincronización bancaria}}",
+      "sharedIntegrations": "{count, plural, one {# integración de gastos compartidos} other {# integraciones de gastos compartidos}}",
+      "linkedAccounts": "{count, plural, one {# cuenta vinculada} other {# cuentas vinculadas}}",
+      "securities": "{count, plural, one {# valor} other {# valores}}"
+    },
+    "title": "No se puede eliminar \"{name}\"",
+    "close": "Cerrar"
   }
 }

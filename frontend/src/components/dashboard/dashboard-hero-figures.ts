@@ -2,6 +2,7 @@ import type { MonthlyNetWorth } from '@/types/net-worth';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { netWorthIsPartial, partialTotalFor } from '@/lib/net-worth-completeness';
 import { roundMoney } from '@/lib/format';
+import { provisionalCountOf } from '@/lib/provisional-amount';
 
 /**
  * The dashboard hero's figures, read from the monthly net worth series the
@@ -12,6 +13,11 @@ export interface HeroSnapshot {
   netWorth: ConvertedTotal;
   assets: ConvertedTotal;
   liabilities: ConvertedTotal;
+  /**
+   * The provisional amounts inside each of the three figures, `0` when there
+   * are none or the response does not say (`provisionalCountOf`).
+   */
+  provisional: { netWorth: number; assets: number; liabilities: number };
 }
 
 /**
@@ -31,6 +37,11 @@ export function heroSnapshot(series: readonly MonthlyNetWorth[]): HeroSnapshot |
       last.liabilitiesFxComplete ?? last.fxComplete,
       last.missingRatePairs,
     ),
+    provisional: {
+      netWorth: provisionalCountOf(last.provisionalCount),
+      assets: provisionalCountOf(last.assetsProvisionalCount),
+      liabilities: provisionalCountOf(last.liabilitiesProvisionalCount),
+    },
   };
 }
 
@@ -45,9 +56,11 @@ export interface HeroMonthChange {
 
 /**
  * Net worth's change this month: the newest month against the one before it,
- * rounded at the reporting currency's money precision (`moneyDecimalsForCurrency`)
- * only to shed float error -- never to whole units or to cents.
- * `null` with fewer than two months, where there is nothing to compare.
+ * as the server worked it out (`netWorthChange`, one rounding of the two
+ * months' unrounded difference). A response without it (an older backend)
+ * takes the difference of the two readings here, rounded at the reporting
+ * currency's money precision (`moneyDecimalsForCurrency`) only to shed float
+ * error. `null` with fewer than two months, where there is nothing to compare.
  */
 export function heroMonthChange(
   series: readonly MonthlyNetWorth[],
@@ -56,7 +69,7 @@ export function heroMonthChange(
   if (series.length < 2) return null;
   const last = series[series.length - 1];
   const previous = series[series.length - 2];
-  const amount = roundMoney(last.netWorth - previous.netWorth, moneyDecimals);
+  const amount = last.netWorthChange ?? roundMoney(last.netWorth - previous.netWorth, moneyDecimals);
   return {
     known: !netWorthIsPartial(last) && !netWorthIsPartial(previous),
     amount,

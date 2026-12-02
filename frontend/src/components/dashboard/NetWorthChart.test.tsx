@@ -1,3 +1,4 @@
+import { cloneElement, type ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act } from '@testing-library/react';
 import { render, screen, fireEvent, within } from '@/test/render';
@@ -16,6 +17,10 @@ const getMonthly = vi.fn();
 vi.mock('@/lib/net-worth', () => ({
   netWorthApi: { getMonthly: (...a: unknown[]) => getMonthly(...a) },
 }));
+
+// The last tooltip element the chart was given, so a case can render it over
+// a row the chart was handed.
+let lastTooltip: ReactElement | null = null;
 
 vi.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: any) => <div data-testid="responsive-container">{children}</div>,
@@ -38,6 +43,7 @@ vi.mock('recharts', () => ({
     <div data-testid="y-axis" data-domain={JSON.stringify(domain)} />
   ),
   Tooltip: ({ content }: any) => {
+    lastTooltip = content;
     // `content` is a React element; invoke its function component so the
     // tooltip's render branches are exercised.
     const fn = content?.type;
@@ -130,6 +136,50 @@ describe('NetWorthChart', () => {
     expect(screen.getByText('$15000')).toBeInTheDocument();
     // The title is the way to the report; there is no second link under the chart.
     expect(screen.queryByText('View full report')).not.toBeInTheDocument();
+  });
+
+  it('marks the current net worth when the latest month includes an estimated amount', async () => {
+    await renderWidget([twoMonths[0], { ...twoMonths[1], provisionalCount: 1 }]);
+    expect(screen.getByText('$15000')).toBeInTheDocument();
+    expect(screen.getByTestId('provisional-mark')).toBeInTheDocument();
+  });
+
+  it('adds no mark at a count of 0 or without one', async () => {
+    await renderWidget([{ ...twoMonths[0], provisionalCount: 2 }, { ...twoMonths[1], provisionalCount: 0 }]);
+    expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+  });
+
+  it('shows both marks on a latest month that is partial and provisional', async () => {
+    await renderWidget([
+      twoMonths[0],
+      { ...twoMonths[1], fxComplete: false, missingRatePairs: ['EUR->USD'], provisionalCount: 1 },
+    ]);
+    expect(screen.getByTestId('partial-total-marker')).toBeInTheDocument();
+    expect(screen.getByTestId('provisional-mark')).toBeInTheDocument();
+  });
+
+  it('asks for the history again when a price refresh wrote new prices, keeping the chart meanwhile', async () => {
+    getMonthly.mockResolvedValue(twoMonths);
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<NetWorthChart isLoading={false} refreshKey={0} />);
+    });
+    expect(screen.getByText('$15000')).toBeInTheDocument();
+
+    let answer: (value: unknown[]) => void = () => {};
+    getMonthly.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await act(async () => {
+      view.rerender(<NetWorthChart isLoading={false} refreshKey={1} />);
+    });
+    expect(getMonthly).toHaveBeenCalledTimes(2);
+    // The same question asked again: the chart drawn stays until it answers.
+    expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
+    expect(screen.getByText('$15000')).toBeInTheDocument();
+
+    await act(async () => {
+      answer([twoMonths[0], { ...twoMonths[1], assets: 16000, netWorth: 16000 }]);
+    });
+    expect(screen.getByText('$16000')).toBeInTheDocument();
   });
 
   it('fetches the configured window, month-aligned', async () => {
@@ -293,6 +343,32 @@ describe('NetWorthChart', () => {
     // Single data point: change = 0, percent = 0
     expect(screen.getByText('$10000')).toBeInTheDocument();
     expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
+  });
+
+  describe('figures from the server, not from whole units (issue #2412)', () => {
+    // 100.404 and 100.898 read 100.40 and 100.90: rounded to whole units they
+    // were 100 and 101, a change of 1, and half a unit apart as readings; the
+    // server's change, 0.494, reads 0.49. The last month's sides, 10.60 and
+    // 0.40, read 11 and 0 in whole units, where its own net worth is 10.20.
+    const months = [
+      { month: '2024-01-01', assets: 100.4, liabilities: 0, netWorth: 100.4, netWorthChangeFromStart: 0 },
+      { month: '2024-06-01', assets: 10.6, liabilities: 0.4, netWorth: 100.9, netWorthChangeFromStart: 0.49 },
+    ];
+
+    it("reads the window's change from the server", async () => {
+      await renderWidget(months);
+      expect(screen.getByText(/\+\$0 /)).toBeInTheDocument();
+      expect(screen.queryByText(/\+\$1 /)).not.toBeInTheDocument();
+    });
+
+    it("prints the month's own net worth in the composition tooltip", async () => {
+      await renderWidget([months[0], { ...months[1], netWorth: 10.2 }]);
+      fireEvent.click(screen.getByTitle('100% Stacked Bar'));
+      const rows = JSON.parse(screen.getByTestId('bar-chart').getAttribute('data-points')!);
+      render(cloneElement(lastTooltip as ReactElement<any>, { active: true, payload: [{ payload: rows[1] }] }));
+      const lines = Array.from(document.querySelectorAll('p')).map((p) => p.textContent);
+      expect(lines).toContain('Net Worth: $10');
+    });
   });
 
   describe('a month the server could not fully convert', () => {

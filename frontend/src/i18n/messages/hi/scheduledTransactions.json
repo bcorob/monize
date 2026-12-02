@@ -25,6 +25,10 @@
     "modifiedDateTitle": "इस आवृत्ति के लिए तारीख बदली गई",
     "splitBadge": "विभाजन ({count})",
     "autoPostBadge": "चालू",
+    "autoPostNextOnBadge": "अगली चालू",
+    "autoPostNextOffBadge": "अगली बंद",
+    "autoPostNextOnTitle": "{date} की घटना स्वचालित रूप से पोस्ट होगी, हालाँकि यह बिल सामान्यतः हाथ से पोस्ट किया जाता है। इसे घटना संपादित करें में बदलें।",
+    "autoPostNextOffTitle": "{date} की घटना आपको स्वयं पोस्ट करनी है, हालाँकि यह बिल सामान्यतः स्वचालित रूप से पोस्ट होता है। इसे घटना संपादित करें में बदलें।",
     "inactiveSuffix": " — निष्क्रिय",
     "actionTitles": {
       "post": "लेन-देन पोस्ट करें",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "{account} पर {action} {security} पोस्ट करें। यदि यह घटना भिन्न है तो नीचे मात्रा / मूल्य / कुल समायोजित करें।",
     "descriptionTransfer": "स्थानांतरण \"{name}\" {sourceAccount} से {targetAccount} को पोस्ट करें।",
     "descriptionRegular": "\"{name}\" को {account} में पोस्ट करें। यदि केवल इस पोस्टिंग के लिए आवश्यक हो तो नीचे मान बदलें।",
+    "paymentWebsite": "भुगतान वेबसाइट: <link>{site}</link>",
     "transactionDateLabel": "लेन-देन तिथि",
     "todayButton": "आज",
     "quantityLabel": "मात्रा (शेयर)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "कुल राशि आवश्यक है"
     },
     "estimatedHint": "यह राशि इस घटना का अनुमान है। इसे जैसा है वैसा छोड़ दें तो नए भुगतान आने पर यह घटना अनुमान का पालन करती रहेगी। {detail}",
-    "keepEstimate": "यह राशि रखें, भले ही नए भुगतान अनुमान बदल दें"
+    "keepEstimate": "यह राशि रखें, भले ही नए भुगतान अनुमान बदल दें",
+    "autoPostLabel": "देय तिथि पर स्वतः पोस्ट करें",
+    "autoPostNeedsAmount": "इस घटना को स्वचालित रूप से पोस्ट करने के लिए इसकी राशि दर्ज करें। जब तक यह अनुमान का पालन करती है, आप इसे स्वयं पोस्ट करके पुष्टि करते हैं।"
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "गंतव्य खाता चुनें...",
     "transferAmountLabel": "स्थानांतरण राशि",
     "transferCategoryLabel": "श्रेणी (वैकल्पिक)",
-    "transferCategoryNote": "वैकल्पिक: इस ट्रांसफ़र को श्रेणीबद्ध करें (उदाहरण के लिए, एक आवर्ती निवेश योगदान) ताकि यह मासिक श्रेणी विवरण में दिखाई दे। इसे आय या व्यय के रूप में नहीं गिना जाता।",
+    "transferCategoryNote": "वैकल्पिक: इस ट्रांसफर को श्रेणी दें (जैसे नियमित निवेश योगदान)। ट्रांसफर श्रेणी इसे मासिक श्रेणी विवरण में उस श्रेणी के अंतर्गत सूचीबद्ध करती है। यह आय या खर्च के रूप में नहीं गिना जाता।",
     "actionLabel": "क्रिया",
     "securityLabel": "प्रतिभूति",
     "securityPlaceholder": "प्रतिभूति चुनें...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "देय तिथि पर स्वतः पोस्ट करें",
     "tagsLabel": "टैग",
     "tagsPlaceholder": "टैग चुनें...",
+    "paymentWebsiteLabel": "भुगतान वेबसाइट",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "नया टैग बनाएँ...",
     "newTagTitle": "नया टैग",
     "noPriceHistory": "इस प्रतिभूति के लिए अभी कोई मूल्य इतिहास नहीं है। मूल्य मैन्युअल रूप से दर्ज करें।",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "नाम आवश्यक है",
-    "dueDateRequired": "देय तिथि आवश्यक है"
+    "dueDateRequired": "देय तिथि आवश्यक है",
+    "paymentWebsiteInvalid": "वेब पता दर्ज करें, जैसे example.com"
   },
   "estimate": {
     "thePayee": "इस प्राप्तकर्ता",

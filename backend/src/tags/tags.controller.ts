@@ -49,10 +49,13 @@ export class TagsController {
 
   @Get("transaction-counts")
   @AllowDelegate()
-  @ApiOperation({ summary: "Get transaction counts for all tags" })
+  @ApiOperation({
+    summary:
+      "Get how many records reference each tag (links, schedules, securities, rules, saved reports)",
+  })
   @ApiResponse({
     status: 200,
-    description: "Transaction counts retrieved successfully",
+    description: "Reference counts retrieved successfully",
   })
   getAllTransactionCounts(@Request() req) {
     return this.tagsService.getAllTransactionCounts(req.user.id);
@@ -89,6 +92,16 @@ export class TagsController {
   @ApiResponse({ status: 200, description: "Count retrieved successfully" })
   getTransactionCount(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
     return this.tagsService.getTransactionCount(req.user.id, id);
+  }
+
+  @Get(":id/delete-impact")
+  @AllowDelegate()
+  @ApiOperation({
+    summary: "Count every place a delete would remove this tag from",
+  })
+  @ApiResponse({ status: 200, description: "Counts retrieved successfully" })
+  getDeleteImpact(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
+    return this.tagsService.getDeleteImpact(req.user.id, id);
   }
 
   @Post()

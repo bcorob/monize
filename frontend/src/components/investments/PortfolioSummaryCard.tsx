@@ -1,10 +1,12 @@
 'use client';
 
-import { useMemo } from 'react';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { type ReactNode, useMemo } from 'react';
 import { useTranslations } from 'next-intl';
 import { PortfolioSummary } from '@/types/investment';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
+import { useWithheldReason } from '@/hooks/useWithheldReason';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import {
@@ -16,9 +18,12 @@ import {
   hasIncompleteData,
   type IncompleteDataCauses,
 } from '@/lib/incomplete-data-ranges';
-import { gainLossColor } from '@/lib/format';
+import { gainLossColor, moneyDecimalsForCurrency, roundMoney } from '@/lib/format';
 import { PartialTotal } from '@/components/ui/PartialTotal';
-import { partialTotalFor } from '@/lib/net-worth-completeness';
+import { isPortfolioPartial, partialTotalFor, totalOrSubtotal } from '@/lib/net-worth-completeness';
+import { isComplete } from '@/lib/currency-total';
+import { portfolioHeadline, summaryFigure, type SummaryFigure } from '@/lib/portfolio-headline';
+import { PortfolioHeadline } from './variants/PortfolioHeadline';
 
 interface PortfolioSummaryCardProps {
   summary: PortfolioSummary | null;
@@ -32,6 +37,11 @@ interface PortfolioSummaryCardProps {
    * to use a filter above would be a repair they cannot make.
    */
   hasAccountFilter?: boolean;
+  /**
+   * The portfolio's value over time, drawn behind the Total Portfolio Value
+   * headline where the style sets it as a block (`PortfolioValueBackdrop`).
+   */
+  valueBackdrop?: ReactNode;
 }
 
 export function PortfolioSummaryCard({
@@ -40,10 +50,12 @@ export function PortfolioSummaryCard({
   singleAccountCurrency,
   titleSuffix,
   hasAccountFilter = false,
+  valueBackdrop,
 }: PortfolioSummaryCardProps) {
   const t = useTranslations('investments');
   const { formatCurrency, formatSignedPercent } = useNumberFormat();
   const { getRate, defaultCurrency } = useExchangeRates();
+  const withheldReason = useWithheldReason();
 
   // When viewing a single foreign-currency account, show values in that currency
   const foreignCurrency = singleAccountCurrency && singleAccountCurrency !== defaultCurrency
@@ -194,6 +206,11 @@ export function PortfolioSummaryCard({
 
   const formatPercent = (value: number) => formatSignedPercent(value);
 
+  // The direction a signed figure points, for the Folio style's mark; a
+  // figure with no value (withheld) has none and carries no mark.
+  const signOf = (value: number | null | undefined) =>
+    value == null || value === 0 ? undefined : value > 0 ? 'up' : 'down';
+
   const returnColorClass = (value: number | null | undefined) => {
     if (value == null) return 'text-gray-400 dark:text-gray-500';
     return gainLossColor(value);
@@ -201,7 +218,7 @@ export function PortfolioSummaryCard({
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+      <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[420px]`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('portfolioSummary.title')}{titleSuffix ? ` (${titleSuffix})` : ''}
         </h3>
@@ -219,7 +236,7 @@ export function PortfolioSummaryCard({
 
   if (!summary) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+      <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[420px]`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('portfolioSummary.title')}{titleSuffix ? ` (${titleSuffix})` : ''}
         </h3>
@@ -271,8 +288,58 @@ export function PortfolioSummaryCard({
   );
   const gainDisplayCurrency = foreignCurrency ?? defaultCurrency;
 
-  const gainLossVal = converted?.gainLoss ?? summary.totalGainLoss;
-  const gainLossPercentVal = converted?.gainLossPercent ?? summary.totalGainLossPercent;
+  // A withheld total (null) is shown as its known subtotal, marked partial from
+  // ITS OWN total being withheld, not from the summary-wide flags: a missing
+  // cost rate must not mark a market value that is fully known. Both absent is
+  // unknown and renders as such. The foreign-account view reads its own flags.
+  const gainTotal = converted
+    ? gainPartial
+    : summaryFigure(summary, 'gain');
+  const gainLossVal =
+    converted?.gainLoss ?? totalOrSubtotal(summary.totalGainLoss, summary.knownGainLossSubtotal);
+  const gainLossPercentVal =
+    converted?.gainLossPercent ??
+    totalOrSubtotal(summary.totalGainLossPercent, summary.knownGainLossPercentSubtotal);
+  // The server's one rounding of value less net invested; a difference of the
+  // two readings can sit a cent off it. A foreign account's view and an older
+  // backend take the difference here.
+  const olderBackendGain = (): number | null => {
+    const value = totalOrSubtotal(summary.totalPortfolioValue, summary.knownPortfolioValueSubtotal);
+    const invested = totalOrSubtotal(summary.totalNetInvested, summary.knownNetInvestedSubtotal);
+    return value === null || invested === null
+      ? null
+      : roundMoney(value - invested, moneyDecimalsForCurrency(defaultCurrency));
+  };
+  const totalGainVal = converted
+    ? roundMoney(
+        converted.portfolio - converted.netInvested,
+        moneyDecimalsForCurrency(foreignCurrency),
+      )
+    : (totalOrSubtotal(summary.totalGainOverNetInvested, summary.knownGainOverNetInvestedSubtotal) ??
+      olderBackendGain());
+  const percentTotal = converted
+    ? gainPartial
+    : summaryFigure(summary, 'gainPercent');
+  const totalGainTotal = converted
+    ? null
+    : summaryFigure(summary, 'gainOverNetInvested');
+  // One figure of the values grid: the foreign-account sum, else the server's
+  // total or its known subtotal under the partial marker, else unknown.
+  const figure = (own: number | undefined, which: SummaryFigure) => {
+    if (own !== undefined) return fmtVal(own);
+    const t = summaryFigure(summary, which);
+    if (t === null) return <UnknownAmount reasonText={withheldReason(summary, which)} />;
+    return (
+      <PartialTotal total={t} displayCurrency={gainDisplayCurrency}>
+        {fmtVal(t.value)}
+      </PartialTotal>
+    );
+  };
+  const headline = portfolioHeadline(summary, foreignCurrency);
+  // Each caption follows its own figure, not the summary-wide flag.
+  const headlinePartial = headline !== null && isPortfolioPartial(headline.completeness);
+  const gainIsPartial = gainTotal !== null && !isComplete(gainTotal);
+  const percentIsPartial = percentTotal !== null && !isComplete(percentTotal);
   const twr = summary.timeWeightedReturn;
   // A withheld return names its cause, as the chart's does: "n/a" with no cause
   // is a dead end, and the server sends the reasons precisely so the card can
@@ -304,7 +371,7 @@ export function PortfolioSummaryCard({
     hasIncompleteData(diagnostics.causes);
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+    <div className={`${CARD_CLASS} p-3 sm:p-6 lg:min-h-[420px]`}>
       <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
         {t('portfolioSummary.title')}{titleSuffix ? ` (${titleSuffix})` : ''}
       </h3>
@@ -327,48 +394,66 @@ export function PortfolioSummaryCard({
 
       <div className="space-y-4">
         {/* Total Portfolio Value -- labelled a partial when it is one. */}
-        <div>
-          <div className="text-sm text-gray-500 dark:text-gray-400">
-            {valuationIncomplete
+        {headline === null ? (
+          <UnknownAmount reasonText={withheldReason(summary, 'portfolioValue')} />
+        ) : (
+        <PortfolioHeadline
+          label={
+            headlinePartial
               ? t('portfolioSummary.knownPortfolioSubtotal')
-              : t('portfolioSummary.totalPortfolioValue')}
-          </div>
-          <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            {fmtVal(converted?.portfolio ?? summary.totalPortfolioValue)}
-          </div>
-          {foreignCurrency && defaultTotal !== null && !valuationIncomplete && (
-            <div className="text-xs text-gray-400 dark:text-gray-500">
-              {'\u2248 '}{formatCurrency(defaultTotal, defaultCurrency)} {defaultCurrency}
-            </div>
-          )}
-        </div>
+              : t('portfolioSummary.totalPortfolioValue')
+          }
+          amount={headline.value}
+          foreignCurrency={foreignCurrency}
+          valueText={fmtVal(headline.value)}
+          backdrop={valueBackdrop}
+          approx={
+            foreignCurrency && defaultTotal !== null && !headlinePartial
+              ? `\u2248 ${formatCurrency(defaultTotal, defaultCurrency)} ${defaultCurrency}`
+              : null
+          }
+          gain={{
+            label: t('portfolioSummary.gainLoss'),
+            direction:
+              gainLossVal === null ? 'flat' : gainLossVal > 0 ? 'up' : gainLossVal < 0 ? 'down' : 'flat',
+            text:
+              gainLossVal === null || gainLossPercentVal === null || gainTotal === null ? (
+                <UnknownAmount reasonText={withheldReason(summary, 'gain')} />
+              ) : (
+                <PartialTotal total={gainTotal} displayCurrency={gainDisplayCurrency}>
+                  {`${gainLossVal > 0 ? '+' : ''}${fmtVal(gainLossVal)} \u00B7 ${formatPercent(gainLossPercentVal)}`}
+                </PartialTotal>
+              ),
+          }}
+        />
+        )}
 
         {/* Values Section */}
         <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
           <div className="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3">
             {t('portfolioSummary.values')}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 ui-sum-grid">
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.holdingsValue')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.holdingsValueTooltip')} />
               </div>
-              <div className="text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {fmtVal(converted?.holdings ?? summary.totalHoldingsValue)}
+              <div className="ui-sum-fig text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
+                {figure(converted?.holdings, 'holdingsValue')}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.cashBalance')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.cashBalanceTooltip')} />
               </div>
-              <div className="text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {fmtVal(converted?.cash ?? summary.totalCashValue)}
+              <div className="ui-sum-fig text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
+                {figure(converted?.cash, 'cash')}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.totalGain')}
                 <InfoTooltip
                   placement="top"
@@ -376,21 +461,29 @@ export function PortfolioSummaryCard({
                   learnMore="investmentCashVsReturns"
                 />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass((converted?.portfolio ?? summary.totalPortfolioValue) - (converted?.netInvested ?? summary.totalNetInvested))}`}>
-                {fmtVal((converted?.portfolio ?? summary.totalPortfolioValue) - (converted?.netInvested ?? summary.totalNetInvested))}
+              <div data-sign={signOf(totalGainVal)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(totalGainVal)}`}>
+                {totalGainVal === null ? (
+                  <UnknownAmount reasonText={withheldReason(summary, 'gainOverNetInvested')} />
+                ) : totalGainTotal === null ? (
+                  fmtVal(totalGainVal)
+                ) : (
+                  <PartialTotal total={totalGainTotal} displayCurrency={gainDisplayCurrency}>
+                    {fmtVal(totalGainVal)}
+                  </PartialTotal>
+                )}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.netInvested')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.netInvestedTooltip')} />
               </div>
-              <div className="text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {fmtVal(converted?.netInvested ?? summary.totalNetInvested)}
+              <div className="ui-sum-fig text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
+                {figure(converted?.netInvested, 'netInvested')}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.costBasis')}
                 <InfoTooltip
                   placement="top"
@@ -398,21 +491,25 @@ export function PortfolioSummaryCard({
                   learnMore="investmentCostBasis"
                 />
               </div>
-              <div className="text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
-                {fmtVal(converted?.costBasis ?? summary.totalCostBasis)}
+              <div className="ui-sum-fig text-base sm:text-lg font-semibold text-gray-900 dark:text-gray-100">
+                {figure(converted?.costBasis, 'costBasis')}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.gainLoss')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.gainLossTooltip')} />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass(gainLossVal)}`}>
-                <PartialTotal total={gainPartial} displayCurrency={gainDisplayCurrency}>
-                  {fmtVal(gainLossVal)}
-                </PartialTotal>
+              <div data-sign={signOf(gainLossVal)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(gainLossVal)}`}>
+                {gainLossVal === null || gainTotal === null ? (
+                  <UnknownAmount reasonText={withheldReason(summary, 'gain')} />
+                ) : (
+                  <PartialTotal total={gainTotal} displayCurrency={gainDisplayCurrency}>
+                    {fmtVal(gainLossVal)}
+                  </PartialTotal>
+                )}
               </div>
-              {valuationIncomplete && (
+              {gainIsPartial && (
                 <div className="text-xs text-amber-700 dark:text-amber-300">
                   {t('portfolioSummary.gainPartialCaption')}
                 </div>
@@ -426,25 +523,29 @@ export function PortfolioSummaryCard({
           <div className="text-xs font-medium text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-3">
             {t('portfolioSummary.returns')}
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3 ui-sum-grid">
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.simpleReturn')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.simpleReturnTooltip')} />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass(gainLossPercentVal)}`}>
-                <PartialTotal total={gainPartial} displayCurrency={gainDisplayCurrency}>
-                  {formatPercent(gainLossPercentVal)}
-                </PartialTotal>
+              <div data-sign={signOf(gainLossPercentVal)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(gainLossPercentVal)}`}>
+                {gainLossPercentVal === null || percentTotal === null ? (
+                  <UnknownAmount reasonText={withheldReason(summary, 'gainPercent')} />
+                ) : (
+                  <PartialTotal total={percentTotal} displayCurrency={gainDisplayCurrency}>
+                    {formatPercent(gainLossPercentVal)}
+                  </PartialTotal>
+                )}
               </div>
-              {valuationIncomplete && (
+              {percentIsPartial && (
                 <div className="text-xs text-amber-700 dark:text-amber-300">
                   {t('portfolioSummary.gainPartialCaption')}
                 </div>
               )}
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.twr')}
                 <span className="hidden sm:inline">&nbsp;{t('portfolioSummary.twrFull')}</span>
                 <InfoTooltip
@@ -453,14 +554,14 @@ export function PortfolioSummaryCard({
                   learnMore="investmentCashVsReturns"
                 />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass(twr)}`}>
+              <div data-sign={signOf(twr)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(twr)}`}>
                 {twr != null ? formatPercent(twr) : (
                   <UnknownAmount reason={twrUnknownReason} className="text-sm font-normal" />
                 )}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.mwr')}
                 <span className="hidden sm:inline">&nbsp;{t('portfolioSummary.mwrFull')}</span>
                 <InfoTooltip
@@ -469,18 +570,18 @@ export function PortfolioSummaryCard({
                   learnMore="investmentCashVsReturns"
                 />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass(mwr)}`}>
+              <div data-sign={signOf(mwr)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(mwr)}`}>
                 {mwr != null ? formatPercent(mwr) : (
                   <UnknownAmount reason={mwrUnknownReason} className="text-sm font-normal" />
                 )}
               </div>
             </div>
             <div>
-              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center">
+              <div className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 flex items-center ui-figure-label">
                 {t('portfolioSummary.cagr')}
                 <InfoTooltip placement="top" text={t('portfolioSummary.cagrTooltip')} />
               </div>
-              <div className={`text-base sm:text-lg font-semibold ${returnColorClass(cagrVal)}`}>
+              <div data-sign={signOf(cagrVal)} className={`ui-sum-fig ui-gain text-base sm:text-lg font-semibold ${returnColorClass(cagrVal)}`}>
                 {cagrVal != null ? formatPercent(cagrVal) : (
                   <span className="text-gray-400 dark:text-gray-500 text-sm font-normal">{t('portfolioSummary.notAvailable')}</span>
                 )}

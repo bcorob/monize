@@ -22,8 +22,8 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });
 
 const mockRange = vi.hoisted(() => ({ start: '2025-01-01', end: '2025-03-31' }));
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => ({
+vi.mock('@/hooks/useReportPeriod', () => ({
+  useReportPeriod: () => ({
     dateRange: '3m',
     setDateRange: vi.fn(),
     resolvedRange: mockRange,
@@ -44,6 +44,25 @@ vi.mock('@/components/ui/DateRangeSelector', () => ({
     rangeSelectorProps.current = props;
     return <div data-testid="date-range-selector" />;
   },
+}));
+
+vi.mock('@/components/ui/ExportDropdown', () => ({
+  ExportDropdown: ({ onExportCsv, onExportPdf }: { onExportCsv?: () => void; onExportPdf?: () => void }) => (
+    <div data-testid="export-dropdown">
+      <button data-testid="export-csv" onClick={onExportCsv}>CSV</button>
+      <button data-testid="export-pdf" onClick={onExportPdf}>PDF</button>
+    </div>
+  ),
+}));
+
+const mockExportToCsv = vi.fn();
+vi.mock('@/lib/csv-export', () => ({
+  exportToCsv: (...args: unknown[]) => mockExportToCsv(...args),
+}));
+
+const mockExportToPdf = vi.fn().mockResolvedValue(undefined);
+vi.mock('@/lib/pdf-export', () => ({
+  exportToPdf: (...args: unknown[]) => mockExportToPdf(...args),
 }));
 
 const mockPush = vi.fn();
@@ -107,7 +126,11 @@ function group(overrides: Partial<DuplicateGroup> & { key: string; transactions:
   };
 }
 
-function response(groups: DuplicateGroup[], summary: Partial<DuplicateTransactionsResponse['summary']> = {}): DuplicateTransactionsResponse {
+function response(
+  groups: DuplicateGroup[],
+  summary: Partial<DuplicateTransactionsResponse['summary']> = {},
+  gaps: Partial<Pick<DuplicateTransactionsResponse, 'missingCurrencies' | 'excludedCount'>> = {},
+): DuplicateTransactionsResponse {
   const count = (level: DuplicateGroup['confidence']) => groups.filter((g) => g.confidence === level).length;
   return {
     groups,
@@ -118,8 +141,13 @@ function response(groups: DuplicateGroup[], summary: Partial<DuplicateTransactio
       mediumCount: count('medium'),
       lowCount: count('low'),
       potentialSavings: 0,
+      knownPotentialSavings: 0,
       ...summary,
     },
+    currency: 'USD',
+    missingCurrencies: [],
+    excludedCount: 0,
+    ...gaps,
   };
 }
 
@@ -178,6 +206,35 @@ describe('DuplicateTransactionReport', () => {
     expect(screen.getByText('High Confidence')).toBeInTheDocument();
     expect(screen.getByText('Medium Confidence')).toBeInTheDocument();
     expect(screen.getByText('Potential Impact')).toBeInTheDocument();
+  });
+
+  it('shows the potential impact in the reporting currency, marked as a subtotal while a rate is missing (issue #2410)', async () => {
+    mockGetDuplicateTransactions.mockResolvedValue(
+      response([veryHigh, high], { potentialSavings: null, knownPotentialSavings: 150.25 }, { missingCurrencies: ['JPY'], excludedCount: 1 }),
+    );
+    await renderReport();
+    const card = screen.getByText('Potential Impact').parentElement!;
+    expect(card).toHaveTextContent('$150.25');
+    expect(card).toHaveTextContent('*');
+  });
+
+  it('formats each amount in the PDF as the group card does, keeping the CSV numbers raw', async () => {
+    // 2.50498 read once at two places, as the server sends it.
+    const pair = group({
+      key: 'g-fee',
+      transactions: [tx({ id: 'f-1', amount: -2.5 }), tx({ id: 'f-2', amount: -2.5 })],
+    });
+    mockGetDuplicateTransactions.mockResolvedValue(response([pair]));
+    await renderReport();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('export-pdf'));
+    });
+    await waitFor(() => expect(mockExportToPdf).toHaveBeenCalledTimes(1));
+    const pdfRows = mockExportToPdf.mock.calls[0][0].tableData.rows as unknown[][];
+    expect(pdfRows.map((row) => row[5])).toEqual(['$-2.50', '$-2.50']);
+    fireEvent.click(screen.getByTestId('export-csv'));
+    const csvRows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+    expect(csvRows.map((row) => row[5])).toEqual([-2.5, -2.5]);
   });
 
   it('labels each group with its translated confidence and reason', async () => {

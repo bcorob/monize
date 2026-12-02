@@ -4,6 +4,8 @@ import { TransferTransactionFields } from './TransferTransactionFields';
 import { Account, TransferCandidate } from '@/types/account';
 import { Payee } from '@/types/payee';
 import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { getSelectByLabel } from '@/test/icon-select';
+import { usePreferencesStore } from '@/store/preferencesStore';
 
 let mockActingAsUserId: string | null = null;
 vi.mock('@/store/authStore', () => ({
@@ -157,6 +159,8 @@ describe('TransferTransactionFields', () => {
   };
 
   beforeEach(() => {
+    // One test sets a CAD default currency; every other test starts without one.
+    usePreferencesStore.setState({ preferences: null });
     vi.clearAllMocks();
     mockActingAsUserId = null;
   });
@@ -262,9 +266,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Chequing (CAD)');
     expect(labels).not.toContain('Brokerage (CAD)');
@@ -291,9 +295,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const options = Array.from(toSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Savings (CAD)');
     expect(labels).not.toContain('Brokerage (CAD)');
@@ -313,9 +317,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const options = Array.from(toSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Savings (CAD)');
     expect(labels).not.toContain('Chequing (CAD)');
@@ -332,9 +336,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Open Account (CAD)');
     // Closed accounts are shown but disabled (unless currently selected)
@@ -353,9 +357,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Closed Account (CAD) (Closed)');
   });
@@ -372,9 +376,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const fromOptions = Array.from(fromSelect.querySelectorAll('option'));
-    const fromLabels = fromOptions.slice(1).map(o => o.textContent);
+    const fromLabels = fromOptions.slice(1).map(o => o.label);
 
     expect(fromLabels).toEqual([
       'Alpha (CAD)',
@@ -548,7 +552,7 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     fireEvent.change(toSelect, { target: { value: 'acc-2' } });
 
     expect(defaultProps.setTransferToAccountId).toHaveBeenCalledWith('acc-2');
@@ -565,7 +569,7 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     fireEvent.change(toSelect, { target: { value: 'acc-2' } });
 
     expect(defaultProps.setTransferTargetAmount).toHaveBeenCalledWith(undefined);
@@ -586,7 +590,7 @@ describe('TransferTransactionFields', () => {
 
     const payeeSelect = screen.getByTestId('combobox-select-Payee (optional)');
     const options = Array.from(payeeSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
     expect(labels).toContain('Bank Transfer');
     expect(labels).toContain('Wire Service');
@@ -619,10 +623,10 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const firstOption = toSelect.querySelector('option');
 
-    expect(firstOption?.textContent).toBe('Select destination account...');
+    expect(firstOption?.label).toBe('Select destination account...');
   });
 
   it('calls setValue for amount when Transfer Amount changes', () => {
@@ -638,7 +642,9 @@ describe('TransferTransactionFields', () => {
     );
   });
 
-  it('includes currency code in account labels', () => {
+  it('includes the currency code only for accounts outside the default currency', () => {
+    // A CAD user: their CAD accounts need no code, the USD one does.
+    usePreferencesStore.setState({ preferences: { defaultCurrency: 'CAD' } as never });
     const usdAccount = createAccount({ id: 'acc-usd', name: 'US Account', currencyCode: 'USD' });
     const cadAccount = createAccount({ id: 'acc-cad', name: 'CAD Account', currencyCode: 'CAD' });
 
@@ -649,11 +655,11 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const options = Array.from(fromSelect.querySelectorAll('option'));
-    const labels = options.map(o => o.textContent);
+    const labels = options.map(o => o.label);
 
-    expect(labels).toContain('CAD Account (CAD)');
+    expect(labels).toContain('CAD Account');
     expect(labels).toContain('US Account (USD)');
   });
 
@@ -673,9 +679,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const toSelect = screen.getByLabelText('To Account');
+    const toSelect = getSelectByLabel('To Account');
     const labels = Array.from(toSelect.querySelectorAll('option')).map(
-      (o) => o.textContent,
+      (o) => o.label,
     );
     expect(labels).toContain('Hidden account');
   });
@@ -691,9 +697,9 @@ describe('TransferTransactionFields', () => {
       />
     );
 
-    const fromSelect = screen.getByLabelText('From Account');
+    const fromSelect = getSelectByLabel('From Account');
     const labels = Array.from(fromSelect.querySelectorAll('option')).map(
-      (o) => o.textContent,
+      (o) => o.label,
     );
     expect(labels).toContain('Hidden account');
   });
@@ -708,9 +714,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Shared with you');
       expect(labels).toContain('Owner Chequing (CAD) — Alice Owner');
@@ -726,9 +732,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Your accounts');
     });
@@ -745,9 +751,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).toContain('Creatable (CAD) — Alice Owner');
       expect(labels).not.toContain('ReadOnly (CAD) — Alice Owner');
@@ -770,9 +776,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).not.toContain('NoEdit (CAD) — Alice Owner');
     });
@@ -787,9 +793,9 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      const toSelect = screen.getByLabelText('To Account');
+      const toSelect = getSelectByLabel('To Account');
       const labels = Array.from(toSelect.querySelectorAll('option')).map(
-        (o) => o.textContent,
+        (o) => o.label,
       );
       expect(labels).not.toContain('Hidden account');
       expect(labels).toContain('Owner Chequing (CAD) — Alice Owner');
@@ -811,8 +817,8 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      expect(screen.getByLabelText('From Account')).toBeDisabled();
-      expect(screen.getByLabelText('To Account')).toBeDisabled();
+      expect(getSelectByLabel('From Account')).toBeDisabled();
+      expect(getSelectByLabel('To Account')).toBeDisabled();
       expect(
         screen.getByText(/no longer shared with you/i),
       ).toBeInTheDocument();
@@ -826,8 +832,8 @@ describe('TransferTransactionFields', () => {
         />,
       );
 
-      expect(screen.getByLabelText('From Account')).not.toBeDisabled();
-      expect(screen.getByLabelText('To Account')).not.toBeDisabled();
+      expect(getSelectByLabel('From Account')).not.toBeDisabled();
+      expect(getSelectByLabel('To Account')).not.toBeDisabled();
       expect(
         screen.queryByText(/no longer shared with you/i),
       ).not.toBeInTheDocument();

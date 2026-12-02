@@ -1,4 +1,3 @@
-import { Not } from "typeorm";
 import { Logger, NotFoundException } from "@nestjs/common";
 import {
   SecurityPriceService,
@@ -25,6 +24,10 @@ import {
   type FetchSyncMock,
 } from "../test-helpers/job-claim-testing";
 import { FetchSyncJob } from "../common/jobs/fetch-sync.service";
+import {
+  WAKE_SETTLE_MS,
+  WakeSettleService,
+} from "../common/jobs/wake-settle.service";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -39,6 +42,7 @@ describe("SecurityPriceService", () => {
   let securitiesRepository: Record<string, jest.Mock>;
   let userPreferenceRepository: Record<string, jest.Mock>;
   let dataSourceMock: Record<string, jest.Mock>;
+  let scopedDataSource: unknown;
   /** The `html_table` provider double, so a spec can see what it was asked. */
   let htmlTableProvider: { fetchQuote: jest.Mock };
   /** The SQL of the last single-price upsert the service issued. */
@@ -411,6 +415,7 @@ describe("SecurityPriceService", () => {
     );
 
     fetchSync = createFetchSyncMock();
+    scopedDataSource = dataSource;
     service = new SecurityPriceService(
       dataSource as never,
       netWorthService as never,
@@ -631,23 +636,61 @@ describe("SecurityPriceService", () => {
   });
 
   describe("getLastUpdateTime", () => {
-    it("returns the createdAt of the most recent price entry", async () => {
+    const mockLatestQuery = (row: unknown) => {
+      const qb = {
+        where: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(row),
+      };
+      securityPriceRepository.createQueryBuilder.mockReturnValue(qb);
+      return qb;
+    };
+
+    /**
+     * Issue #2385: a same-day refresh updates the row in place, so its
+     * `createdAt` stays at the day's first write. Answering from it put
+     * "6 hours ago" on the Investments page's Refresh button after a page load,
+     * while the automatic refresh had written a minute earlier.
+     */
+    it("answers with when a refresh last wrote, not when the row was created", async () => {
+      const createdAt = new Date("2025-06-01T14:30:00Z");
+      const refreshedAt = new Date("2025-06-01T20:29:00Z");
+      const qb = mockLatestQuery({ createdAt, refreshedAt });
+
+      const result = await service.getLastUpdateTime();
+
+      expect(result).toEqual(refreshedAt);
+      expect(qb.orderBy).toHaveBeenCalledWith(
+        "COALESCE(sp.refreshed_at, sp.created_at)",
+        "DESC",
+      );
+      expect(qb.limit).toHaveBeenCalledWith(1);
+    });
+
+    it("excludes bond-engine rows", async () => {
+      // A bond-engine row is written every day by accrual: it is not a quote
+      // provider's write, and counting it would hide a provider outage.
+      const qb = mockLatestQuery(null);
+
+      await service.getLastUpdateTime();
+
+      expect(qb.where).toHaveBeenCalledWith("sp.source <> :bondEngine", {
+        bondEngine: "bond_engine",
+      });
+    });
+
+    it("falls back to createdAt for a row no refresh wrote", async () => {
       const createdAt = new Date("2025-06-01T17:00:00Z");
-      securityPriceRepository.findOne.mockResolvedValue({ createdAt });
+      mockLatestQuery({ createdAt, refreshedAt: null });
 
       const result = await service.getLastUpdateTime();
 
       expect(result).toEqual(createdAt);
-      expect(securityPriceRepository.findOne).toHaveBeenCalledWith({
-        // A bond-engine row is written every day by accrual: it is not a quote
-        // provider's write, and counting it would hide a provider outage.
-        where: { source: Not("bond_engine") },
-        order: { createdAt: "DESC" },
-      });
     });
 
     it("returns null when no price entries exist", async () => {
-      securityPriceRepository.findOne.mockResolvedValue(null);
+      mockLatestQuery(null);
 
       const result = await service.getLastUpdateTime();
 
@@ -2472,6 +2515,44 @@ describe("SecurityPriceService", () => {
   });
 
   describe("scheduledPriceRefresh", () => {
+    /** A detector whose clock has just jumped an overnight sleep. */
+    const justWoke = () => {
+      let now = 1_700_000_000_000;
+      const wake = new WakeSettleService(() => now);
+      now += 8 * 60 * 60_000;
+      return wake;
+    };
+
+    it("waits for the network to settle after a wake before taking the lease", async () => {
+      // A PC waking runs the overdue 17:00 cron in the same second the
+      // network adapter returns; every lookup failed with ENOTFOUND.
+      jest.useFakeTimers();
+      try {
+        securitiesRepository.find.mockResolvedValue([]);
+        const woken = new SecurityPriceService(
+          scopedDataSource as never,
+          netWorthService as never,
+          {} as never,
+          fetchSync as never,
+          justWoke(),
+        );
+
+        const run = woken.scheduledPriceRefresh();
+        await jest.advanceTimersByTimeAsync(WAKE_SETTLE_MS - 1);
+        expect(fetchSync.withLease).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1);
+        await run;
+        expect(fetchSync.withLease).toHaveBeenCalledWith(
+          FetchSyncJob.SecurityPrices,
+          expect.any(Number),
+          expect.any(Function),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("calls refreshAllPrices", async () => {
       securitiesRepository.find.mockResolvedValue([]);
 
@@ -2741,6 +2822,13 @@ describe("SecurityPriceService", () => {
 
     it("takes the same deployment-wide lease as the weekday run", async () => {
       seedFilteringRepository();
+      // The refresh inside the lease quotes BTC-EUR; an unmocked fetch reaches
+      // the real provider and times the test out.
+      global.fetch = jest
+        .fn()
+        .mockResolvedValue(
+          createMockFetchResponse(makeYahooChartResponse()),
+        ) as jest.Mock;
 
       await service.scheduledWeekendCryptoRefresh();
 
@@ -3469,6 +3557,10 @@ describe("SecurityPriceService", () => {
 
       const sql = priceUpsertSql();
       expect(sql).toContain("ON CONFLICT (security_id, price_date) DO UPDATE");
+      // Stamped on the update branch too: the row a same-day refresh rewrites
+      // is the one the Refresh button's "x ago" is read from (#2385).
+      expect(sql).toContain("refreshed_at = EXCLUDED.refreshed_at");
+      expect(sql).toMatch(/\$9::TIMESTAMPTZ, NOW\(\)/);
       // The read-back is by the id the statement returned, so it cannot pick up
       // a different row.
       expect(sql).toContain("RETURNING id");

@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { DataSource, In } from "typeorm";
 import { ScheduledTransaction } from "./entities/scheduled-transaction.entity";
 import { ScheduledTransactionOverride } from "./entities/scheduled-transaction-override.entity";
+import { occurrenceAutoPosts } from "./occurrence-auto-post";
 import {
   ScheduledEffectiveAmountService,
   overrideEffectiveKey,
@@ -11,6 +12,11 @@ import {
   expandOccurrenceSlots,
 } from "../common/scheduled-occurrences";
 import { SplitKind } from "../transactions/entities/split-kind.enum";
+import { FIAT_MONEY_DECIMALS, sumMoney } from "../common/round.util";
+import {
+  loadCurrencyPlacesForRead,
+  moneyDecimalsForCode,
+} from "../common/currency-places.util";
 import { withScopedDb } from "../common/db/scoped-db";
 import { addDaysYMD, todayYMD } from "../common/date-utils";
 import { ensureYMD } from "../common/recurrence";
@@ -105,6 +111,13 @@ export interface EffectiveScheduledOccurrence {
    * (`ScheduleAmountEstimateStatus`); `null` when `estimated` is false.
    */
   estimateStatus: ScheduleAmountEstimateStatus | null;
+  /**
+   * The auto-post cron posts this occurrence once it is due, by the schedule's
+   * setting or this occurrence's own override (`occurrenceAutoPosts`,
+   * INV-OCCURRENCE-004). A surface marking "posts itself" reads this, never the
+   * schedule's `autoPost`.
+   */
+  autoPosts: boolean;
 }
 
 /**
@@ -127,13 +140,122 @@ export interface OccurrenceCandidateFilter {
    * occurrence afterwards.
    */
   outflowsOnly?: boolean;
-  /** Only schedules the user has to post themselves. */
+  /**
+   * With `outflowsOnly`, also keep a schedule left at exactly 0 (a reminder: the
+   * amount is not known until it arrives, issue #1124). It is a payment the user
+   * still has to make, though it adds nothing to a total.
+   */
+  includeZeroAmount?: boolean;
+  /**
+   * Only occurrences the user has to post themselves: those the auto-post cron
+   * will not post (`autoPosts` false), by the schedule's setting or the
+   * occurrence's own override. Decided on the resolved occurrence, not the
+   * schedule's `auto_post`, so an occurrence opted out of an auto-posting
+   * schedule is kept and one opted into a manual schedule is not.
+   */
   manualOnly?: boolean;
+}
+
+/** One transfer line of an occurrence's effective splits (negative: money leaves). */
+export interface OccurrenceTransferLine {
+  transferAccountId: string;
+  amount: number;
+  /** The line's own category, when it carries one. */
+  categoryId?: string | null;
 }
 
 /** An occurrence plus the row it came from, for a server-side consumer. */
 export interface ResolvedScheduledOccurrence extends EffectiveScheduledOccurrence {
   schedule: ScheduledTransaction;
+  /**
+   * The transfer lines of this occurrence's EFFECTIVE splits (an override's own
+   * lines when it replaces them, else the template's): each moves its target
+   * account by the negated amount, like a plain scheduled transfer
+   * (INV-OCCURRENCE-003). Empty for a non-split or a split without such a line.
+   */
+  transferLines: OccurrenceTransferLine[];
+  /**
+   * The category this occurrence would post under: its override's own category
+   * when it states one, else the template's.
+   */
+  categoryId: string | null;
+  /**
+   * `transferLines` could not be priced for this occurrence (a loan bill whose
+   * projection states the amount but not its principal): a consumer withholds
+   * what depends on them instead of reading the template's lines.
+   */
+  transferLinesUnknown: boolean;
+  /** The loan account whose credit `transferLinesUnknown` is about; null otherwise. */
+  loanAccountId: string | null;
+  /**
+   * The money precision of `currencyCode` (`moneyDecimalsFor`), loaded only
+   * when the occurrence has transfer lines to net; four otherwise.
+   */
+  moneyDecimals: number;
+}
+
+/**
+ * The signed sum of an occurrence's transfer lines (negative: money leaves the
+ * source account into another of the user's accounts).
+ */
+function transferLineTotal(
+  o: ResolvedScheduledOccurrence,
+  lines: readonly OccurrenceTransferLine[],
+): number {
+  return sumMoney(
+    lines.map((l) => l.amount),
+    o.moneyDecimals,
+  );
+}
+
+/**
+ * What the occurrence contributes as real income or spending: its amount less
+ * the transfer lines, which only move money between the user's own accounts.
+ * `null` when the amount is unknown. `isSpending` names the lines a consumer
+ * counts as spending anyway (a budget's own transfer lines): they stay in.
+ */
+export function nonTransferAmount(
+  o: ResolvedScheduledOccurrence,
+  isSpending: (line: OccurrenceTransferLine) => boolean = () => false,
+): number | null {
+  if (o.amount === null) return null;
+  // Unpriced lines are withheld, unless the consumer keeps every one of them
+  // (the loan's own account included) as spending: nothing is netted then.
+  if (o.transferLinesUnknown) {
+    const keepsAll =
+      o.transferLines.every(isSpending) &&
+      (o.loanAccountId === null
+        ? o.transferLines.length > 0
+        : isSpending({ transferAccountId: o.loanAccountId, amount: 0 }));
+    if (!keepsAll) return null;
+  }
+  // Exact for a schedule without lines: no rounding of what is already stated.
+  const internal = o.transferLines.filter((l) => !isSpending(l));
+  if (internal.length === 0) return o.amount;
+  return sumMoney([o.amount, -transferLineTotal(o, internal)], o.moneyDecimals);
+}
+
+function effectiveTransferLines(
+  row: ScheduledTransaction,
+  override: ScheduledTransactionOverride | undefined,
+): OccurrenceTransferLine[] {
+  const lines =
+    override?.isSplit === true && override.splits?.length
+      ? override.splits
+      : override?.isSplit === false || !row.isSplit
+        ? []
+        : (row.splits ?? []);
+  return lines.flatMap((l) =>
+    l.transferAccountId
+      ? [
+          {
+            transferAccountId: l.transferAccountId,
+            amount: Number(l.amount),
+            categoryId: l.categoryId ?? null,
+          },
+        ]
+      : [],
+  );
 }
 
 /**
@@ -216,7 +338,16 @@ export class ScheduledOccurrenceService {
           // its own split lines) keeps that amount.
           estimated: occurrenceFollowsEstimate(row, slot.override),
           estimateStatus: null,
+          autoPosts: occurrenceAutoPosts(row, slot.override),
           schedule: row,
+          categoryId: slot.override?.categoryId ?? row.categoryId,
+          transferLinesUnknown: false,
+          loanAccountId: null,
+          moneyDecimals: FIAT_MONEY_DECIMALS,
+          transferLines: effectiveTransferLines(
+            row,
+            slot.override ?? undefined,
+          ),
         });
       }
     }
@@ -232,7 +363,25 @@ export class ScheduledOccurrenceService {
       overridesBySchedule,
     );
 
-    return priced.sort((a, b) =>
+    // The precision of each occurrence's own currency, read only when a line
+    // has to be netted (a coin's eight places must not be cut to four).
+    const withLines = priced.filter((o) => o.transferLines.length > 0);
+    const places =
+      withLines.length > 0
+        ? await withScopedDb(this.dataSource, (m) =>
+            loadCurrencyPlacesForRead(
+              m,
+              withLines.map((o) => o.currencyCode),
+            ),
+          )
+        : new Map<string, number>();
+    const decimaled = priced.map((o) =>
+      o.transferLines.length > 0
+        ? { ...o, moneyDecimals: moneyDecimalsForCode(places, o.currencyCode) }
+        : o,
+    );
+
+    return decimaled.sort((a, b) =>
       a.dueDate === b.dueDate
         ? a.scheduledTransactionId.localeCompare(b.scheduledTransactionId)
         : a.dueDate.localeCompare(b.dueDate),
@@ -311,7 +460,7 @@ export class ScheduledOccurrenceService {
       // The direction itself is decided on the resolved occurrence below.
       if (filter.outflowsOnly) {
         qb.andWhere(
-          `(st.amount < 0 OR st.isInvestment = true OR EXISTS (
+          `(st.amount < 0${filter.includeZeroAmount ? " OR st.amount = 0" : ""} OR st.isInvestment = true OR EXISTS (
               SELECT 1 FROM scheduled_transaction_splits s
               WHERE s.scheduled_transaction_id = st.id
                 AND s.kind = :investmentKind
@@ -324,14 +473,19 @@ export class ScheduledOccurrenceService {
           { investmentKind: SplitKind.INVESTMENT },
         );
       }
-      // An auto-posted schedule needs no reminder -- the posting is the reminder.
-      if (filter.manualOnly) {
-        qb.andWhere("st.autoPost = :autoPost", { autoPost: false });
-      }
       return qb.getMany();
     });
 
-    if (!filter.outflowsOnly) return this.expand(userId, rows, window);
+    // An occurrence the cron posts needs no reminder -- the posting is the
+    // reminder. Per occurrence: the override can opt one in or out.
+    const keepManual = (
+      list: ResolvedScheduledOccurrence[],
+    ): ResolvedScheduledOccurrence[] =>
+      filter.manualOnly ? list.filter((o) => !o.autoPosts) : list;
+
+    if (!filter.outflowsOnly) {
+      return keepManual(await this.expand(userId, rows, window));
+    }
 
     // A cap is applied to what the caller ASKED for, so it has to come after the
     // direction filter, not before it.
@@ -350,8 +504,14 @@ export class ScheduledOccurrenceService {
     // An unknown direction is KEPT, not dropped: its amount is unknown too, so a
     // consumer's total is withheld either way, and dropping it would hide a
     // possible outflow behind a total that still looked complete.
-    const outflows = occurrences.filter(
-      (o) => o.directionAmount === null || o.directionAmount < 0,
+    const isOutflow = (o: ResolvedScheduledOccurrence): boolean =>
+      o.directionAmount === null || o.directionAmount < 0;
+    const outflows = keepManual(
+      occurrences.filter(
+        (o) =>
+          isOutflow(o) ||
+          (filter.includeZeroAmount === true && o.directionAmount === 0),
+      ),
     );
     if (window.maxOccurrences === undefined) return outflows;
 
@@ -486,7 +646,14 @@ export class ScheduledOccurrenceService {
     return occurrences.flatMap((occurrence) => {
       if (!projected(occurrence)) return [occurrence];
       const projection = projections.get(occurrence.scheduledTransactionId);
-      const priced = withLoanAmount(occurrence, projection);
+      const own = overridesBySchedule
+        .get(occurrence.scheduledTransactionId)
+        ?.find((o) => o.id === occurrence.overrideId);
+      const priced = withLoanAmount(
+        occurrence,
+        projection,
+        own?.isSplit === true && !!own.splits?.length,
+      );
       return priced === null ? [] : [priced];
     });
   }
@@ -517,6 +684,8 @@ export class ScheduledOccurrenceService {
 function withLoanAmount(
   occurrence: ResolvedScheduledOccurrence,
   projection: LoanOccurrencesProjection | null | undefined,
+  /** An override states this occurrence's own split lines: they stand as stated. */
+  ownLines: boolean,
 ): ResolvedScheduledOccurrence | null {
   if (projection === undefined) return occurrence;
   if (projection !== null && projection.status !== "priced") return occurrence;
@@ -548,10 +717,57 @@ function withLoanAmount(
     };
   }
   const signed = amount === 0 ? 0 : sign * amount;
+  // The credit to the loan is the projected principal (with any extra), never
+  // the template's line: the last, smaller payment would credit the loan more
+  // than it pays. A row that states the amount but not its division (an
+  // override on a settled debt) leaves the credit unknown, which the forecast
+  // reports as a gap rather than crediting the template's figure.
+  const loanId = projection?.loanAccountId;
+  // Only an occurrence whose effective lines include the loan line has a credit
+  // to price; an override's own stated lines keep what they state.
+  const hasLoanLine =
+    !ownLines &&
+    !!loanId &&
+    occurrence.transferLines.some((l) => l.transferAccountId === loanId);
+  if (!hasLoanLine) {
+    return {
+      ...occurrence,
+      amount: signed,
+      directionAmount: signed,
+      complete: true,
+    };
+  }
+  const principalKnown =
+    !!row && !!loanId && row.principal !== null && row.extraPrincipal !== null;
+  const transferLines =
+    principalKnown && row && loanId
+      ? [
+          ...occurrence.transferLines.filter(
+            (l) => l.transferAccountId !== loanId,
+          ),
+          {
+            transferAccountId: loanId,
+            // The line it replaces keeps its own category.
+            categoryId:
+              occurrence.transferLines.find(
+                (l) => l.transferAccountId === loanId,
+              )?.categoryId ?? null,
+            amount:
+              sign *
+              sumMoney(
+                [row.principal ?? 0, row.extraPrincipal ?? 0],
+                FIAT_MONEY_DECIMALS,
+              ),
+          },
+        ]
+      : occurrence.transferLines;
   return {
     ...occurrence,
     amount: signed,
     directionAmount: signed,
     complete: true,
+    transferLines,
+    transferLinesUnknown: !principalKnown,
+    loanAccountId: loanId ?? null,
   };
 }

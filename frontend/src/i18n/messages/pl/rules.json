@@ -4,7 +4,8 @@
     "subtitle": "Automatycznie uzupełniaj tagi, kategorie i odbiorców, gdy transakcja zostanie utworzona lub zaimportowana",
     "createButton": "Utwórz regułę",
     "loading": "Wczytywanie reguł...",
-    "totalCount": "{count, plural, one {# reguła} few {# reguły} many {# reguł} other {# reguły}}"
+    "totalCount": "{count, plural, one {# reguła} few {# reguły} many {# reguł} other {# reguły}}",
+    "eyebrow": "Automatyzacja"
   },
   "empty": {
     "title": "Brak reguł",
@@ -232,6 +233,7 @@
       "directionFrom": "Przychód: pieniądze pochodzą z innego konta",
       "clearCategory": "Usuń kategorię",
       "clearCategoryHelp": "Przelew nie ma kategorii. Wyłącz, aby zachować kategorię, którą transakcja już ma.",
+      "convertCategory": "Kategoria przelewu (opcjonalnie)",
       "splitPayee": "Odbiorca transakcji (opcjonalnie)",
       "splitHint": "Kwota każdej części pochodzi z przechwyconej wartości we wzorcach powyżej albo jest resztą. Części muszą sumować się do kwoty transakcji, w przeciwnym razie reguła jej nie zmieni.",
       "splitNoCaptures": "Nie zdefiniowano jeszcze żadnej przechwyconej wartości. Wpisz nazwę w nawiasach klamrowych we wzorcu powyżej, na przykład PRINCIPAL: {example}, aby użyć jej tutaj jako kwoty.",
@@ -277,7 +279,8 @@
         "interestCategory": "Kategoria odsetek (opcjonalnie)",
         "interestCategoryPlaceholder": "Własna kategoria odsetek kredytu",
         "autoPostTitle": "Zaplanowana płatność kredytu księguje się sama",
-        "autoPostBody": "Automatyczne księgowanie jest włączone dla zaplanowanej płatności tego kredytu, więc ono i obciążenie bankowe rozliczane przez tę regułę zapłaciłyby tę samą ratę. Wyłącz automatyczne księgowanie zaplanowanej płatności."
+        "autoPostBody": "Automatyczne księgowanie jest włączone dla zaplanowanej płatności tego kredytu, więc ono i obciążenie bankowe rozliczane przez tę regułę zapłaciłyby tę samą ratę. Wyłącz automatyczne księgowanie zaplanowanej płatności.",
+        "autoPostBodyOccurrence": "Nadchodząca rata zaplanowanej płatności tego kredytu jest ustawiona na automatyczne księgowanie, więc ona i obciążenie bankowe rozliczane przez tę regułę mogą ją obie zapłacić. Wyłącz automatyczne księgowanie tej raty w oknie Edytuj wystąpienie."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "jest uzgodniona i zablokowana",
-      "transfer_leg_category": "jest przelewem, który nie ma kategorii",
+      "transfer_category_on_category_row": "nie jest przelewem, a kategorii przelewu można użyć tylko w przelewie",
       "split_category": "jest podzielona, więc kategoria należy do podziałów",
       "cross_owner_transfer_payee": "jest przelewem do innego właściciela, którego odbiorcy ta reguła nie może zmieniać",
       "empty_render": "tekst akcji okazał się dla niej pusty",

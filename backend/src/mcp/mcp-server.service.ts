@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { todayYMD } from "../common/date-utils";
 import { McpServer } from "@modelcontextprotocol/server";
 import { AiRelayService } from "../ai/relay/ai-relay.service";
 import { installRelayToolActivity } from "./mcp-relay-tool-activity";
@@ -89,9 +90,11 @@ export class McpServerService {
   createServer(): McpServer {
     // Surface today's date so the model can resolve relative ranges ("this
     // month", "last 30 days") into YYYY-MM-DD without an extra round trip. A
-    // server is built per 2025-era session and per 2026-07-28 request, so this
-    // is never staler than the connection.
-    const today = new Date().toISOString().substring(0, 10);
+    // server is built per 2025-era session and per 2026-07-28 request. On a
+    // 2025-era session the "Today is" line is therefore fixed when the session
+    // starts (a session lives up to the session TTL), while tools compute the
+    // day per request.
+    const today = todayYMD();
     const server = new McpServer(
       { name: "monize", version: backendPkg.version },
       {
@@ -105,6 +108,7 @@ export class McpServerService {
           "- Account, category and payee NAMES resolve internally on every tool that takes them, reads and writes alike. Look an id up only where a field asks for one.",
           '- A category is named "Parent: Child"; a bare child name shared by two parents is rejected rather than guessed.',
           "- A null total means a component could not be priced or converted, never zero. Any partial sum travels beside it under its own name -- quote that as a subtotal, and say which currency a total is in.",
+          "- A provisionalCount above 0 means the figure includes amounts Monize estimated for a transfer leg until the other account's file is imported (such a row has amountIsProvisional true): quote it as including estimated amounts.",
           "- Never do arithmetic yourself: use calculate, and present a value a tool already computed as it stands.",
           "",
           "## Writing",

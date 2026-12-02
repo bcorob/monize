@@ -654,7 +654,13 @@ export interface UpdateTransferDescriptor extends BaseDescriptor {
   toAccountId: string;
   amount: number;
   transactionDate: string;
-  exchangeRate: number;
+  /**
+   * The rate the transfer holds after the edit, as the preview resolved it.
+   * `null` when a cross-currency transfer holds no rate and the edit does not
+   * give it one: the commit sends no rate (`updateTransferCommitArgs`), so the
+   * settlement and both amounts stay as they are. Never 1 standing in for it.
+   */
+  exchangeRate: number | null;
   toAmount: number;
   description: string | null;
   payeeId: string | null;
@@ -1115,6 +1121,10 @@ export interface AiActionPreview extends ForeignEntryFields {
    * disturb a completed reconciliation.
    */
   isReconciled?: boolean;
+  /** A delete of a split-transfer leg removes only that line from this split. */
+  splitLine?: { payeeName: string | null; transactionDate: string };
+  /** A delete of one leg of a plain transfer removes the other leg too. */
+  transferPair?: true;
   /**
    * Resolved category-split lines for a split create/update. Display-only --
    * shown on the confirmation card in place of the single category row.
@@ -1235,6 +1245,13 @@ export interface AiActionPreviewRow extends ForeignEntryFields {
    * the card can flag the row before the user approves the batch.
    */
   isReconciled?: boolean;
+  /**
+   * A delete of the receiving leg of a split transfer removes only that line
+   * from the split on this payee and date, so the card says so.
+   */
+  splitLine?: { payeeName: string | null; transactionDate: string };
+  /** A delete of one leg of a plain transfer removes the other leg too. */
+  transferPair?: true;
   // Investment-transaction display fields.
   investmentAction?: InvestmentAction;
   symbol?: string | null;

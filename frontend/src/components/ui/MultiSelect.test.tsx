@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@/test/render';
 import { MultiSelect, MultiSelectOption } from '@/components/ui/MultiSelect';
 
@@ -32,6 +32,21 @@ describe('MultiSelect', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("draws an option's icon between its checkbox and its label", () => {
+    render(
+      <MultiSelect
+        placeholder="Choose"
+        options={[{ value: 'a', label: 'Alpha', icon: <span data-testid="alpha-icon">A</span> }]}
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText('Choose'));
+    const icon = screen.getByTestId('alpha-icon');
+    expect(icon.parentElement).toHaveAttribute('aria-hidden', 'true');
+    expect(icon.closest('label')).toHaveTextContent('Alpha');
   });
 
   it('renders with label and placeholder', () => {
@@ -687,5 +702,165 @@ describe('MultiSelect', () => {
         expect(rowFor(label).className).not.toContain(ruleClass);
       }
     });
+  });
+
+  describe('caret variant', () => {
+    it('draws only a named chevron, and opens the same checklist', () => {
+      render(
+        <MultiSelect
+          variant="caret"
+          ariaLabel="Choose accounts"
+          options={flatOptions}
+          value={['a']}
+          onChange={onChange}
+          placeholder="All"
+          showSearch={false}
+        />,
+      );
+      const caret = screen.getByRole('button', { name: 'Choose accounts' });
+      // The selection is named by the text beside it, not by the caret.
+      expect(caret).not.toHaveTextContent('Alpha');
+      expect(caret).toHaveAttribute('aria-expanded', 'false');
+
+      fireEvent.click(caret);
+      expect(caret).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByLabelText('Beta'));
+      expect(onChange).toHaveBeenCalledWith(['a', 'b']);
+    });
+
+    it('gives the menu a usable width and keeps it inside the viewport', () => {
+      render(
+        <MultiSelect
+          variant="caret"
+          ariaLabel="Choose accounts"
+          options={flatOptions}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      const caret = screen.getByRole('button', { name: 'Choose accounts' });
+      vi.spyOn(caret, 'getBoundingClientRect').mockReturnValue({
+        left: window.innerWidth - 30,
+        right: window.innerWidth - 2,
+        top: 10,
+        bottom: 38,
+        width: 28,
+        height: 28,
+        x: window.innerWidth - 30,
+        y: 10,
+        toJSON: () => ({}),
+      });
+      fireEvent.click(caret);
+      const menu = screen.getByText('Alpha').closest('.fixed') as HTMLElement;
+      expect(menu.style.width).toBe('256px');
+      expect(menu.style.left).toBe(`${window.innerWidth - 256 - 8}px`);
+    });
+  });
+
+  describe('menuFitsOptions', () => {
+    const rectOf = (left: number, width: number) =>
+      ({ left, right: left + width, width, top: 10, bottom: 38, height: 28, x: left, y: 10, toJSON: () => ({}) }) as DOMRect;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const openWith = (menuWidth: number, triggerLeft: number) => {
+      render(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Joint Tax-Free Savings Account (Questrade)' }]}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      const trigger = screen.getByRole('button', { name: /Accounts/ });
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rectOf(triggerLeft, 192));
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      // jsdom lays nothing out: the open list measures as `menuWidth` wide
+      // wherever its left edge was put.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('fixed')) return rectOf(parseFloat(this.style.left), menuWidth);
+        return original.call(this);
+      });
+      fireEvent.click(trigger);
+      return screen.getByText('Joint Tax-Free Savings Account (Questrade)');
+    };
+
+    it('lets the list grow past the trigger to the longest name, kept on one line', () => {
+      const label = openWith(320, 100);
+      const menu = label.closest('.fixed') as HTMLElement;
+      expect(label.className).toContain('whitespace-nowrap');
+      // The trigger's width is the floor; the measured width is then fixed, so
+      // a search that hides the longest name does not narrow the list.
+      expect(menu.style.minWidth).toBe('192px');
+      expect(menu.style.width).toBe('320px');
+      expect(menu.style.left).toBe('100px');
+    });
+
+    it('measures again when options arrive while the list is open', () => {
+      let menuWidth = 200;
+      const longName = 'Joint Tax-Free Savings Account (Questrade)';
+      const { rerender } = render(
+        <MultiSelect menuFitsOptions placeholder="Accounts" options={[{ value: 'a', label: 'Cash' }]} value={[]} onChange={onChange} />,
+      );
+      const trigger = screen.getByRole('button', { name: /Accounts/ });
+      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(rectOf(100, 192));
+      const original = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('fixed')) return rectOf(parseFloat(this.style.left), menuWidth);
+        return original.call(this);
+      });
+      fireEvent.click(trigger);
+      const menu = screen.getByText('Cash').closest('.fixed') as HTMLElement;
+      expect(menu.style.width).toBe('200px');
+
+      menuWidth = 340;
+      rerender(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Cash' }, { value: 'b', label: longName }]}
+          value={[]}
+          onChange={onChange}
+        />,
+      );
+      expect(menu.style.width).toBe('340px');
+
+      // The same options rebuilt by a parent's render, mid-search, do not
+      // re-measure the narrower filtered list.
+      menuWidth = 150;
+      fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'Cash' } });
+      rerender(
+        <MultiSelect
+          menuFitsOptions
+          placeholder="Accounts"
+          options={[{ value: 'a', label: 'Cash' }, { value: 'b', label: longName }]}
+          value={['a']}
+          onChange={onChange}
+        />,
+      );
+      expect(menu.style.width).toBe('340px');
+    });
+
+    it('slides the list left to keep it inside the window', () => {
+      const menu = openWith(320, window.innerWidth - 200).closest('.fixed') as HTMLElement;
+      expect(menu.style.left).toBe(`${window.innerWidth - 320 - 8}px`);
+    });
+  });
+
+  it('keeps an ordinary list as wide as its trigger, names wrapping', () => {
+    render(
+      <MultiSelect
+        placeholder="Accounts"
+        options={[{ value: 'a', label: 'Joint Tax-Free Savings Account (Questrade)' }]}
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByText('Accounts'));
+    const label = screen.getByText('Joint Tax-Free Savings Account (Questrade)');
+    expect(label.className).not.toContain('whitespace-nowrap');
   });
 });

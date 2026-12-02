@@ -16,7 +16,10 @@
     "summaryTotal": "Totaal categorieën",
     "summaryIncome": "Inkomstencategorieën",
     "summaryExpense": "Uitgavencategorieën",
-    "summaryTopLevel": "Hoofdniveau"
+    "summaryTopLevel": "Hoofdniveau",
+    "eyebrow": "Overzicht van categorieën",
+    "filterTransfers": "Overboekingen ({count})",
+    "summaryTransfer": "Overboekingscategorieën"
   },
   "empty": {
     "heading": "Nog geen categorieën",
@@ -69,7 +72,8 @@
     "iconNone": "Geen pictogram",
     "descriptionLabel": "Beschrijving (optioneel)",
     "submitCreate": "Categorie aanmaken",
-    "submitUpdate": "Categorie bijwerken"
+    "submitUpdate": "Categorie bijwerken",
+    "typeTransfer": "Overboeking"
   },
   "list": {
     "emptyHeading": "Geen categorieën gevonden",
@@ -83,15 +87,17 @@
     "badgeExpense": "Uitgaven",
     "systemBadge": "(Systeem)",
     "inheritedColorTitle": "Overgenomen van bovenliggende",
-    "viewTransactionsTitle": "Transacties in deze categorie bekijken"
+    "viewTransactionsTitle": "Transacties in deze categorie bekijken",
+    "badgeTransfer": "Overboeking"
   },
   "deleteDialog": {
     "title": "\"{name}\" verwijderen",
     "checkingUsage": "Gebruik controleren...",
-    "usedBy": "Deze categorie wordt gebruikt door {count, plural, one {# item} other {# items}} (transacties en/of geplande rekeningen & stortingen).",
+    "usedBy": "Deze categorie wordt gebruikt door {count, plural, one {# record} other {# records}}: transacties, geplande rekeningen en stortingen, budgetten, regels, rapporten en meer.",
     "reassignLabel": "Opnieuw toewijzen aan:",
     "leaveUncategorized": "Zonder categorie laten",
     "safeToDelete": "Deze categorie is niet in gebruik en kan veilig worden verwijderd.",
+    "usageUnknown": "Kon niet controleren waar deze categorie wordt gebruikt. Als iets haar nog gebruikt, wordt het verwijderen geweigerd en verandert er niets.",
     "cannotUndo": "Deze actie kan niet ongedaan worden gemaakt."
   },
   "validation": {

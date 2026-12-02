@@ -1,4 +1,9 @@
-import { TestingModule } from "@nestjs/testing";
+import { Test, TestingModule } from "@nestjs/testing";
+import { BudgetReportsService } from "@/budgets/budget-reports.service";
+import { ToolExecutorService } from "@/ai/query/tool-executor.service";
+import { McpBudgetsTools } from "@/mcp/tools/budgets.tool";
+import { mcpTestCtx } from "@/mcp/testing/mcp-test-context";
+import { SharedReviewService } from "@/shared-expenses/shared-review.service";
 import { DataSource } from "typeorm";
 import { TransactionsModule } from "@/transactions/transactions.module";
 import { BudgetsModule } from "@/budgets/budgets.module";
@@ -54,6 +59,8 @@ import {
  */
 describe("budget period close (integration)", () => {
   let module: TestingModule;
+  let tools: TestingModule;
+  const registerTool = jest.fn();
   let dataSource: DataSource;
   let budgets: BudgetsService;
   let periods: BudgetPeriodService;
@@ -71,12 +78,30 @@ describe("budget period close (integration)", () => {
   beforeAll(async () => {
     module = await createIntegrationModule([TransactionsModule, BudgetsModule]);
     dataSource = module.get(DataSource);
+    tools = await Test.createTestingModule({
+      providers: [
+        McpBudgetsTools,
+        ToolExecutorService,
+        {
+          provide: BudgetReportsService,
+          useValue: module.get(BudgetReportsService),
+        },
+        {
+          provide: SharedReviewService,
+          useValue: new SharedReviewService(dataSource),
+        },
+      ],
+    })
+      .useMocker(() => ({}))
+      .compile();
+    tools.get(McpBudgetsTools).register({ registerTool } as never);
     budgets = module.get(BudgetsService);
     periods = module.get(BudgetPeriodService);
     notifications = module.get(NotificationService, { strict: false });
   });
 
   afterAll(async () => {
+    await tools?.close();
     await module.close();
   });
 
@@ -196,6 +221,75 @@ describe("budget period close (integration)", () => {
       [budget.id],
     );
 
+  it.each([false, true])(
+    "reports recorded spending separately after close, missing rate=%s",
+    async (withGap) => {
+      await openPeriod(current);
+      await insertTransaction({ amount: -40 });
+      if (withGap) {
+        await dataSource.query(
+          "INSERT INTO currencies (code,name,symbol,decimal_places,is_active) VALUES ('XZZ','Test Currency','X',2,true) ON CONFLICT (code) DO NOTHING",
+        );
+        const account = await createTestAccount(dataSource, userId, {
+          name: "Foreign",
+          currencyCode: "XZZ",
+        });
+        await insertTransaction({
+          accountId: account.id,
+          currencyCode: "XZZ",
+          amount: -800,
+        });
+      }
+      const [, config, handler] = registerTool.mock.calls.find(
+        ([name]) => name === "get_budget_status",
+      )!;
+      const status = async (period: string) => {
+        const result = await withUserContext<{ structuredContent: unknown }>(
+          userId,
+          () =>
+            handler(
+              config.inputSchema.parse({ period }),
+              mcpTestCtx({ userId, scopes: "read" }),
+            ),
+        );
+        expect(result).not.toHaveProperty("isError", true);
+        return config.outputSchema.parse(result.structuredContent);
+      };
+      expect(await status("CURRENT")).toMatchObject({
+        valuationComplete: !withGap,
+        totalSpent: withGap ? null : 40,
+        knownTotalSpent: 40,
+      });
+      await withUserContext(userId, () =>
+        periods.closePeriod(userId, budget.id),
+      );
+      const period = current.periodStart.slice(0, 7);
+      const expected = {
+        currencyCode: "USD",
+        valuationComplete: null,
+        totalSpent: null,
+        percentUsed: null,
+        recordedAtClose: {
+          spent: 40,
+          categories: [
+            expect.objectContaining({ categoryId: groceriesId, actual: 40 }),
+          ],
+        },
+      };
+      expect(await status(period)).toMatchObject(expected);
+      const result = await withUserContext(userId, () =>
+        tools
+          .get(ToolExecutorService)
+          .execute(userId, "get_budget_status", { period }),
+      );
+      expect(result.data).toMatchObject(expected);
+      expect(result.summary).toContain("recorded spending 40 USD");
+      expect(result.summary).toContain(
+        "Exchange-rate completeness was not recorded",
+      );
+    },
+  );
+
   it("leaves an excluded account's spending out of the live budget", async () => {
     await insertTransaction({ amount: -200 });
     await insertTransaction({ accountId: cardId, amount: -300 });
@@ -232,6 +326,78 @@ describe("budget period close (integration)", () => {
     expect(next.status).toBe(PeriodStatus.OPEN);
     expect(next.rollover_in).toBe("300.00000000");
     expect(next.effective_budget).toBe("800.00000000");
+  });
+
+  it("carries a mid-period income-linked expense line in currency and caps only its surplus", async () => {
+    await dataSource.manager.update(Budget, budget.id, { incomeLinked: true });
+    await dataSource.manager.delete(BudgetCategory, groceriesLine.id);
+    const salary = await createTestCategory(dataSource, userId, {
+      name: "Salary",
+      isIncome: true,
+    });
+    const asOwner = <T>(fn: () => Promise<T>) => withUserContext(userId, fn);
+    await asOwner(() =>
+      budgets.addCategory(userId, budget.id, {
+        categoryId: salary.id,
+        isIncome: true,
+        amount: 1000,
+      }),
+    );
+    await asOwner(async () =>
+      periods.createPeriodForBudget(
+        await budgets.findOne(userId, budget.id),
+        undefined,
+        undefined,
+        previous,
+      ),
+    );
+    const expenseLine = await asOwner(() =>
+      budgets.addCategory(userId, budget.id, {
+        categoryId: groceriesId,
+        amount: 10,
+        rolloverType: RolloverType.MONTHLY,
+        rolloverCap: 25,
+      }),
+    );
+    await insertTransaction({
+      categoryId: salary.id,
+      transactionDate: previous.periodStart,
+      amount: 1000,
+    });
+    await insertTransaction({
+      transactionDate: previous.periodStart,
+      amount: -300,
+    });
+
+    const closeAndRead = async () => {
+      const closed = await asOwner(() =>
+        periods.closePeriod(userId, budget.id),
+      );
+      const period = await asOwner(() =>
+        periods.findOne(userId, budget.id, closed.id),
+      );
+      return period.periodCategories.find(
+        (line) => line.budgetCategoryId === expenseLine.id,
+      )!;
+    };
+    const first = await closeAndRead();
+    expect(Number(first.budgetedAmount)).toBe(100);
+    expect(Number(first.effectiveBudget)).toBe(100);
+    expect(Number(first.rolloverOut)).toBe(-200);
+
+    // This month's 10% of 2500 gives 250 of new funding, before the 200 shortfall.
+    await insertTransaction({ categoryId: salary.id, amount: 2500 });
+    const summary = await asOwner(() => budgets.getSummary(userId, budget.id));
+    expect(
+      summary.categoryBreakdown.find(
+        (line) => line.budgetCategoryId === expenseLine.id,
+      )?.remaining,
+    ).toBe(50);
+    const second = await closeAndRead();
+    expect(Number(second.budgetedAmount)).toBe(250);
+    expect(Number(second.rolloverIn)).toBe(-200);
+    expect(Number(second.effectiveBudget)).toBe(50);
+    expect(Number(second.rolloverOut)).toBe(25);
   });
 
   it("opens the following month when a period is closed before it ends", async () => {

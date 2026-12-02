@@ -231,6 +231,8 @@ At the top of the accounts page, the summary shows:
 
 The three money figures leave out accounts you excluded from net worth.
 
+In the Folio and Pebble [UI styles](settings-and-security.md#theme-and-colour-theme), a faint chart behind the **Net Worth** shows the shape of your net worth over its whole history, month by month up to the current month. It is the monthly net worth the [Net Worth report](reports.md#net-worth-reports) and the Dashboard's [Net Worth chart](dashboard.md#net-worth-chart) draw, and it redraws after you save a change. A month whose balances could not all be converted into your home currency, because an exchange rate is missing, is left as a gap rather than drawn as a dip. The chart has no scale of its own: read the figures in the **Net Worth** report.
+
 Click **Hide summary** above the cards to fold them away, leaving more of the screen for the list; **Show summary** brings them back. The choice is remembered in this browser.
 
 ### Filtering
@@ -254,13 +256,13 @@ When you leave the Accounts page and come back, by **Back** or by its tab, the l
 
 ## Account Detail Pages
 
-An account's **detail page** is tailored to its type, rather than a plain transaction list. The header has **View Transactions** (the account's register) and **Edit Account**, plus **Reconcile** on banking accounts and credit cards (an investment account has its own buttons, below), and a caret beside the account name that switches to another account, with your favourites first.
+An account's **detail page** is tailored to its type, rather than a plain transaction list. The header has **View Transactions** (the account's register) and **Edit Account**, plus **Reconcile** on banking accounts and credit cards (an investment account has its own buttons, below), and a caret beside the account name that switches to another account, with your favourites first. Each account in that menu carries its institution's logo (or its account-type icon when it has no institution), and on a desktop the menu is tall enough to show a long list of accounts without scrolling.
 
 ### Banking (Chequing / Savings / Cash)
 
 Crypto wallets open this page too, with every figure in the coin (see [Cryptocurrency Wallets](#cryptocurrency-wallets)).
 
-- Summary cards: **Current Balance**, **Projected Balance** in 90 days, **Money In** and **Money Out** this month, and the **Average Balance** over the trailing 12 months; with an interest rate set, also the **Interest Rate** and the **Interest Earned** this year
+- Summary cards: **Current Balance**, **Projected Balance** in 90 days, **Money In** and **Money Out** this month, and the **Average Balance** over the trailing 12 months; with an interest rate set, also the **Interest Rate** and the **Interest Earned** this year. If Money In or Money Out could not be loaded, the card shows a dash with a tooltip that says so, never a zero.
 - **Balance History** chart, with a **90-day balance forecast** projected from your scheduled bills and deposits
 - A **Cash Flow** chart of the net flow over the last 12 months
 - **Top Categories** and **Top Payees** this month
@@ -437,7 +439,7 @@ Closed accounts are hidden from transaction dropdowns and from the account list'
 
 ### Deleting Accounts
 
-Accounts can only be deleted if they have no transactions and no scheduled transaction on **Bills & Deposits** uses them. That covers a bill or deposit paid from the account, a transfer into it, an investment funded from it, and a split line (or a changed upcoming occurrence's split line) that transfers into it. If an account has transactions, you must either delete the transactions first or close the account instead. If a bill or deposit uses it, delete that schedule or change it to another account first, or close the account instead. A loan or mortgage's own scheduled payment is the exception: it is deleted together with the account. Deleting an investment account deletes both of its ledgers.
+Monize refuses to delete an account that anything else still uses. The message gives a count for each kind of item, with a link to where you can see them: transactions, investment transactions, holdings, bills and deposits, budget lines, bank sync links, shared-expense integrations, GEM strategies, linked loan accounts, rules, custom reports, investment reports, email receipt profiles, Monte Carlo scenarios and budgets. The scheduled-transaction check covers a bill or deposit paid from the account, a transfer into it, an investment funded from it, and a split line (or a changed upcoming occurrence's split line) that transfers into it. If an account has transactions, you must either delete the transactions first or close the account instead. If a bill or deposit uses it, delete that schedule or change it to another account first, or close the account instead. A loan or mortgage's own scheduled payment is the exception: it is deleted together with the account. Deleting an investment account deletes both of its ledgers.
 
 ---
 

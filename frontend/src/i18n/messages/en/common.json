@@ -20,6 +20,7 @@
     "englishOnly": "The release notes below are in English only. Monize itself, including the guided tours, follows your language setting."
   },
   "transferPayee": "{direction, select, to {Transfer to {name}} other {Transfer from {name}}}",
+  "transferBadge": "Transfer",
   "save": "Save",
   "cancel": "Cancel",
   "delete": "Delete",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Custom",
     "startDate": "Start Date",
-    "endDate": "End Date"
+    "endDate": "End Date",
+    "previousPeriod": "Previous period",
+    "nextPeriod": "Next period",
+    "choosePeriod": "Period: {period}. Choose another",
+    "periods": "Periods",
+    "startYear": "Start Year",
+    "endYear": "End Year"
   },
   "colorPicker": {
     "custom": "Custom:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Create \"{value}\"",
     "deleteOption": "Delete \"{value}\""
+  },
+  "iconSelect": {
+    "filter": "Search...",
+    "noMatches": "No matches"
   },
   "passwordInput": {
     "show": "Show input",
@@ -258,6 +269,10 @@
     "explanation": "Partial total: {count, plural, one {# amount} other {# amounts}} could not be included, so the figure shown excludes them. No rate to {displayCurrency} is available for {currencies}.",
     "explanationExcluded": "Partial total: {count, plural, one {# amount} other {# amounts}} could not be worked out, so the figure shown excludes them."
   },
+  "provisionalTotal": {
+    "srSuffix": "(includes estimated amounts)",
+    "explanation": "Includes estimated amounts: {count, plural, one {# amount in this figure is an estimate} other {# amounts in this figure are estimates}} Monize made at the historical exchange rate for the other side of a cross-currency transfer. Each stays an estimate until that account's own file is imported or the amount is confirmed. Search transactions for is:provisional to list them."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Amount not available",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Includes {count, plural, one {# overdue scheduled transaction} other {# overdue scheduled transactions}}"
+  },
+  "recordInUse": {
+    "intro": "It cannot be deleted while these items use it. Open one to see it:",
+    "kinds": {
+      "transactions": "{count, plural, one {# transaction} other {# transactions}}",
+      "scheduledTransactions": "{count, plural, one {# scheduled transaction} other {# scheduled transactions}}",
+      "warranties": "{count, plural, one {# warranty} other {# warranties}}",
+      "emailReceiptParsers": "{count, plural, one {# email receipt profile} other {# email receipt profiles}}",
+      "loanOverpaymentPayee": "{count, plural, one {# loan account (overpayment payee)} other {# loan accounts (overpayment payee)}}",
+      "sharedPeople": "{count, plural, one {# shared-expense person} other {# shared-expense people}}",
+      "sharedPostings": "{count, plural, one {# shared-expense posting} other {# shared-expense postings}}",
+      "rules": "{count, plural, one {# rule} other {# rules}}",
+      "subcategories": "{count, plural, one {# subcategory} other {# subcategories}}",
+      "budgetLines": "{count, plural, one {# budget line} other {# budget lines}}",
+      "budgetPeriods": "{count, plural, one {# budget period} other {# budget periods}}",
+      "payrollDeductionRules": "{count, plural, one {# payroll deduction rule} other {# payroll deduction rules}}",
+      "loanFees": "{count, plural, one {# loan fee} other {# loan fees}}",
+      "loanAccounts": "{count, plural, one {# loan account} other {# loan accounts}}",
+      "customReports": "{count, plural, one {# custom report} other {# custom reports}}",
+      "monteCarloScenarios": "{count, plural, one {# Monte Carlo scenario} other {# Monte Carlo scenarios}}",
+      "investmentReports": "{count, plural, one {# investment report} other {# investment reports}}",
+      "holdings": "{count, plural, one {# holding} other {# holdings}}",
+      "investmentTransactions": "{count, plural, one {# investment transaction} other {# investment transactions}}",
+      "gemStrategies": "{count, plural, one {# GEM strategy} other {# GEM strategies}}",
+      "securityDocuments": "{count, plural, one {# security document} other {# security documents}}",
+      "bankSyncLinks": "{count, plural, one {# bank sync link} other {# bank sync links}}",
+      "sharedIntegrations": "{count, plural, one {# shared integration} other {# shared integrations}}",
+      "linkedAccounts": "{count, plural, one {# linked account} other {# linked accounts}}",
+      "securities": "{count, plural, one {# security} other {# securities}}"
+    },
+    "title": "Cannot delete \"{name}\"",
+    "close": "Close"
   }
 }

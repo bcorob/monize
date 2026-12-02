@@ -21,6 +21,29 @@ vi.mock('recharts', () => ({
   Tooltip: () => null,
 }));
 
+// The shared donut measures its area with a ResizeObserver, which jsdom has
+// none of; stand in for it with the boxes it would draw, each slice's colour on
+// a swatch the way its border carries it.
+vi.mock('@/components/dashboard/DonutCalloutChart', () => ({
+  DonutCalloutChart: ({
+    slices,
+    formatValue,
+  }: {
+    slices: { key: string; name: string; value: number; color: string }[];
+    formatValue: (v: number, slice: any) => string;
+  }) => (
+    <ul data-testid="donut-callouts">
+      {slices.map((s) => (
+        <li key={s.key}>
+          <span style={{ backgroundColor: s.color }} />
+          <span>{s.name}</span>
+          <span>{formatValue(s.value, s)}</span>
+        </li>
+      ))}
+    </ul>
+  ),
+}));
+
 vi.mock('@/hooks/useNumberFormat', async () => {
   const { numberFormatMockDefaults } = await import('@/test/number-format-mock');
   return {
@@ -95,20 +118,22 @@ describe('AssetAllocationChart', () => {
     };
 
     await renderChart({ allocation, isLoading: false });
-    expect(screen.getByTestId('pie-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('donut-callouts')).toBeInTheDocument();
     expect(screen.getByText('AAPL')).toBeInTheDocument();
     expect(screen.getByText('MSFT')).toBeInTheDocument();
   });
 
   it('marks percentages as known-value-only when valuation is incomplete (RR5-005)', async () => {
     const allocation = {
-      totalValue: 10000,
+      totalValue: null,
+      knownSubtotal: 10000,
+      valuationComplete: false,
       allocation: [
         { symbol: 'VTI', name: 'Vanguard Total', type: 'security' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
       ],
     };
 
-    await renderChart({ allocation, isLoading: false, valuationComplete: false });
+    await renderChart({ allocation, isLoading: false });
 
     // The user is told the 100% is a share of what could be valued, not the whole.
     expect(
@@ -116,15 +141,135 @@ describe('AssetAllocationChart', () => {
     ).toBeInTheDocument();
   });
 
-  it('says nothing when the valuation is complete', async () => {
+  it('labels the allocation partial from its own flags and names what is missing (audit #2365 l)', async () => {
     const allocation = {
-      totalValue: 10000,
+      totalValue: null,
+      knownSubtotal: 10000,
+      valuationComplete: false,
+      pricesComplete: false,
+      fxComplete: false,
+      unpricedSecurityIds: ['sec-vfv'],
+      unpricedSymbols: ['VFV.TO'],
+      missingRatePairs: ['EUR->CAD'],
       allocation: [
         { symbol: 'VTI', name: 'Vanguard Total', type: 'security' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
       ],
     };
 
-    await renderChart({ allocation, isLoading: false, valuationComplete: true });
+    await renderChart({ allocation, isLoading: false });
+
+    expect(screen.getByText(/Percentages cover known value only/)).toBeInTheDocument();
+    // A locale-formatted list of the server's symbols and pairs, never an id.
+    expect(screen.getByText(/Not valued: VFV\.TO and EUR->CAD\./)).toBeInTheDocument();
+    expect(screen.queryByText(/sec-vfv/)).not.toBeInTheDocument();
+  });
+
+  it('labels the by-tag view partial from the by-tag response (audit #2365 l)', async () => {
+    (investmentsApi.getPortfolioTagSummary as any).mockResolvedValue({
+      keys: [],
+      hasTaggedHoldings: true,
+    });
+    (investmentsApi.getAllocationByTag as any).mockResolvedValue({
+      totalValue: null,
+      knownSubtotal: 10000,
+      valuationComplete: false,
+      unpricedSecurityIds: ['sec-x'],
+      unpricedSymbols: ['XYZ'],
+      missingRatePairs: [],
+      allocation: [
+        { symbol: null, name: 'Growth', type: 'tag' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
+      ],
+    });
+    // The parent's own flag is clean; only the tag response says partial.
+    const allocation = { totalValue: 10000, allocation: [] };
+
+    await renderChart({ allocation, isLoading: false, accountIds: [] });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('By tag'));
+    });
+
+    expect(screen.getByText(/Percentages cover known value only/)).toBeInTheDocument();
+    expect(screen.getByText(/Not valued: XYZ\./)).toBeInTheDocument();
+  });
+
+  it('says the by-tag allocation failed to load instead of "no tagged holdings"', async () => {
+    (investmentsApi.getPortfolioTagSummary as any).mockResolvedValue({
+      keys: [],
+      hasTaggedHoldings: true,
+    });
+    (investmentsApi.getAllocationByTag as any).mockRejectedValue(new Error('boom'));
+    const allocation = { totalValue: 10000, allocation: [] };
+
+    await renderChart({ allocation, isLoading: false, accountIds: [] });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('By tag'));
+    });
+    await act(async () => {});
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The allocation could not be loaded.');
+    expect(screen.queryByText(/No tagged holdings/)).not.toBeInTheDocument();
+    // One failed request is not retried in a loop.
+    expect(investmentsApi.getAllocationByTag).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after leaving a failed by-tag view and coming back', async () => {
+    (investmentsApi.getPortfolioTagSummary as any).mockResolvedValue({
+      keys: [],
+      hasTaggedHoldings: true,
+    });
+    (investmentsApi.getAllocationByTag as any).mockRejectedValueOnce(new Error('boom'));
+    const allocation = { totalValue: 10000, allocation: [] };
+
+    await renderChart({ allocation, isLoading: false, accountIds: [] });
+    await act(async () => {
+      fireEvent.click(await screen.findByText('By tag'));
+    });
+    await act(async () => {});
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('By security'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('By tag'));
+    });
+    await act(async () => {});
+
+    expect(investmentsApi.getAllocationByTag).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says nothing when the valuation is complete', async () => {
+    const allocation = {
+      totalValue: 10000,
+      valuationComplete: true,
+      allocation: [
+        { symbol: 'VTI', name: 'Vanguard Total', type: 'security' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
+      ],
+    };
+
+    await renderChart({ allocation, isLoading: false });
+
+    expect(
+      screen.queryByText(/Percentages cover known value only/),
+    ).not.toBeInTheDocument();
+  });
+
+  it('is not warned by a gap in the cost basis alone: the allocation is its own signal', async () => {
+    // Only a dated cost rate is missing, so the summary-wide valuationComplete is
+    // false but the allocation (a value) is fully valued.
+    const allocation = {
+      totalValue: 10000,
+      knownSubtotal: 10000,
+      valuationComplete: true,
+      fxComplete: true,
+      missingRatePairs: [],
+      allocation: [
+        { symbol: 'VTI', name: 'Vanguard Total', type: 'security' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
+      ],
+    };
+
+    await renderChart({ allocation, isLoading: false });
 
     expect(
       screen.queryByText(/Percentages cover known value only/),
@@ -146,7 +291,6 @@ describe('AssetAllocationChart', () => {
     await renderChart({
       allocation,
       isLoading: false,
-      valuationComplete: true,
       singleAccountCurrency: 'JPY',
       holdingsByAccount: [
         {
@@ -176,6 +320,40 @@ describe('AssetAllocationChart', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the callout figure in the account currency in the single foreign-account view', async () => {
+    const allocation = {
+      totalValue: 100,
+      allocation: [
+        { symbol: 'EUSTX', name: 'Euro Stoxx', type: 'security' as const, value: 100, percentage: 75, color: '#22c55e', currencyCode: 'JPY' },
+      ],
+    };
+
+    await renderChart({
+      allocation,
+      isLoading: false,
+      singleAccountCurrency: 'JPY',
+      holdingsByAccount: [
+        {
+          accountId: 'a1',
+          accountName: 'Tokyo Brokerage',
+          currencyCode: 'JPY',
+          cashAccountId: null,
+          cashBalance: 2000,
+          holdings: [],
+          totalCostBasis: 0,
+          totalMarketValue: 8000,
+          unpricedHoldingsCount: 0,
+          totalGainLoss: 0,
+          totalGainLossPercent: 0,
+          netInvested: 0,
+        },
+      ],
+    });
+
+    // 75% of the account's 10000 JPY, not the slice's reporting-currency 100.
+    expect(screen.getByText('$7500 JPY (75.0%)')).toBeInTheDocument();
+  });
+
   it('keeps the warning when the tag view falls back to the security view (review #1133)', async () => {
     // The no-tags fallback renders the security view while the STORED groupBy
     // still says 'tag'; gating the warning on the stored value dropped it over
@@ -202,7 +380,9 @@ describe('AssetAllocationChart', () => {
       }),
     );
     const allocation = {
-      totalValue: 10000,
+      totalValue: null,
+      knownSubtotal: 10000,
+      valuationComplete: false,
       allocation: [
         { symbol: 'VTI', name: 'Vanguard Total', type: 'security' as const, value: 10000, percentage: 100, color: '#22c55e', currencyCode: 'CAD' },
       ],
@@ -211,7 +391,6 @@ describe('AssetAllocationChart', () => {
     const { rerender } = await renderChart({
       allocation,
       isLoading: false,
-      valuationComplete: false,
       accountIds: [],
     });
     await act(async () => {
@@ -229,7 +408,6 @@ describe('AssetAllocationChart', () => {
         <AssetAllocationChart
           allocation={allocation}
           isLoading={false}
-          valuationComplete={false}
           accountIds={['acct-untagged']}
         />,
       );
@@ -242,7 +420,7 @@ describe('AssetAllocationChart', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows percentages in legend', async () => {
+  it('shows each slice\'s share in its callout', async () => {
     const allocation = {
       totalValue: 10000,
       allocation: [
@@ -251,7 +429,8 @@ describe('AssetAllocationChart', () => {
     };
 
     await renderChart({ allocation, isLoading: false });
-    expect(screen.getByText('75.0%')).toBeInTheDocument();
+    // Money first, the share in brackets, on one line.
+    expect(screen.getByTestId('donut-callouts')).toHaveTextContent('$7500 (75.0%)');
   });
 
   it('shows titleSuffix in heading', async () => {
@@ -265,7 +444,7 @@ describe('AssetAllocationChart', () => {
     expect(screen.getByText('No allocation data available.')).toBeInTheDocument();
   });
 
-  it('uses name as legend label when symbol is falsy', async () => {
+  it('uses name as the callout label when symbol is falsy', async () => {
     const allocation = {
       totalValue: 10000,
       allocation: [
@@ -295,7 +474,7 @@ describe('AssetAllocationChart', () => {
       ],
     };
     await renderChart({ allocation, isLoading: false });
-    expect(screen.getByText('(USD)')).toBeInTheDocument();
+    expect(screen.getByText('AAPL (USD)')).toBeInTheDocument();
   });
 
   it('does not show currency badge when singleAccountCurrency matches item currency', async () => {

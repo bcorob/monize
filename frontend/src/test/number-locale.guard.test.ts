@@ -304,20 +304,10 @@ describe('a figure is not formatted with toFixed in UI code', () => {
 
   /** Not a readout: the call produces a value a machine or a table reads. */
   const CLASSIFIED: Record<string, Entry> = {
-    '/src/components/reports/MonteCarloReport.tsx': {
-      count: 5,
-      reason:
-        'CSV export rows (p10..p90): machine output with a fixed "." decimal, not a figure on screen',
-    },
     '/src/components/securities/detail/SecurityBondScenarioPanel.tsx': {
       count: 1,
       reason:
         'percentToFraction builds the fraction string the API takes, a wire value and not a readout',
-    },
-    '/src/components/reports/ReportChart.tsx': {
-      count: 1,
-      reason:
-        'Number((x / total * 100).toFixed(1)) rounds to a NUMBER for a table cell that is formatted later',
     },
   };
 
@@ -410,6 +400,6 @@ describe('a figure is not formatted with toFixed in UI code', () => {
   it('still finds toFixed in UI code, so the scan is not vacuous', () => {
     const found = actualCounts();
     expect(found.size).toBeGreaterThan(0);
-    expect(found.get('/src/components/reports/MonteCarloReport.tsx')?.length).toBeGreaterThanOrEqual(5);
+    expect(found.get('/src/components/reports/MonteCarloReport.tsx')?.length).toBeGreaterThanOrEqual(2);
   });
 });

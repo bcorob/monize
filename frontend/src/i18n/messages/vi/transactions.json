@@ -49,7 +49,9 @@
     "editAria": "Chỉnh sửa danh mục",
     "collapseAria": "Ẩn thông tin danh mục",
     "show": "Hiển thị thông tin danh mục",
-    "amountUnavailable": "Không có tỷ giá"
+    "amountUnavailable": "Không có tỷ giá",
+    "transfer": "Chuyển khoản",
+    "totalTransferred": "Tổng đã chuyển"
   },
   "accountWidget": {
     "currentBalance": "Số tiền còn lại",
@@ -125,7 +127,9 @@
       "attachments": "Tệp đính kèm",
       "status": "Trạng thái",
       "statusHelp": "Chưa điều hoà, Đã xong hoặc Đã điều hoà là các bước để khớp với sao kê ngân hàng. Hủy bỏ huỷ một giao dịch nhưng vẫn giữ lại bản ghi của nó; giao dịch không còn làm thay đổi số dư tài khoản.",
-      "actions": "Hành động"
+      "actions": "Hành động",
+      "payment": "Thanh toán",
+      "deposit": "Tiền vào"
     },
     "sort": {
       "balanceHiddenHint": "Sắp xếp theo ngày để xem số dư luỹ kế",
@@ -150,7 +154,11 @@
       "transferTitle": "Xóa chuyển khoản",
       "transactionTitle": "Xóa giao tác",
       "transferMessage": "Bạn có chắc muốn xóa chuyển khoản này? Cả hai giao tác liên kết sẽ bị xóa.",
+      "splitLegTitle": "Gỡ chuyển khoản khỏi giao dịch chia",
+      "splitLegMessage": "Chuyển khoản này là một dòng của giao dịch chia {hasPayee, select, true {với {payee} } other {}}ngày {date}. Xóa sẽ chỉ gỡ dòng này và tính lại tổng của phần chia. Phần chia và các dòng khác vẫn được giữ.",
       "transactionMessage": "Bạn có chắc muốn xóa giao tác này? Không thể hoàn tác.",
+      "investmentTitle": "Xóa giao dịch đầu tư",
+      "investmentMessage": "Đây là phần tiền mặt của một giao dịch đầu tư. Xóa nó cũng sẽ xóa giao dịch đầu tư, cùng với ảnh hưởng của nó lên các khoản nắm giữ của bạn. Không thể hoàn tác.",
       "success": "Giao tác đã bị xóa",
       "transferSuccess": "Chuyển khoản đã bị xóa",
       "error": "Không thể xóa giao tác",
@@ -191,7 +199,26 @@
       "editButton": "Chỉnh sửa",
       "deleteButton": "Xóa"
     },
-    "itemNamePlural": "giao tác"
+    "itemNamePlural": "giao tác",
+    "folio": {
+      "entriesShown": "{count, plural, other {Đang hiển thị # mục}}",
+      "legendCleared": "đã xong",
+      "legendReconciled": "đã điều hoà",
+      "legendRule": "Đường kẻ dưới mỗi số dư so sánh số dư đó với số dư cao nhất trên trang này.",
+      "markCleared": "x",
+      "markReconciled": "H"
+    },
+    "pebble": {
+      "inspectorLabel": "Giao dịch đã chọn",
+      "balanceAfter": "Số dư sau đó",
+      "splits": "Các phần chia",
+      "yesterday": "Hôm qua"
+    },
+    "dayHeading": {
+      "closingBalance": "Số dư cuối ngày",
+      "continuedPrevious": "Tiếp tục ở trang trước",
+      "continuedNext": "Tiếp tục ở trang sau"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Nhân bản",
     "scheduleRecurring": "Lên lịch định kỳ",
     "delete": "Xóa"
+  },
+  "provisional": {
+    "label": "Số tiền ước tính",
+    "tooltip": "Monize đã ước tính số tiền này theo tỷ giá lịch sử khi nhập phía tài khoản kia của giao dịch chuyển khoản này. Số tiền vẫn là ước tính cho đến khi tệp của chính tài khoản này được nhập hoặc bạn xác nhận số tiền.",
+    "confirmAction": "Xác nhận số tiền",
+    "confirmActionTitle": "Giữ số tiền này là số tiền thực nhận hoặc thực trả",
+    "confirmed": "Đã xác nhận số tiền",
+    "confirmFailed": "Không thể xác nhận số tiền"
   },
   "filter": {
     "favourites": "Yêu thích:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Áp dụng cho toàn bộ giao dịch, kể cả các dòng bị ẩn: {fields}.",
+      "category": "Chỉ các dòng phù hợp mới đổi danh mục.",
+      "match": "Trong báo cáo này",
+      "hidden": "Bị ẩn trong báo cáo này",
+      "exclude": "Loại giao dịch khỏi lựa chọn"
+    },
     "banner": {
       "selected": "{count, plural, one {# giao tác đã chọn} other {# giao tác đã chọn}}",
       "selectAllMatching": "Chọn tất cả {count} giao tác phù hợp",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "Phía bên kia của khoản chuyển khoản này nằm trong tài khoản không còn được chia sẻ với bạn. Số tiền, ngày và tài khoản đã bị khóa, nhưng bạn vẫn có thể chỉnh sửa chi tiết của giao dịch này.",
-    "transferCategoryNote": "Tùy chọn. Giao dịch chuyển khoản vẫn không được tính là thu nhập hay chi phí, nhưng danh mục này giúp nó xuất hiện trong bảng phân tích danh mục hằng tháng (ví dụ: khoản đóng góp đầu tư hằng tháng).",
+    "transferCategoryNote": "Tùy chọn. Khoản chuyển vẫn không được tính là thu nhập hay chi phí. Danh mục chuyển khoản liệt kê khoản chuyển dưới danh mục đó trong bảng phân tích danh mục hằng tháng (ví dụ: đóng góp đầu tư hằng tháng); danh mục thu nhập hoặc chi phí vẫn được tính như trước.",
     "amountReceivedNote": "Số tiền nhận sau khi quy đổi tiền tệ",
     "splitTransaction": "Chia giao tác",
     "splitDisabledDuringTour": "Không khả dụng trong lúc hướng dẫn",
@@ -482,9 +524,32 @@
       "expires": "Hết hạn {date}",
       "loading": "Đang tải bảo hành",
       "loadError": "Không thể tải các bảo hành của giao tác này.",
-      "empty": "Chưa có bảo hành nào"
+      "empty": "Chưa có bảo hành nào",
+      "linkExisting": "Liên kết bảo hành có sẵn",
+      "link": {
+        "title": "Liên kết bảo hành",
+        "help": "Chọn một bảo hành bạn đã có để liên kết với giao dịch này. Mỗi bảo hành chỉ liên kết với một giao dịch mua, nên bảo hành đã liên kết ở nơi khác sẽ được chuyển sang đây.",
+        "searchPlaceholder": "Tìm bảo hành",
+        "loadFailed": "Không thể tải bảo hành.",
+        "retry": "Thử lại",
+        "empty": "Không còn bảo hành nào khác để liên kết. Hãy thêm mới.",
+        "emptySearch": "Không có bảo hành nào khớp với tìm kiếm.",
+        "bought": "Mua ngày {date}",
+        "boughtFrom": "Mua ngày {date} tại {vendor}",
+        "linkedElsewhere": "Đã liên kết với giao dịch mua khác; liên kết sẽ chuyển nó sang đây.",
+        "linkRow": "Liên kết {name}",
+        "linkButton": "Liên kết",
+        "hasMore": "Đang hiển thị {count} bảo hành đầu tiên. Tìm kiếm để tìm bảo hành bạn cần.",
+        "failed": "Không thể liên kết bảo hành.",
+        "linked": "Đã liên kết bảo hành",
+        "moveTitle": "Chuyển bảo hành",
+        "moveMessage": "\"{name}\" đang liên kết với một giao dịch mua khác. Liên kết với giao dịch này thay thế? Giao dịch mua kia sẽ không còn liệt kê nó.",
+        "moveConfirm": "Chuyển sang đây"
+      }
     },
-    "conversionLockedNote": "Giao dịch chuyển khoản này thuộc một giao dịch tách hoặc tài khoản của chủ sở hữu khác, nên ở đây chỉ có thể giữ là chuyển khoản. Hãy thay đổi từ phần tách hoặc xóa và tạo mục bạn muốn."
+    "conversionLockedNote": "Giao dịch chuyển khoản này thuộc một giao dịch tách hoặc tài khoản của chủ sở hữu khác, nên ở đây chỉ có thể giữ là chuyển khoản. Hãy thay đổi từ phần tách hoặc xóa và tạo mục bạn muốn.",
+    "modeGroupLabel": "Loại giao dịch",
+    "entryHint": "Tab chuyển qua các trường. Esc để đóng."
   },
   "splitEditor": {
     "header": "Chi tiết phần chia",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Hiển thị và chỉnh sửa các khoản chia bằng {code}"
     },
     "splitLabel": "Phần {number}",
+    "accountForSplit": "Tài khoản cho phần chia {number}",
+    "transferCategoryForSplit": "Danh mục cho phần tách {number}",
+    "transferCategoryPlaceholder": "Danh mục (tùy chọn)",
     "columns": {
       "type": "Loại",
       "categoryAccount": "Danh mục / Tài khoản",
@@ -570,7 +638,9 @@
       "message": "Tất cả tài khoản đã chọn đều có số dư bằng 0, nên không có biểu đồ số dư để hiển thị."
     },
     "monthlyTotals": {
-      "title": "Tổng hàng tháng",
+      "titleMonthly": "Tổng hàng tháng",
+      "titleQuarterly": "Tổng hàng quý",
+      "titleYearly": "Tổng hàng năm",
       "noData": "Không có dữ liệu giao tác",
       "monthlyAvg": "Trung bình tháng",
       "quarterlyAvg": "Trung bình quý",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Chuyển khoản",
         "split": "Giao dịch tách",
-        "uncategorized": "Chưa phân loại"
+        "uncategorized": "Chưa phân loại",
+        "provisional": "Số tiền ước tính"
       },
       "has": {
         "attachment": "Có tệp đính kèm",
@@ -696,5 +767,145 @@
         "tag": "Có thẻ"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Thêm nhanh",
+    "title": "Thêm nhanh",
+    "description": "Nhập khoản bạn đã chi, đã nhận hoặc đã chuyển, chẳng hạn 84.37 Loblaws tạp hóa. Chọn bất kỳ phần nào của kết quả đọc để thay đổi.",
+    "inputLabel": "Nội dung nhập",
+    "placeholder": "vd. 84.37 Loblaws tạp hóa",
+    "readAs": "Được hiểu là",
+    "memoLabel": "Mô tả:",
+    "reading": "Đang đọc nội dung nhập...",
+    "readFailed": "Không đọc được nội dung nhập",
+    "tooLong": "Dòng này quá dài để đọc. Hãy rút ngắn để tiếp tục.",
+    "tryAgain": "Thử lại",
+    "pinRefused": {
+      "title": "Mục bạn đã chọn không còn khả dụng",
+      "description": "Tài khoản, người nhận hoặc danh mục đã chọn trên thẻ nhỏ đã bị đóng hoặc xóa kể từ đó. Hãy xóa các thay đổi để đọc lại nội dung nhập.",
+      "clearChanges": "Xóa thay đổi"
+    },
+    "fullForm": "Biểu mẫu đầy đủ",
+    "save": "Lưu",
+    "saveAndNew": "Lưu & Mới",
+    "saveAndNewDescription": "Lưu lại và xóa dòng để nhập khoản tiếp theo.",
+    "cannotSave": "Không thể lưu mục này như hiện tại. Hãy dùng Biểu mẫu đầy đủ để hoàn tất.",
+    "kinds": {
+      "payment": "Thanh toán",
+      "deposit": "Tiền vào",
+      "transfer": "Chuyển khoản"
+    },
+    "fields": {
+      "kind": "Loại"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, đoán",
+      "assumed": "{field}: {value}, không nhập",
+      "missing": "{field}: thiếu",
+      "matches": "{field}: {value}, {count, plural, other {# kết quả khớp}}",
+      "new": "{field}: {value}, người nhận mới"
+    },
+    "need": {
+      "missing": "Thiếu",
+      "matches": "{count, plural, other {# kết quả khớp}}",
+      "new": "Mới"
+    },
+    "cleared": {
+      "payee": "Không có người nhận",
+      "category": "Không có danh mục"
+    },
+    "editor": {
+      "alternatives": "Kết quả khớp khác",
+      "done": "Xong",
+      "categoryPlaceholder": "Chọn danh mục..."
+    },
+    "balance": {
+      "after": "{account}: hiện {current}, sau khi lưu là {after}",
+      "movesOn": "{account}: hiện {current}. Số dư thay đổi vào {date}.",
+      "current": "{account}: hiện {current}",
+      "nowLabel": "Hiện tại",
+      "afterLabel": "Sau khi lưu",
+      "movesOnNote": "Thay đổi vào {date}"
+    },
+    "blockers": {
+      "missingAmount": "Hãy nhập số tiền.",
+      "zeroAmount": "Số tiền không được bằng không.",
+      "amountPrecision": "Số tiền có nhiều chữ số thập phân hơn mức tiền tệ của tài khoản cho phép.",
+      "missingAccount": "Hãy chọn một tài khoản.",
+      "ambiguousAccount": "Có nhiều tài khoản khớp. Hãy chọn một.",
+      "missingToAccount": "Hãy chọn tài khoản nhận tiền.",
+      "sameAccount": "Chuyển khoản cần hai tài khoản khác nhau.",
+      "amountTooLarge": "Số tiền lớn hơn mức một giao dịch có thể chứa.",
+      "foreignCurrency": "Số tiền thuộc loại tiền tệ khác với tài khoản. Hãy dùng Biểu mẫu đầy đủ để nhập.",
+      "crossCurrencyTransfer": "Hai tài khoản dùng tiền tệ khác nhau. Hãy dùng Biểu mẫu đầy đủ cho lần chuyển khoản này.",
+      "unknown": "Không thể lưu mục này tại đây. Hãy dùng Biểu mẫu đầy đủ để hoàn tất."
+    },
+    "assumedNote": "Trường nét đứt không do bạn nhập. Trường này đã được điền sẵn, vì vậy hãy kiểm tra lại.",
+    "hints": {
+      "enter": "Enter để lưu",
+      "shiftEnter": "Shift Enter để lưu và bắt đầu mục khác",
+      "tab": "Tab chuyển qua các trường",
+      "esc": "Esc để đóng"
+    }
+  },
+  "deleted": {
+    "title": "Giao dịch đã xóa",
+    "subtitle": "Nhật ký các giao dịch bạn đã xóa. Chỉ có thể xem.",
+    "columns": {
+      "date": "Ngày",
+      "account": "Tài khoản",
+      "payee": "Người nhận",
+      "category": "Danh mục",
+      "amount": "Số tiền",
+      "deletedAt": "Đã xóa",
+      "deletedBy": "Xóa bởi",
+      "via": "Qua",
+      "status": "Trạng thái"
+    },
+    "filters": {
+      "searchPlaceholder": "Tìm theo người nhận, danh mục hoặc mô tả...",
+      "account": "Tài khoản",
+      "allAccounts": "Tất cả tài khoản",
+      "from": "Xóa từ",
+      "to": "Xóa đến",
+      "showReplaced": "Hiện các dòng bị thay thế do chỉnh sửa"
+    },
+    "by": {
+      "self": "Tôi",
+      "delegate": "Người được ủy quyền",
+      "other": "Người dùng khác"
+    },
+    "via": {
+      "app": "Ứng dụng",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "Trợ lý AI",
+      "import": "Nhập",
+      "bank_sync": "Đồng bộ ngân hàng",
+      "system": "Hệ thống"
+    },
+    "unknown": "Không rõ",
+    "accountDeleted": "Tài khoản đã xóa",
+    "restoredAt": "Đã khôi phục {date}",
+    "replaced": "Bị thay thế do chỉnh sửa",
+    "deletedCaption": "Đã xóa {date} bởi {by} qua {via}",
+    "forbiddenTitle": "Không khả dụng",
+    "forbiddenBody": "Chỉ chủ tài khoản mới xem được giao dịch đã xóa. Hãy quay lại dữ liệu của bạn để xem.",
+    "loadFailedTitle": "Không tải được giao dịch đã xóa",
+    "loadFailedBody": "Kiểm tra kết nối và thử lại.",
+    "tryAgain": "Thử lại",
+    "loading": "Đang tải giao dịch đã xóa...",
+    "emptyTitle": "Không có giao dịch đã xóa",
+    "emptyBody": "Giao dịch bạn xóa sẽ hiện ở đây.",
+    "itemName": "giao dịch đã xóa",
+    "count": "{count, plural, other {# giao dịch đã xóa}}",
+    "filteredEmptyTitle": "Không có giao dịch đã xóa nào khớp với bộ lọc này",
+    "filteredEmptyBody": "Hãy đổi hoặc xóa bộ lọc để xem thêm.",
+    "dateRangeHint": "\"Xóa từ\" không được sau \"Xóa đến\".",
+    "accountsFailed": "Không tải được tài khoản.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Xem giao dịch đã xóa"
   }
 }

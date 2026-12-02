@@ -537,6 +537,21 @@ describe('TransactionsCalendarView', () => {
       expect(await screen.findByText('Nothing on this day.')).toBeInTheDocument();
     });
 
+    it.each([
+      ['income', 5, '$5.00', 'text-green'],
+      ['expense', -8, '$-8.00', 'text-red'],
+    ] as const)('shows the %s contribution of a mixed split in the cell and day panel', async (side, amount, label, color) => {
+      const row = transaction({ amount: -3, isSplit: true, reportAmount: amount });
+      mockGetAllPages.mockResolvedValue([row]);
+      renderView({ filters: { reportSide: side } });
+
+      const day = cell('06/10/2026');
+      expect(await within(day).findByText(label)).toBeInTheDocument();
+      fireEvent.click(day);
+      const panel = await screen.findByRole('complementary', { name: '06/10/2026' });
+      expect(within(panel).getByText(label).className).toContain(color);
+    });
+
     it('signs each amount the way the register does: money in green, money out red', async () => {
       // The row's amount is already signed, so the panel decides nothing about
       // direction -- it colours what it was handed, through the same
@@ -613,6 +628,57 @@ describe('TransactionsCalendarView', () => {
 
       await swipeGrid(-400);
 
+      expect(screen.queryByRole('complementary', { name: '06/10/2026' })).not.toBeInTheDocument();
+    });
+
+    it('opens on the month the page holds, not on today', async () => {
+      renderView({ month: '2026-03', onMonthChange: vi.fn() });
+      expect(await screen.findByRole('heading', { name: '03/2026' })).toBeInTheDocument();
+      expect(mockGetAllPages.mock.calls[0][0]).toMatchObject({
+        startDate: '2026-03-01',
+        endDate: '2026-04-04',
+      });
+    });
+
+    it('tells the page every month the reader turns to', async () => {
+      const onMonthChange = vi.fn();
+      renderView({ month: '2026-03', onMonthChange });
+      await waitFor(() => expect(mockGetAllPages).toHaveBeenCalledTimes(1));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+      expect(onMonthChange).toHaveBeenLastCalledWith('2026-04');
+
+      await swipeGrid(400);
+      expect(onMonthChange).toHaveBeenLastCalledWith('2026-02');
+    });
+
+    it('drops the selected day when the page moves the month under it', async () => {
+      const view = renderView({ month: '2026-06', onMonthChange: vi.fn() });
+      await waitFor(() => expect(mockGetAllPages).toHaveBeenCalledTimes(1));
+      fireEvent.click(cell('06/10/2026'));
+      expect(await screen.findByRole('complementary', { name: '06/10/2026' })).toBeInTheDocument();
+
+      await act(async () => {
+        view.rerender(
+          <TransactionsCalendarView
+            accounts={accounts}
+            scheduledTransactions={[schedule()]}
+            filters={{ accountIds: ['chequing-1', 'card-1'] }}
+            scopeAccountIds={['chequing-1', 'card-1']}
+            weekStartsOn={0}
+            today={TODAY}
+            month="2026-03"
+            onMonthChange={vi.fn()}
+            categoryColorMap={new Map()}
+            categoryIconMap={new Map()}
+            categoryLabelMap={new Map()}
+            onEditTransaction={onEditTransaction}
+            onCreateOnDay={onCreateOnDay}
+          />,
+        );
+      });
+
+      expect(await screen.findByRole('heading', { name: '03/2026' })).toBeInTheDocument();
       expect(screen.queryByRole('complementary', { name: '06/10/2026' })).not.toBeInTheDocument();
     });
 

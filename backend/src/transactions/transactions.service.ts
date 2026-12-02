@@ -1,9 +1,18 @@
+import {
+  IncomeExpenseSide,
+  registerIncomeExpensePosting,
+} from "../common/income-expense-posting";
 import { createBondWriteGuard } from "../bonds/bond-write-guard";
+import {
+  attachRegisterReportingRates,
+  RegisterRowReportingRate,
+} from "./register-reporting-rates";
 import { readEmbeddedSeriesCarry } from "../bonds/embedded-series-carry";
 import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   Inject,
   forwardRef,
   Logger,
@@ -17,8 +26,18 @@ import {
   WhereExpressionBuilder,
 } from "typeorm";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
+import {
+  carryProvisionalSplitLegs,
+  readProvisionalSplitLegs,
+} from "./provisional-split-legs";
 import { TransactionSplit } from "./entities/transaction-split.entity";
 import { Category } from "../categories/entities/category.entity";
+import { categoryIdForCategoryRow } from "../categories/category-row-gate";
+import {
+  categoryNotFound,
+  fitCategory,
+  holderOfRow,
+} from "../categories/category-fit";
 import { repriceSettledLoanTemplates } from "../loan-installments/reprice-template";
 import { InvestmentTransaction } from "../securities/entities/investment-transaction.entity";
 import { TransactionAttachment } from "../attachments/entities/transaction-attachment.entity";
@@ -65,7 +84,9 @@ import { Account } from "../accounts/entities/account.entity";
 import { PayeesService } from "../payees/payees.service";
 import { NetWorthService } from "../net-worth/net-worth.service";
 import { TransactionSplitService } from "./transaction-split.service";
+import { ownRowIds, removedBetween } from "./remove-transaction-leg";
 import {
+  applyPostingPage,
   applyRegisterOrder,
   creditsBeforeDebitsDirection,
   isNewestPage,
@@ -92,6 +113,7 @@ import {
   PreparedTransfer,
   TransactionTransferService,
   TransferActor,
+  TransferLegSnapshot,
   TransferResult,
   WrittenTransfer,
 } from "./transaction-transfer.service";
@@ -107,7 +129,16 @@ import {
   BulkUpdateResult,
   BulkDeleteResult,
 } from "./transaction-bulk-update.service";
-import { BulkUpdateDto, BulkDeleteDto } from "./dto/bulk-update.dto";
+import {
+  readReportBulkPreview,
+  reportSelectionChanged,
+  updatesParent,
+} from "./report-bulk-preview";
+import {
+  BulkUpdateDto,
+  BulkDeleteDto,
+  BulkSelectionDto,
+} from "./dto/bulk-update.dto";
 import { isTransactionInFuture } from "../common/date-utils";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import { getAllCategoryIdsWithChildren } from "../common/category-tree.util";
@@ -126,7 +157,12 @@ import {
   searchNarrows,
 } from "./apply-transaction-search";
 import { ParsedSearch } from "./transaction-search-query.util";
-import { buildTagKeyFilterClause, TagKeyFilter } from "./tag-key-filter.util";
+import {
+  buildTagKeyFilterClause,
+  parseTagKeyFilter,
+  tagFilterExistsSql,
+  TagKeyFilter,
+} from "./tag-key-filter.util";
 import { onlyBalanceAffecting } from "./balance-affecting.util";
 import { tr } from "../i18n/translate";
 import { stripHtml } from "../common/sanitization.util";
@@ -137,14 +173,24 @@ import {
 } from "../common/bulk-create.types";
 import { deletionBalanceEffect } from "../common/deletion-balance.util";
 import { getActiveScopedManager, withScopedDb } from "../common/db/scoped-db";
+import {
+  readSplitLegs,
+  supersedeReplacedSplitLegs,
+} from "../common/db/delete-audit";
 import { isExternalIdConflict } from "./transaction-external-id";
 import {
+  lockCategoryOwnerShared,
   lockTransactionRow,
   lockTransactionRows,
   type LockedTransactionRow,
 } from "../common/db/locks";
 import { assertReconciledRowsMutable } from "./reconciled-lock.util";
-import { moneyDecimalsFor, roundMoney } from "../common/round.util";
+import {
+  type CategoryPartnerRecord,
+  findCategoryPartner,
+  writeCategoryPartner,
+} from "./transfer-category-partner";
+import { moneyDecimalsFor, roundMoney, sumMoney } from "../common/round.util";
 import { assertAmountPrecision } from "../common/amount-precision.util";
 import { hasForeignEntryRequest } from "../common/foreign-entry.util";
 import {
@@ -207,7 +253,10 @@ export interface CreateTransactionOutcome {
   created: boolean;
 }
 
-export interface TransactionWithInvestmentLink extends Transaction {
+export interface TransactionWithInvestmentLink
+  extends Transaction, Partial<RegisterRowReportingRate> {
+  /** For a split opened from a report bar, the amount of its contributing lines. */
+  reportAmount?: number;
   linkedInvestmentTransactionId?: string | null;
   attachmentCount?: number;
   /** Unarchived warranties linked to the row. */
@@ -230,6 +279,7 @@ export interface TransactionWithInvestmentLink extends Transaction {
  * `buildFilteredIdsSubquery` too.
  */
 export interface RegisterRowFilters {
+  reportSide: IncomeExpenseSide | undefined;
   startDate: string | undefined;
   endDate: string | undefined;
   categoryIds: string[] | undefined;
@@ -279,8 +329,32 @@ function hasRegisterContentFilters(
       filters.originalCurrencyCodes.length > 0) ||
     filters?.hasAttachments !== undefined ||
     filters?.tagKeyFilter ||
+    filters?.reportSide !== undefined ||
     filters?.externalId !== undefined
   );
+}
+
+/** The register's filters as the export reads them (the paged list's, unparsed). */
+export interface RegisterExportListing {
+  reportSide?: IncomeExpenseSide;
+  accountIds?: string[];
+  startDate?: string;
+  endDate?: string;
+  categoryIds?: string[];
+  payeeIds?: string[];
+  includeInvestmentBrokerage: boolean;
+  search?: string;
+  amountFrom?: number;
+  amountTo?: number;
+  tagIds?: string[];
+  statuses?: TransactionStatus[];
+  sortBy: TransactionSortField;
+  sortDirection: "ASC" | "DESC";
+  tagKeyFilter?: TagKeyFilter;
+  originalCurrencyCodes?: string[];
+  hasAttachments?: boolean;
+  jointAccountIds: string[];
+  externalId?: string;
 }
 
 export interface PaginatedTransactions extends PaginatedResult<TransactionWithInvestmentLink> {
@@ -361,6 +435,27 @@ export interface LlmTransactionRow {
   originalAmount?: number;
   originalCurrencyCode?: string;
   exchangeRate?: number;
+  /**
+   * `true` on a provisional transfer leg: its amount is Monize's estimate
+   * until the other account's file is imported or the amount is confirmed
+   * (`docs/specs/provisional-amounts.md`). Absent on a confirmed row
+   * and on a split line, which is never provisional.
+   */
+  amountIsProvisional?: boolean;
+}
+
+interface LlmTransactionRowFilters {
+  accountIds?: string[];
+  categoryIds?: string[];
+  payeeIds?: string[];
+  startDate?: string;
+  endDate?: string;
+  query?: string;
+  minAmount?: number;
+  maxAmount?: number;
+  limit?: number;
+  sortBy?: TransactionSortField;
+  sortDirection?: "asc" | "desc";
 }
 
 export interface LlmTransactionSearch {
@@ -491,6 +586,17 @@ export interface DeleteTransactionPreview {
    * completed reconciliation, so the confirmation surfaces flag this.
    */
   isReconciled: boolean;
+  /**
+   * Set when the target is the receiving leg of a split transfer: the delete
+   * removes only that transfer line from this split transaction and re-totals
+   * it, never the split itself.
+   */
+  splitLine?: { payeeName: string | null; transactionDate: string };
+  /**
+   * Set when the target is one leg of a plain transfer: the delete removes the
+   * transfer's other leg too, in the other account.
+   */
+  transferPair?: true;
 }
 
 export { TransferResult };
@@ -651,26 +757,14 @@ export class TransactionsService {
       resolvedPayeeId = payee.id;
       resolvedPayeeName = payee.name;
     }
-    if (transactionData.categoryId) {
-      const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: transactionData.categoryId, userId },
-        }),
-      );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
-    }
-
-    let categoryId = transactionData.categoryId;
-    if (!hasSplits && !categoryId && resolvedPayeeId) {
+    // The payee's default applies only when the request names no category; a
+    // stored default that does not fit an ordinary row (a Transfer category a
+    // pod of the previous release wrote) is skipped inside the write below.
+    let payeeDefaultCategoryId: string | null = null;
+    if (!hasSplits && !transactionData.categoryId && resolvedPayeeId) {
       try {
         const payee = await this.payeesService.findOne(userId, resolvedPayeeId);
-        if (payee.defaultCategoryId) {
-          categoryId = payee.defaultCategoryId;
-        }
+        payeeDefaultCategoryId = payee.defaultCategoryId ?? null;
       } catch {
         // Payee already validated above; this is for default category lookup
       }
@@ -701,6 +795,11 @@ export class TransactionsService {
     let savedTransactionId: string;
     try {
       savedTransactionId = await withScopedDb(this.dataSource, async (m) => {
+        // A category row's category is read under the shared category-owner
+        // lock, taken before any row lock (`common/db/locks.ts`). Always: the
+        // create rules below may set one even when the request names none,
+        // and the split lines' balance writes lock rows before they run.
+        await lockCategoryOwnerShared(m, userId);
         // Precision refusals first, inside the write's transaction and before
         // anything (the caller's hook included) is written: the amount and
         // every split line are in the account's currency and carry at most its
@@ -733,6 +832,24 @@ export class TransactionsService {
             accountCurrency,
           );
         }
+        // The category is the person's and fits an ordinary row: a Transfer
+        // category goes only on a transfer (INV-CATEGORY-001). Refused here,
+        // inside the write's transaction and before anything is written.
+        const categoryId = hasSplits
+          ? null
+          : ((
+              await fitCategory(
+                m,
+                userId,
+                transactionData.categoryId,
+                "category",
+              )
+            )?.id ??
+            (await categoryIdForCategoryRow(
+              m,
+              userId,
+              payeeDefaultCategoryId,
+            )));
         if (options?.beforeWrite) await options.beforeWrite(m);
         this.assertAccountOpen(account);
         const transaction = m.create(Transaction, {
@@ -743,7 +860,7 @@ export class TransactionsService {
           currencyCode: primaryCurrencyCode,
           payeeId: resolvedPayeeId,
           payeeName: resolvedPayeeName,
-          categoryId: hasSplits ? null : categoryId,
+          categoryId,
           isSplit: hasSplits,
           userId,
           exchangeRate: transactionData.exchangeRate || 1,
@@ -926,6 +1043,14 @@ export class TransactionsService {
       /** The account-currency amount; may be left to a foreign entry to work out. */
       amount?: number;
       transactionDate: string;
+      /**
+       * The payee the commit will link, already decided by the caller (Quick
+       * Add's reading): an id is checked as the caller's and used as given,
+       * null is no linked payee. Either way `payeeName` is not resolved again,
+       * so the preview runs on the facts the commit will. Absent (every other
+       * caller) resolves `payeeName` as before.
+       */
+      payeeId?: string | null;
       payeeName?: string;
       categoryId?: string;
       description?: string;
@@ -979,18 +1104,14 @@ export class TransactionsService {
     let categoryId: string | null = input.categoryId ?? null;
     let categoryName: string | null = null;
     if (categoryId) {
+      // The commit's own check: the person's, and Income or Expense on an
+      // ordinary row (INV-CATEGORY-001), so the preview refuses what the
+      // commit would.
       const requestedCategoryId = categoryId;
       const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: requestedCategoryId, userId },
-        }),
+        fitCategory(m, userId, requestedCategoryId, "category"),
       );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
-      categoryName = cat.name;
+      categoryName = cat?.name ?? null;
     }
 
     // Resolve the payee name to an existing payee so the created transaction
@@ -1001,32 +1122,52 @@ export class TransactionsService {
     let payeeId: string | null = null;
     let payeeName: string | null = inputPayeeName;
     let payeeMatched = false;
-    if (inputPayeeName) {
-      const payee = await this.payeesService.resolveByName(
-        userId,
-        inputPayeeName,
-      );
-      if (payee) {
-        payeeId = payee.id;
-        payeeMatched = true;
-        // Use the matched payee's canonical name so the transaction links
-        // cleanly and the preview shows which payee the name resolved to
-        // (e.g. "Buon Gusto" -> "Buon Gusto Restaurant").
-        payeeName = payee.name;
-        // Mirror create(): when the caller gave no category, adopt the matched
-        // payee's default so the preview equals what create() will persist.
-        if (!categoryId && payee.defaultCategoryId) {
-          categoryId = payee.defaultCategoryId;
-          categoryName = payee.defaultCategory?.name ?? null;
-        }
+    // A decided id is the one create() links: checked as the caller's
+    // (`PayeesService.findOne`, 404 otherwise), never looked up by name.
+    const decided =
+      input.payeeId === undefined
+        ? undefined
+        : input.payeeId === null
+          ? null
+          : await this.payeesService.findOne(userId, input.payeeId);
+    const payee =
+      decided !== undefined
+        ? decided
+        : inputPayeeName
+          ? await this.payeesService.resolveByName(userId, inputPayeeName)
+          : null;
+    if (payee) {
+      payeeId = payee.id;
+      payeeMatched = true;
+      // Use the matched payee's canonical name so the transaction links
+      // cleanly and the preview shows which payee the name resolved to
+      // (e.g. "Buon Gusto" -> "Buon Gusto Restaurant").
+      payeeName = payee.name;
+      // Mirror create(): when the caller gave no category, adopt the matched
+      // payee's default so the preview equals what create() will persist.
+      // A default the row cannot hold is skipped, as create() skips it.
+      const defaultCategoryId = payee.defaultCategoryId;
+      if (
+        !categoryId &&
+        defaultCategoryId &&
+        (await withScopedDb(this.dataSource, (m) =>
+          categoryIdForCategoryRow(m, userId, defaultCategoryId),
+        ))
+      ) {
+        categoryId = defaultCategoryId;
+        categoryName = payee.defaultCategory?.name ?? null;
       }
     }
 
     // An unmatched name becomes a new payee on confirm unless the caller
     // explicitly opted out (createPayeeIfMissing === false), in which case it is
-    // recorded as a free-text name.
+    // recorded as a free-text name. A caller that decided the payee itself
+    // has nothing for the confirm to create.
     const payeeWillBeCreated =
-      !!payeeName && !payeeMatched && input.createPayeeIfMissing !== false;
+      decided === undefined &&
+      !!payeeName &&
+      !payeeMatched &&
+      input.createPayeeIfMissing !== false;
 
     // The same planner the commit runs (design I3), over the facts create()
     // would build. A payee that does not exist yet has no id to read, so a
@@ -1039,7 +1180,8 @@ export class TransactionsService {
         amount,
         isTransfer: false,
         payeeId,
-        payeeText: inputPayeeName,
+        // create()'s: the name sent, else the linked payee's own name.
+        payeeText: inputPayeeName ?? (decided ? decided.name : null),
         categoryId: input.hasSplits ? null : categoryId,
         description,
         tagIds: [],
@@ -1083,16 +1225,12 @@ export class TransactionsService {
     categoryId: string,
   ): Promise<CategorizeTransactionPreview> {
     const transaction = await this.findOne(userId, transactionId);
+    // The categorize action writes through the plain patch, so it fits the
+    // category to the row the way that write will (INV-CATEGORY-001).
     const cat = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Category).findOne({
-        where: { id: categoryId, userId },
-      }),
+      fitCategory(m, userId, categoryId, holderOfRow(transaction)),
     );
-    if (!cat) {
-      throw new NotFoundException(
-        tr("errors.transactions.categoryNotFound", "Category not found"),
-      );
-    }
+    if (!cat) throw categoryNotFound();
 
     return {
       transactionId,
@@ -1348,16 +1486,13 @@ export class TransactionsService {
     let categoryId: string | null = existing.categoryId ?? null;
     let categoryName: string | null = existing.category?.name ?? null;
     if (input.categoryId !== undefined) {
+      // As update() fits it: the person's, and one that fits this row
+      // (INV-CATEGORY-001).
+      const requested = input.categoryId;
       const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: input.categoryId, userId },
-        }),
+        fitCategory(m, userId, requested, holderOfRow(existing)),
       );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
+      if (!cat) throw categoryNotFound();
       categoryId = cat.id;
       categoryName = cat.name;
     }
@@ -1838,8 +1973,27 @@ export class TransactionsService {
     transactionId: string,
   ): Promise<DeleteTransactionPreview> {
     const existing = await this.findOne(userId, transactionId);
+    const parentSplit = existing.isTransfer
+      ? await this.splitService.getTransferSplitByLinkedTransaction(
+          transactionId,
+        )
+      : null;
+    const splitParent = parentSplit
+      ? await this.findOne(userId, parentSplit.transactionId)
+      : null;
     return {
       transactionId,
+      ...(splitParent
+        ? {
+            splitLine: {
+              payeeName: splitParent.payeeName ?? null,
+              transactionDate: splitParent.transactionDate,
+            },
+          }
+        : {}),
+      ...(existing.isTransfer && existing.linkedTransactionId && !splitParent
+        ? { transferPair: true as const }
+        : {}),
       accountName: existing.account?.name ?? "",
       amount: Number(existing.amount),
       transactionDate: existing.transactionDate,
@@ -1961,6 +2115,7 @@ export class TransactionsService {
     hasAttachments?: boolean,
     jointAccountIds: string[] = [],
     externalId?: string,
+    reportSide?: IncomeExpenseSide,
   ): Promise<PaginatedTransactions> {
     // A page number for one row is counted by comparing that row against the
     // register's order, and only the date order has a comparison to make here
@@ -1991,6 +2146,7 @@ export class TransactionsService {
     // link lands on nor any of the three balance regimes can be handed a
     // narrower set of rows than the listing itself used.
     const rowFilters: RegisterRowFilters = {
+      reportSide,
       startDate,
       endDate,
       categoryIds,
@@ -2011,130 +2167,15 @@ export class TransactionsService {
     // math, and investment/attachment enrichment -- is one read block on a
     // single withScopedDb manager.
     return withScopedDb(this.dataSource, async (m) => {
-      const queryBuilder = this.registerRowsQuery(m).where(
-        this.registerScope("transaction", userId, jointAccountIds),
+      const queryBuilder = await this.buildRegisterListingQuery(
+        m,
+        userId,
+        accountIds,
+        rowFilters,
+        jointAccountIds,
+        sortBy,
+        sortDirection,
       );
-      // The joined aliases are handed over so a sort by account or category
-      // orders by the name the reader sees. Only this query joins them; the
-      // three that sum the rows newer than a page pass none, which is what
-      // stops one of them being ordered by a table it does not select.
-      applyRegisterOrder(queryBuilder, "transaction", sortDirection, sortBy, {
-        account: "account",
-        category: "category",
-      });
-
-      if (!includeInvestmentBrokerage) {
-        queryBuilder.andWhere(brokerageExclusionForEntity("account"));
-      }
-
-      if (accountIds && accountIds.length > 0) {
-        queryBuilder.andWhere("transaction.accountId IN (:...accountIds)", {
-          accountIds,
-        });
-      }
-
-      if (startDate) {
-        queryBuilder.andWhere("transaction.transactionDate >= :startDate", {
-          startDate,
-        });
-      }
-
-      if (endDate) {
-        queryBuilder.andWhere("transaction.transactionDate <= :endDate", {
-          endDate,
-        });
-      }
-
-      if (categoryIds && categoryIds.length > 0) {
-        await this.applyCategoryFilters(m, queryBuilder, categoryIds, userId);
-      }
-
-      if (payeeIds && payeeIds.length > 0) {
-        queryBuilder.andWhere("transaction.payeeId IN (:...payeeIds)", {
-          payeeIds,
-        });
-      }
-
-      // Split grain on the hydrated `splits` alias: a split transaction is
-      // drawn with only its matching lines and a filtered total, as the
-      // category filter draws it (advanced-search plan, question 5).
-      applyParsedSearch(queryBuilder, parsedSearch, {
-        transaction: "transaction",
-        splits: "splits",
-        grain: "split",
-        paramPrefix: "srch",
-      });
-
-      if (amountFrom !== undefined) {
-        queryBuilder.andWhere("transaction.amount >= :amountFrom", {
-          amountFrom,
-        });
-      }
-
-      if (amountTo !== undefined) {
-        queryBuilder.andWhere("transaction.amount <= :amountTo", { amountTo });
-      }
-
-      if (tagIds && tagIds.length > 0) {
-        queryBuilder.leftJoin("transaction.tags", "filterTags");
-        queryBuilder.leftJoin("splits.tags", "filterSplitTags");
-        queryBuilder.andWhere(
-          new Brackets((qb) => {
-            qb.where("filterTags.id IN (:...filterTagIds)", {
-              filterTagIds: tagIds,
-            }).orWhere("filterSplitTags.id IN (:...filterTagIds)", {
-              filterTagIds: tagIds,
-            });
-          }),
-        );
-      }
-
-      if (tagKeyFilter) {
-        const { clause, params } = buildTagKeyFilterClause(
-          "transaction",
-          tagKeyFilter,
-        );
-        queryBuilder.andWhere(clause, params);
-      }
-
-      if (statuses && statuses.length > 0) {
-        queryBuilder.andWhere("transaction.status IN (:...statuses)", {
-          statuses,
-        });
-      }
-
-      if (originalCurrencyCodes && originalCurrencyCodes.length > 0) {
-        queryBuilder.andWhere(
-          "transaction.original_currency_code IN (:...originalCurrencyCodes)",
-          { originalCurrencyCodes },
-        );
-      }
-
-      if (externalId !== undefined) {
-        queryBuilder.andWhere("transaction.externalId = :externalId", {
-          externalId,
-        });
-      }
-
-      // Attachment presence filter. An EXISTS subquery against the separate
-      // transaction_attachments table keeps this out of the heavily-joined main
-      // query, so it never multiplies rows or corrupts pagination.
-      if (hasAttachments !== undefined) {
-        // Primaries only: a scan pair's hidden original is not an attachment
-        // the user has, so "no attachments" must not be false because one is
-        // stored behind the row they deleted the visible half of. The row's
-        // own attachments and its linked warranties' documents alike
-        // (attachment-parent.ts).
-        const existsSubquery =
-          `SELECT 1 FROM transaction_attachments ta WHERE ` +
-          `${attachmentReachableFromTransactionSql("ta", "transaction.id")} ` +
-          `AND ${primaryAttachmentSql("ta")}`;
-        queryBuilder.andWhere(
-          hasAttachments
-            ? `EXISTS (${existsSubquery})`
-            : `NOT EXISTS (${existsSubquery})`,
-        );
-      }
 
       if (targetTransactionId) {
         safePage = await this.calculateTargetPage(
@@ -2194,10 +2235,17 @@ export class TransactionsService {
       // currencies take the finest of them, which drops nothing.
       const needsSeed =
         singleAccountSeed || multiAccountSeed || allAccountsSeed;
-      const balanceDecimals =
-        sortBy === "date" && needsSeed
-          ? await this.registerBalanceDecimals(m, data)
-          : moneyDecimalsFor(undefined);
+      const needsPlaces =
+        (sortBy === "date" && needsSeed) ||
+        (reportSide && data.some((row) => row.isSplit));
+      const places = await loadCurrencyPlacesForRead(
+        m,
+        needsPlaces ? data.map((row) => row.currencyCode) : [],
+      );
+      const balanceDecimals = Math.max(
+        moneyDecimalsFor(undefined),
+        ...data.map((row) => moneyDecimalsForCode(places, row.currencyCode)),
+      );
 
       if (sortBy !== "date") {
         // A running balance is a figure about the row above, so it means
@@ -2246,6 +2294,19 @@ export class TransactionsService {
         userId,
         await this.enrichWithInvestmentLinks(m, data),
       );
+      // A page holding several currencies is totalled at each row's own
+      // rate into the reporting currency, never at the client's latest one.
+      await attachRegisterReportingRates(m, userId, enrichedData);
+      if (reportSide) {
+        for (const row of enrichedData) {
+          if (row.isSplit && row.splits?.length) {
+            row.reportAmount = sumMoney(
+              row.splits.map((line) => Number(line.amount)),
+              moneyDecimalsForCode(places, row.currencyCode),
+            );
+          }
+        }
+      }
 
       return {
         data: enrichedData,
@@ -2257,6 +2318,233 @@ export class TransactionsService {
         }),
       };
     });
+  }
+
+  /**
+   * The register's listing query, filtered and ordered, with no page window:
+   * one definition for the paged register and its export, so a file holds
+   * exactly the rows (and the order) the register shows.
+   */
+  private async buildRegisterListingQuery(
+    m: EntityManager,
+    userId: string,
+    accountIds: string[] | undefined,
+    filters: RegisterRowFilters,
+    jointAccountIds: string[],
+    sortBy: TransactionSortField,
+    sortDirection: "ASC" | "DESC",
+  ): Promise<SelectQueryBuilder<Transaction>> {
+    const {
+      startDate,
+      endDate,
+      categoryIds,
+      payeeIds,
+      tagIds,
+      search: parsedSearch,
+      amountFrom,
+      amountTo,
+      statuses,
+      originalCurrencyCodes,
+      hasAttachments,
+      tagKeyFilter,
+      externalId,
+      includeInvestmentBrokerage,
+    } = filters;
+    const queryBuilder = this.registerRowsQuery(m).where(
+      this.registerScope("transaction", userId, jointAccountIds),
+    );
+    // The joined aliases are handed over so a sort by account or category
+    // orders by the name the reader sees. Only this query joins them; the
+    // three that sum the rows newer than a page pass none, which is what
+    // stops one of them being ordered by a table it does not select.
+    applyRegisterOrder(queryBuilder, "transaction", sortDirection, sortBy, {
+      account: "account",
+      category: "category",
+    });
+
+    if (filters.reportSide) {
+      queryBuilder.andWhere(
+        registerIncomeExpensePosting(
+          "transaction",
+          "splits",
+          filters.reportSide,
+        ),
+        { incomeExpenseOwner: userId },
+      );
+    }
+
+    if (!includeInvestmentBrokerage) {
+      queryBuilder.andWhere(brokerageExclusionForEntity("account"));
+    }
+
+    if (accountIds && accountIds.length > 0) {
+      queryBuilder.andWhere("transaction.accountId IN (:...accountIds)", {
+        accountIds,
+      });
+    }
+
+    if (startDate) {
+      queryBuilder.andWhere("transaction.transactionDate >= :startDate", {
+        startDate,
+      });
+    }
+
+    if (endDate) {
+      queryBuilder.andWhere("transaction.transactionDate <= :endDate", {
+        endDate,
+      });
+    }
+
+    if (categoryIds && categoryIds.length > 0) {
+      await this.applyCategoryFilters(m, queryBuilder, categoryIds, userId);
+    }
+
+    if (payeeIds && payeeIds.length > 0) {
+      queryBuilder.andWhere("transaction.payeeId IN (:...payeeIds)", {
+        payeeIds,
+      });
+    }
+
+    // Split grain on the hydrated `splits` alias: a split transaction is
+    // drawn with only its matching lines and a filtered total, as the
+    // category filter draws it (advanced-search plan, question 5).
+    applyParsedSearch(queryBuilder, parsedSearch, {
+      transaction: "transaction",
+      splits: "splits",
+      grain: "split",
+      paramPrefix: "srch",
+    });
+
+    if (amountFrom !== undefined) {
+      queryBuilder.andWhere("transaction.amount >= :amountFrom", {
+        amountFrom,
+      });
+    }
+
+    if (amountTo !== undefined) {
+      queryBuilder.andWhere("transaction.amount <= :amountTo", { amountTo });
+    }
+
+    if (tagIds && tagIds.length > 0) {
+      queryBuilder.leftJoin("transaction.tags", "filterTags");
+      queryBuilder.leftJoin("splits.tags", "filterSplitTags");
+      queryBuilder.andWhere(
+        new Brackets((qb) => {
+          qb.where("filterTags.id IN (:...filterTagIds)", {
+            filterTagIds: tagIds,
+          }).orWhere("filterSplitTags.id IN (:...filterTagIds)", {
+            filterTagIds: tagIds,
+          });
+        }),
+      );
+    }
+
+    if (tagKeyFilter) {
+      const { clause, params } = buildTagKeyFilterClause(
+        "transaction",
+        tagKeyFilter,
+      );
+      queryBuilder.andWhere(clause, params);
+    }
+
+    if (statuses && statuses.length > 0) {
+      queryBuilder.andWhere("transaction.status IN (:...statuses)", {
+        statuses,
+      });
+    }
+
+    if (originalCurrencyCodes && originalCurrencyCodes.length > 0) {
+      queryBuilder.andWhere(
+        "transaction.original_currency_code IN (:...originalCurrencyCodes)",
+        { originalCurrencyCodes },
+      );
+    }
+
+    if (externalId !== undefined) {
+      queryBuilder.andWhere("transaction.externalId = :externalId", {
+        externalId,
+      });
+    }
+
+    // Attachment presence filter. An EXISTS subquery against the separate
+    // transaction_attachments table keeps this out of the heavily-joined main
+    // query, so it never multiplies rows or corrupts pagination.
+    if (hasAttachments !== undefined) {
+      // Primaries only: a scan pair's hidden original is not an attachment
+      // the user has, so "no attachments" must not be false because one is
+      // stored behind the row they deleted the visible half of. The row's
+      // own attachments and its linked warranties' documents alike
+      // (attachment-parent.ts).
+      const existsSubquery =
+        `SELECT 1 FROM transaction_attachments ta WHERE ` +
+        `${attachmentReachableFromTransactionSql("ta", "transaction.id")} ` +
+        `AND ${primaryAttachmentSql("ta")}`;
+      queryBuilder.andWhere(
+        hasAttachments
+          ? `EXISTS (${existsSubquery})`
+          : `NOT EXISTS (${existsSubquery})`,
+      );
+    }
+
+    return queryBuilder;
+  }
+
+  /**
+   * Every row of a filtered register, in register order, for the CSV export.
+   *
+   * One statement in one transaction, so the file is one snapshot: walking
+   * the paged register instead re-counted the listing, re-seeded a running
+   * balance and re-attached reporting rates for every 200-row page -- none of
+   * which the file uses -- and a write between two pages could shift an
+   * OFFSET and duplicate or drop a row. The rows carry the register's joins;
+   * the caller masks and projects them.
+   */
+  async findRegisterExportRows(
+    userId: string,
+    listing: RegisterExportListing,
+  ): Promise<Transaction[]> {
+    return withScopedDb(this.dataSource, async (m) => {
+      const queryBuilder = await this.unpagedRegisterQuery(m, userId, listing);
+      return queryBuilder.getMany();
+    });
+  }
+
+  private async unpagedRegisterQuery(
+    m: EntityManager,
+    userId: string,
+    listing: RegisterExportListing,
+  ) {
+    const parsedSearch = await resolveTransactionSearch(
+      m,
+      userId,
+      listing.search,
+    );
+    const rowFilters: RegisterRowFilters = {
+      startDate: listing.startDate,
+      endDate: listing.endDate,
+      categoryIds: listing.categoryIds,
+      payeeIds: listing.payeeIds,
+      tagIds: listing.tagIds,
+      search: parsedSearch,
+      amountFrom: listing.amountFrom,
+      amountTo: listing.amountTo,
+      statuses: listing.statuses,
+      originalCurrencyCodes: listing.originalCurrencyCodes,
+      hasAttachments: listing.hasAttachments,
+      tagKeyFilter: listing.tagKeyFilter,
+      externalId: listing.externalId,
+      reportSide: listing.reportSide,
+      includeInvestmentBrokerage: listing.includeInvestmentBrokerage,
+    };
+    return this.buildRegisterListingQuery(
+      m,
+      userId,
+      listing.accountIds,
+      rowFilters,
+      listing.jointAccountIds,
+      listing.sortBy,
+      listing.sortDirection,
+    );
   }
 
   /**
@@ -2282,7 +2570,9 @@ export class TransactionsService {
       const ordered = ids
         .map((id) => byId.get(id))
         .filter((row): row is Transaction => row !== undefined);
-      return this.enrichWithInvestmentLinks(m, ordered);
+      const enriched = await this.enrichWithInvestmentLinks(m, ordered);
+      await attachRegisterReportingRates(m, userId, enriched);
+      return enriched;
     });
   }
 
@@ -2378,7 +2668,12 @@ export class TransactionsService {
           if (hasTransfer) {
             const method = hasCondition ? "orWhere" : "where";
             hasCondition = true;
-            qb[method]("transaction.isTransfer = true");
+            // The outgoing line of a split is a split row carrying
+            // `transferAccountId`; matching it on the main "splits" alias
+            // hydrates only that line, as a category match does.
+            qb[method](
+              "(transaction.isTransfer = true OR splits.transferAccountId IS NOT NULL)",
+            );
           }
           if (uniqueCategoryIds.length > 0) {
             const method = hasCondition ? "orWhere" : "where";
@@ -2512,23 +2807,6 @@ export class TransactionsService {
       );
       return fallbackPage;
     }
-  }
-
-  /**
-   * The money precision a register page's running balance rounds at: the
-   * finest among the currencies of the rows it lists (one, for a single
-   * account), read in one query on the listing's manager.
-   */
-  private async registerBalanceDecimals(
-    m: EntityManager,
-    rows: readonly { currencyCode: string }[],
-  ): Promise<number> {
-    const codes = [...new Set(rows.map((row) => row.currencyCode))];
-    const places = await loadCurrencyPlacesForRead(m, codes);
-    return Math.max(
-      moneyDecimalsFor(undefined),
-      ...codes.map((code) => moneyDecimalsForCode(places, code)),
-    );
   }
 
   private async calculateStartingBalance(
@@ -2868,7 +3146,13 @@ export class TransactionsService {
     const hasUncategorized = !!filters.categoryIds?.includes("uncategorized");
     const hasTransferCategory = !!filters.categoryIds?.includes("transfer");
 
-    if (!hasRegularCategories && !hasTags && !hasUncategorized) {
+    if (
+      !filters.reportSide &&
+      !hasRegularCategories &&
+      !hasTags &&
+      !hasUncategorized &&
+      !hasTransferCategory
+    ) {
       const result = await onlyBalanceAffecting(
         m
           .getRepository(Transaction)
@@ -2891,6 +3175,18 @@ export class TransactionsService {
     );
 
     sumQb.leftJoin("sa.splits", "saSplits");
+    if (filters.reportSide) {
+      sumQb.andWhere(
+        registerIncomeExpensePosting("sa", "saSplits", filters.reportSide),
+        { incomeExpenseOwner: userId },
+      );
+      applyParsedSearch(sumQb, filters.search, {
+        transaction: "sa",
+        splits: "saSplits",
+        grain: "split",
+        paramPrefix: "saReportSearch",
+      });
+    }
 
     // The category filter's arms are alternatives to each other, exactly as
     // they are in the listing and in `buildFilteredIdsSubquery`: a filter of
@@ -2926,7 +3222,11 @@ export class TransactionsService {
       );
     }
     if (hasTransferCategory) {
-      categoryArms.push((qb) => qb.orWhere("sa.isTransfer = true"));
+      categoryArms.push((qb) =>
+        qb.orWhere(
+          "(sa.isTransfer = true OR saSplits.transferAccountId IS NOT NULL)",
+        ),
+      );
     }
     if (expandedCategoryIds.length > 0) {
       categoryArms.push((qb) =>
@@ -2952,15 +3252,10 @@ export class TransactionsService {
     }
 
     if (hasTags) {
-      sumQb.leftJoin("sa.tags", "saTags");
-      sumQb.leftJoin("saSplits.tags", "saSplitTags");
-      sumQb.andWhere(
-        new Brackets((qb) => {
-          qb.where("saTags.id IN (:...saTagIds)", {
-            saTagIds: filters.tagIds,
-          }).orWhere("saSplitTags.id IN (:...saTagIds)");
-        }),
-      );
+      // EXISTS, not joins: a join per tag multiplies a line in the SUM.
+      sumQb.andWhere(tagFilterExistsSql("sa", "saSplits", "saTagIds"), {
+        saTagIds: filters.tagIds,
+      });
     }
 
     sumQb.select(
@@ -3090,14 +3385,20 @@ export class TransactionsService {
     // and the uncategorised pseudo-category, whose listing arm asks about a
     // split parent's children).
     const needsSplitsJoin = !!(
+      filters.reportSide ||
       searchNarrows(filters.search) ||
-      (filters.categoryIds &&
-        filters.categoryIds.some((id) => id !== "transfer")) ||
+      (filters.categoryIds && filters.categoryIds.length > 0) ||
       (filters.tagIds && filters.tagIds.length > 0)
     );
 
     if (needsSplitsJoin) {
       qb.leftJoin("bf.splits", "bfSplits");
+    }
+    if (filters.reportSide) {
+      qb.andWhere(
+        registerIncomeExpensePosting("bf", "bfSplits", filters.reportSide),
+        { incomeExpenseOwner: userId },
+      );
     }
 
     // The same terms and grain as the listing, under this subquery's own
@@ -3156,7 +3457,9 @@ export class TransactionsService {
           }
           if (hasTransfer) {
             const method = hasCondition ? "orWhere" : "where";
-            outer[method]("bf.isTransfer = true");
+            outer[method](
+              "(bf.isTransfer = true OR bfSplits.transferAccountId IS NOT NULL)",
+            );
             hasCondition = true;
           }
           if (expandedIds.length > 0) {
@@ -3350,6 +3653,18 @@ export class TransactionsService {
     }
   }
 
+  /** Whether a row locked by this transaction is a transfer leg. */
+  private async lockedRowKind(
+    m: EntityManager,
+    id: string,
+  ): Promise<{ isTransfer: boolean }> {
+    const [row] = await m.query(
+      `SELECT is_transfer AS "isTransfer" FROM transactions WHERE id = $1`,
+      [id],
+    );
+    return { isTransfer: row?.isTransfer === true };
+  }
+
   /**
    * A transfer leg's amount, account, date and rate belong to the pair, so the
    * generic row update refuses a change to any of them on one leg; the
@@ -3523,28 +3838,31 @@ export class TransactionsService {
       );
     }
 
-    if ("categoryId" in updateData && updateData.categoryId) {
-      const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: updateData.categoryId, userId },
-        }),
-      );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
-    }
-
     // What a split-line tag change wrote, for the history entry.
     // (A holder, not a `let`: it is set inside the transaction's callback.)
     const written: {
       splitTags: { before: SplitTagPlace[]; after: SplitTagPlace[] } | null;
-    } = { splitTags: null };
+      /** The other side of a transfer this edit's category reached. */
+      categoryPartner: {
+        before: CategoryPartnerRecord;
+        after: CategoryPartnerRecord;
+      } | null;
+    } = { splitTags: null, categoryPartner: null };
 
     // One transaction: split rebuild, field update, tags, and balance
     // adjustments commit or roll back together. Nested service calls join it.
+    const writesCategory = "categoryId" in updateData;
     await withScopedDb(this.dataSource, async (m) => {
+      // A category write takes the category-owner lock shared before any row
+      // lock (`common/db/locks.ts`, specification section 12), so a concurrent
+      // type change either commits before the fit below reads the type or
+      // waits for this commit. Re-entrant: the fit takes it again.
+      if (
+        (writesCategory && updateData.categoryId) ||
+        splits?.some((split) => split.categoryId && !split.transferAccountId)
+      ) {
+        await lockCategoryOwnerShared(m, userId);
+      }
       // First lock of the transaction: advisory before row locks
       // (`common/db/locks.ts`). If this row is a split parent carrying embedded
       // investment rows, this edit reaches the holdings advisory lock later --
@@ -3576,7 +3894,24 @@ export class TransactionsService {
       // balance 100.00, one -10.00 row, A updates it to -20.00 and B to -30.00:
       // the ledger ends at -30.00 while the stored balance says 60.00 instead
       // of 70.00 (audit P4-003).
-      const locked = await lockTransactionRow(m, id, userId);
+      //
+      // A category write on a transfer row sets its other side too
+      // (INV-CATEGORY-002): the other leg, or the split's transfer line whose
+      // linked row this is. It is locked with the row, in the protocol's
+      // order (`common/db/locks.ts`): a split parent before its legs, a
+      // transfer's two legs ascending.
+      const categoryPartner = writesCategory
+        ? await findCategoryPartner(m, userId, transaction)
+        : null;
+      if (categoryPartner?.kind === "line") {
+        await lockTransactionRow(m, categoryPartner.parentId, userId);
+      }
+      const locked =
+        categoryPartner?.kind === "leg"
+          ? ((
+              await lockTransactionRows(m, [id, categoryPartner.id], userId)
+            ).get(id) ?? null)
+          : await lockTransactionRow(m, id, userId);
       if (!locked) {
         throw new NotFoundException(
           tr(
@@ -3589,6 +3924,16 @@ export class TransactionsService {
       // Strict reconciled lock, against the LOCKED row and before any write:
       // an edit refused here must not already have happened.
       await assertReconciledRowsMutable(m, userId, [locked]);
+      // The category is the person's and fits this row, read under the lock:
+      // a Transfer category goes only on a transfer (INV-CATEGORY-001).
+      if (writesCategory && updateData.categoryId) {
+        await fitCategory(
+          m,
+          userId,
+          updateData.categoryId,
+          holderOfRow(await this.lockedRowKind(m, id)),
+        );
+      }
       // The same for the split lines a tag change names: still on this row,
       // and their counterpart legs locked and held to the reconciled lock, all
       // before anything is written.
@@ -3769,7 +4114,14 @@ export class TransactionsService {
           // One guard for the replacement: verified after the successors are
           // written, so a replacement that leaves the lots as they were is not
           // refused half way (INV-BOND-007).
+          // And whether a counterpart's amount is still the importer's
+          // estimate: resending the lines is not a statement about it.
+          const provisionalLegs = await readProvisionalSplitLegs(m, id);
+
           const replacementGuard = createBondWriteGuard(m, userId);
+          // The old transfer legs are recorded as deletions, then marked
+          // superseded once their successors exist (a dropped line stays one).
+          const legsBefore = await readSplitLegs(m, id);
           for (const acc of await this.splitService.deleteSplitSideEffects(
             id,
             userId,
@@ -3807,6 +4159,8 @@ export class TransactionsService {
             },
             counterpartAccountIds,
           );
+          await carryProvisionalSplitLegs(m, id, provisionalLegs);
+          await supersedeReplacedSplitLegs(m, userId, legsBefore, id);
           await replacementGuard.verify();
 
           // Set split-level tags (and mirror them onto any transfer counterpart)
@@ -3877,8 +4231,15 @@ export class TransactionsService {
               "originalCurrencyCode" in updateData
                 ? updateData.originalCurrencyCode
                 : transaction.originalCurrencyCode,
+            // A row with no foreign entry carries the column's default 1,
+            // not a rate: a foreign entry added to it names its own, or is
+            // refused, so a stored 1 beside an original currency is always a
+            // recorded one (ownRateSql reads it as such, issue #2344).
             exchangeRate:
-              updateData.exchangeRate ?? Number(transaction.exchangeRate),
+              updateData.exchangeRate ??
+              (transaction.originalCurrencyCode != null
+                ? Number(transaction.exchangeRate)
+                : undefined),
             amount: updateData.amount ?? Number(transaction.amount),
           },
           effectiveAccountCurrency,
@@ -3917,6 +4278,16 @@ export class TransactionsService {
 
       if (Object.keys(transactionUpdateData).length > 0) {
         await m.update(Transaction, id, transactionUpdateData);
+      }
+      // The other side of a transfer follows the category this row now holds,
+      // when it holds another (INV-CATEGORY-002).
+      if (writesCategory && !(splits && splits.length > 0)) {
+        written.categoryPartner = await writeCategoryPartner(
+          m,
+          userId,
+          categoryPartner,
+          updateData.categoryId ?? null,
+        );
       }
 
       // Update transaction-level tags
@@ -4104,16 +4475,27 @@ export class TransactionsService {
       entityId: id,
       action: "update",
       // A split-line tag change rides along as its exact record, so undo and
-      // redo set back the links it touched and no others.
-      beforeData: written.splitTags
-        ? { ...beforeSnapshot, splitTagPlaces: written.splitTags.before }
-        : beforeSnapshot,
-      afterData: written.splitTags
-        ? {
-            ...this.snapshotTransaction(finalTransaction),
-            splitTagPlaces: written.splitTags.after,
-          }
-        : this.snapshotTransaction(finalTransaction),
+      // redo set back the links it touched and no others; so does the other
+      // side of a transfer the category reached, which undo returns to the
+      // value it held (specification section 4.7).
+      beforeData: {
+        ...beforeSnapshot,
+        ...(written.splitTags
+          ? { splitTagPlaces: written.splitTags.before }
+          : {}),
+        ...(written.categoryPartner
+          ? { categoryPartner: written.categoryPartner.before }
+          : {}),
+      },
+      afterData: {
+        ...this.snapshotTransaction(finalTransaction),
+        ...(written.splitTags
+          ? { splitTagPlaces: written.splitTags.after }
+          : {}),
+        ...(written.categoryPartner
+          ? { categoryPartner: written.categoryPartner.after }
+          : {}),
+      },
       description: `Updated transaction ${finalTransaction.payeeName || ""} ${formatCurrency(Number(finalTransaction.amount), finalTransaction.currencyCode)}`,
       descriptionKey: "updatedTransaction",
       descriptionParams: {
@@ -4178,8 +4560,14 @@ export class TransactionsService {
         accountIds: Set<string>;
         securityIds: Set<string>;
       };
+      /**
+       * Return the ids this delete removed (the row, a split parent's legs, a
+       * leg's parent). Off by default: it costs three reads inside the
+       * transaction, and only the AI and MCP selections use the answer.
+       */
+      reportRemoved?: boolean;
     },
-  ): Promise<void> {
+  ): Promise<string[]> {
     const transaction = await this.findOne(userId, id);
     const beforeSnapshot = this.snapshotTransaction(transaction);
     // Every account this deletion moves, not only the selected row's, so the
@@ -4191,6 +4579,9 @@ export class TransactionsService {
     // fan-out (RR5-002 must not undo the P4-002 locked-account guarantee).
     const affectedAccountIds = new Set<string>();
     const touchedSecurityIds = new Set<string>();
+    // What this delete removed: the own rows before and after, read inside the
+    // transaction under the locks below (returned to the caller).
+    let removedIds: string[] = [];
 
     // One transaction: split side effects, linked/parent cleanup, the delete
     // itself, and the balance adjustment commit or roll back together.
@@ -4231,11 +4622,54 @@ export class TransactionsService {
       if (await isInvestmentCashLeg(m, id)) {
         throw investmentCashLegLockedError();
       }
+      // Safety net for removeAny's unlocked routing read: a transfer leg that
+      // is not a split's line is deleted with its counterpart, never alone
+      // (a lone delete leaves a half transfer, INV-TRANSFER-001). Same
+      // predicate as removeAny (`isTransfer` and a link), so a row with a
+      // link but is_transfer = false still deletes here.
+      if (locked.linkedTransactionId && !parentSplit) {
+        // Read under the row lock just taken, never from the pre-lock
+        // snapshot: a row converted to a transfer after removeAny's read
+        // would still show false there and slip through.
+        const flag: { is_transfer: boolean }[] = await m.query(
+          `SELECT is_transfer FROM transactions WHERE id = $1 AND user_id = $2`,
+          [id, userId],
+        );
+        if (flag[0]?.is_transfer === true) {
+          throw new ConflictException(
+            tr(
+              "errors.transactions.transferLegDeleteTransfer",
+              "This is one side of a transfer. Delete the transfer instead.",
+            ),
+          );
+        }
+      }
       if (options?.beforeWrite) await options.beforeWrite(m);
 
       // The locked row's account joins the fan-out set: a concurrent edit could
       // have moved the row, and the balance reversal below uses locked.accountId.
       affectedAccountIds.add(locked.accountId);
+
+      // Every row this delete can take with it, snapshotted under the lock: a
+      // split parent's transfer legs, or, for a leg, its parent and the
+      // parent's other legs.
+      // Only read when the caller asked for the ids (`reportRemoved`).
+      const splitOwnerId = locked.isSplit ? id : parentSplit?.transactionId;
+      const candidateIds = new Set<string>([id]);
+      if (options?.reportRemoved && splitOwnerId) {
+        candidateIds.add(splitOwnerId);
+        for (const line of await m.find(TransactionSplit, {
+          where: { transactionId: splitOwnerId },
+          select: { id: true, linkedTransactionId: true },
+        })) {
+          if (line.linkedTransactionId) {
+            candidateIds.add(line.linkedTransactionId);
+          }
+        }
+      }
+      const rowsBefore = options?.reportRemoved
+        ? await ownRowIds(m, userId, candidateIds)
+        : new Set<string>();
 
       if (locked.isSplit) {
         // Transfer-target and brokerage accounts this split's cleanup moved join
@@ -4260,6 +4694,12 @@ export class TransactionsService {
       }
 
       const deleted = await m.delete(Transaction, { id, userId });
+      if (options?.reportRemoved) {
+        removedIds = removedBetween(
+          rowsBefore,
+          await ownRowIds(m, userId, rowsBefore),
+        );
+      }
       if ((deleted.affected ?? 0) === 0) {
         // The row was removed by the parent cleanup above (a split counterpart
         // cascade). Reversing its amount again would double-count.
@@ -4295,13 +4735,14 @@ export class TransactionsService {
         securityIds: touchedSecurityIds,
       });
     }
-    if (options?.recordHistory === false) return;
+    if (options?.recordHistory === false) return removedIds;
     this.recordTransactionAction(
       userId,
       { ...transaction, ...beforeSnapshot } as Transaction,
       "delete",
       beforeSnapshot,
     );
+    return removedIds;
   }
 
   /**
@@ -4395,7 +4836,8 @@ export class TransactionsService {
         }
       }
 
-      await m.remove(allSplits);
+      // The splits go with the parent (ON DELETE CASCADE), after the delete
+      // audit has read them for its snapshot.
 
       const parentEffect = deletionBalanceEffect(parentTransaction);
       const parentRemoved = await m.delete(Transaction, {
@@ -4478,6 +4920,74 @@ export class TransactionsService {
       id,
       this.findOne.bind(this),
     );
+  }
+
+  /**
+   * Confirm a provisional amount as it stands (design decision 4 of
+   * docs/specs/provisional-amounts.md): the flag is cleared and nothing
+   * else is written, so no amount and no balance moves. The refusal and the
+   * write are one conditional `UPDATE` keyed on the owner and on the flag
+   * still being set, so two confirmations cannot both succeed and a row that
+   * is not provisional is refused with nothing written.
+   */
+  async confirmAmount(userId: string, id: string): Promise<Transaction> {
+    // The owner-scoped lock, the conditional write and the read of what was
+    // written are one transaction: a row that is not the caller's, or gone, is
+    // a 404, and under the lock a write that matched nothing can only mean
+    // the row is not provisional.
+    const confirmed = await withScopedDb(this.dataSource, async (m) => {
+      const locked = await lockTransactionRow(m, id, userId);
+      if (!locked) {
+        throw new NotFoundException(
+          tr(
+            "errors.transactions.notFoundById",
+            `Transaction with ID ${id} not found`,
+            { id },
+          ),
+        );
+      }
+      const result = await m.update(
+        Transaction,
+        { id, userId, amountIsProvisional: true },
+        { amountIsProvisional: false },
+      );
+      if (!result.affected) {
+        throw new BadRequestException(
+          tr(
+            "errors.transactions.amountNotProvisional",
+            "This transaction's amount is not an estimate, so there is nothing to confirm.",
+          ),
+        );
+      }
+      return this.findOne(userId, id);
+    });
+    // The entry restores the flag alone: undo and redo put back only what
+    // this action wrote, never a stale copy of the leg's amount or date (the
+    // transfer edit that may follow records no entry of its own).
+    // `confirmedLegAmount` is compared, never restored: undo refuses once the
+    // leg holds another amount, which the reader stated and is no estimate.
+    const confirmedLegAmount = Number(confirmed.amount);
+    this.actionHistoryService.record(userId, {
+      entityType: "transaction",
+      entityId: id,
+      action: "update",
+      beforeData: { amountIsProvisional: true, confirmedLegAmount },
+      afterData: { amountIsProvisional: false, confirmedLegAmount },
+      description: `Confirmed amount of transaction ${confirmed.payeeName || ""} ${formatCurrency(Number(confirmed.amount), confirmed.currencyCode)}`,
+      descriptionKey: "confirmedTransactionAmount",
+      descriptionParams: {
+        payee: confirmed.payeeName || "",
+        // See `update`: English fallback plus the structured pair the client
+        // formats in the reader's number locale.
+        amount: formatCurrency(
+          Number(confirmed.amount),
+          confirmed.currencyCode,
+        ),
+        amountValue: Number(confirmed.amount),
+        amountCurrency: confirmed.currencyCode,
+      },
+    });
+    return confirmed;
   }
 
   async getStaleUnreconciled(userId: string) {
@@ -4626,6 +5136,7 @@ export class TransactionsService {
     amountTo?: number,
     tagIds?: string[],
     jointAccountIds?: string[],
+    reportSide?: IncomeExpenseSide,
   ) {
     return this.analyticsService.getMonthlyTotals(
       userId,
@@ -4639,11 +5150,24 @@ export class TransactionsService {
       amountTo,
       tagIds,
       jointAccountIds,
+      reportSide,
     );
   }
 
   async getFxFeeSummary(userId: string, accountId: string) {
     return this.analyticsService.getFxFeeSummary(userId, accountId);
+  }
+
+  async getFxFeeTotals(
+    userId: string,
+    accountIds: readonly string[],
+    currencyCodes?: readonly string[],
+  ) {
+    return this.analyticsService.getFxFeeTotals(
+      userId,
+      accountIds,
+      currencyCodes,
+    );
   }
 
   async getSplits(userId: string, transactionId: string) {
@@ -4838,27 +5362,87 @@ export class TransactionsService {
     userId: string,
     transactionId: string,
     actor?: TransferActor,
-  ): Promise<void> {
-    return this.transferService.removeTransfer(
+  ): Promise<string[]> {
+    // The receiving leg of a split transfer is one line of the split, not a
+    // whole transfer: remove that line and re-total the parent, leaving the
+    // parent and its other lines in place (kenlasko/monize#2366).
+    const parentSplit =
+      await this.splitService.getTransferSplitByLinkedTransaction(
+        transactionId,
+      );
+    if (parentSplit) {
+      const leg = await this.findOne(userId, transactionId);
+      if (!leg.isTransfer) {
+        throw new BadRequestException(
+          tr(
+            "errors.transactions.notATransfer",
+            "Transaction is not a transfer",
+          ),
+        );
+      }
+      return this.removeSplit(
+        userId,
+        parentSplit.transactionId,
+        parentSplit.id,
+      );
+    }
+    // Both legs are snapshotted on the delete's own first read, before it
+    // writes. An entry goes to the owner of each leg it removed: a frozen
+    // cross-owner delete removes the actor's leg only.
+    let before: ReadonlyMap<string, TransferLegSnapshot> | undefined;
+    const removed = await this.transferService.removeTransfer(
       userId,
       transactionId,
-      this.findOne.bind(this),
+      async (uid: string, id: string) => {
+        const leg = await this.findOne(uid, id);
+        if (!before && id === transactionId) {
+          before = await this.snapshotTransferLegsOrNone(leg);
+        }
+        return leg;
+      },
       actor,
     );
+    await this.recordTransferChange(userId, before, "deleted", "delete");
+    return removed;
   }
 
   /**
-   * Delete a transaction, routing transfers to removeTransfer so both linked
-   * legs are removed (plain remove() only deletes the single row). Used by the
-   * AI Assistant / MCP manage_transactions delete path, where the caller does
-   * not know up front whether the target is a transfer.
+   * Delete a transaction, routing a transfer to removeTransfer so both linked
+   * legs are removed (plain remove() refuses a transfer leg). The generic
+   * `DELETE /transactions/:id` route, the AI Assistant and the MCP
+   * manage_transactions delete all land here, where the caller does not know
+   * up front whether the target is a transfer. Like removeTransfer it records
+   * a delete entry whose undo is refused (INV-TRANSFER-001).
+   *
+   * With `reportRemoved`, returns the ids this delete removed, from the
+   * delete's own transaction under its locks: the row and whatever went with
+   * it (a transfer's mirror, a split parent's transfer legs). Never another
+   * owner's row. A caller deleting a selection row by row skips a selected id
+   * already in the union of these, so the second leg of a transfer is not
+   * deleted twice (a 404 after the first delete wrote). A mirror that was not
+   * removed is not reported. Without it the result is empty.
    */
-  async removeAny(userId: string, transactionId: string): Promise<void> {
-    const transaction = await this.findOne(userId, transactionId);
-    if (transaction.isTransfer && transaction.linkedTransactionId) {
-      return this.removeTransfer(userId, transactionId);
-    }
-    return this.remove(userId, transactionId);
+  async removeAny(
+    userId: string,
+    transactionId: string,
+    actor?: TransferActor,
+    options?: { reportRemoved?: boolean },
+  ): Promise<string[]> {
+    // Only the two columns the routing needs; a miss falls through to
+    // remove(), whose findOne throws the not-found error.
+    const row = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(Transaction).findOne({
+        where: { id: transactionId, userId },
+        select: ["id", "isTransfer", "linkedTransactionId"],
+      }),
+    );
+    const removed =
+      row?.isTransfer && row.linkedTransactionId
+        ? await this.removeTransfer(userId, transactionId, actor)
+        : options?.reportRemoved
+          ? await this.remove(userId, transactionId, { reportRemoved: true })
+          : await this.remove(userId, transactionId);
+    return options?.reportRemoved ? removed : [];
   }
 
   /**
@@ -4906,11 +5490,23 @@ export class TransactionsService {
   ): Promise<TransferResult> {
     const addTagNames = tagChange?.addTagNames ?? [];
     const removeTagIds = tagChange?.removeTagIds ?? [];
-    const result = await this.transferService.updateTransfer(
+    // What the undo engine treats as the transfer: both legs' own columns.
+    // Tags are not part of it, so a tags-only save records no entry. Both legs
+    // are snapshotted on the edit's first read, before it writes, whoever owns
+    // them; an entry is recorded for the owner of each leg that changed.
+    let before: ReadonlyMap<string, TransferLegSnapshot> | undefined;
+    const findOneBefore = async (uid: string, id: string) => {
+      const leg = await this.findOne(uid, id);
+      if (!before && id === transactionId) {
+        before = await this.snapshotTransferLegsOrNone(leg);
+      }
+      return leg;
+    };
+    const result: TransferResult = await this.transferService.updateTransfer(
       userId,
       transactionId,
       updateDto,
-      this.findOne.bind(this),
+      findOneBefore,
       actor,
       addTagNames.length > 0 || removeTagIds.length > 0
         ? (m, target) =>
@@ -4923,7 +5519,7 @@ export class TransactionsService {
             )
         : undefined,
     );
-
+    let final: TransferResult = result;
     if (updateDto.tagIds !== undefined) {
       // Tags are per-user reference data: cross-owner counterpart legs keep
       // their own owner's tags, so only effective-user legs are synced.
@@ -4957,13 +5553,62 @@ export class TransactionsService {
 
       const refresh = (leg: Transaction) =>
         leg.userId === userId ? this.findOne(userId, leg.id) : leg;
-      return {
+      final = {
         fromTransaction: await refresh(result.fromTransaction),
         toTransaction: await refresh(result.toTransaction),
       };
     }
 
-    return result;
+    // After the commit and the tag sync: a failure here must not turn a saved
+    // change into a 500 nor skip the tags.
+    await this.recordTransferChange(userId, before, "changed", "update");
+    return final;
+  }
+
+  /**
+   * The legs of a transfer before a write, for its history entry. A failed
+   * read is logged and gives no snapshot, so no entry: the history must not
+   * stop the change the user asked for.
+   */
+  private async snapshotTransferLegsOrNone(
+    leg: Transaction,
+  ): Promise<ReadonlyMap<string, TransferLegSnapshot> | undefined> {
+    try {
+      return await this.transferService.snapshotTransferLegs(
+        leg.linkedTransactionId ? [leg.id, leg.linkedTransactionId] : [leg.id],
+      );
+    } catch (err) {
+      this.logger.error(
+        `Could not read the transfer legs for action history: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * Records the history entry of a committed transfer change for the owner of
+   * each leg it wrote. The change is already saved, so a failure is logged and
+   * swallowed (as `record` swallows its own): it must not reach the caller as
+   * an error for a write that happened.
+   */
+  private async recordTransferChange(
+    userId: string,
+    before: ReadonlyMap<string, TransferLegSnapshot> | undefined,
+    mode: "changed" | "deleted",
+    change: "update" | "delete",
+  ): Promise<void> {
+    if (!before) return;
+    try {
+      await this.transferService.recordTransferChangeHistory(
+        userId,
+        await this.transferService.writtenLegOwners(before, mode),
+        change,
+      );
+    } catch (err) {
+      this.logger.error(
+        `Could not record the transfer ${change} in action history: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   /**
@@ -5003,18 +5648,114 @@ export class TransactionsService {
     }
   }
 
+  private async reportBulkPostings(
+    m: EntityManager,
+    userId: string,
+    dto: BulkSelectionDto,
+  ) {
+    const scope = dto.reportCategoryScope;
+    if (!scope) throw reportSelectionChanged();
+    const filters = dto.filters ?? {};
+    const query = await this.unpagedRegisterQuery(m, userId, {
+      ...filters,
+      ...scope,
+      tagKeyFilter: parseTagKeyFilter(
+        scope.tagKey,
+        scope.tagKeyOp,
+        scope.tagKeyValue,
+      ),
+      includeInvestmentBrokerage: false,
+      jointAccountIds: [],
+      sortBy: "date",
+      sortDirection: "ASC",
+    });
+    if (dto.mode === "ids") {
+      if (!dto.transactionIds?.length) return [];
+      query.andWhere("transaction.id = ANY(:selectedIds)", {
+        selectedIds: dto.transactionIds,
+      });
+    } else if (dto.excludedIds?.length) {
+      query.andWhere("NOT (transaction.id = ANY(:excludedIds))", {
+        excludedIds: dto.excludedIds,
+      });
+    }
+    return query
+      .orderBy()
+      .select("transaction.id", "transactionId")
+      .addSelect("splits.id", "splitId")
+      .distinct(true)
+      .getRawMany<{ transactionId: string; splitId: string | null }>();
+  }
+
+  async previewReportBulk(
+    userId: string,
+    action: "delete" | "update",
+    dto: BulkUpdateDto | BulkDeleteDto,
+  ) {
+    return withScopedDb(
+      this.dataSource,
+      async (m) => {
+        const postings = await this.reportBulkPostings(m, userId, dto);
+        return readReportBulkPreview(m, userId, postings, action, dto);
+      },
+      "REPEATABLE READ",
+    );
+  }
+
+  private confirmedReportPostings(
+    userId: string,
+    action: "delete" | "update",
+    dto: BulkUpdateDto | BulkDeleteDto,
+  ) {
+    return async (m: EntityManager) => {
+      const postings = await this.reportBulkPostings(m, userId, dto);
+      if (action === "delete" || updatesParent(dto as BulkUpdateDto)) {
+        const preview = await readReportBulkPreview(
+          m,
+          userId,
+          postings,
+          action,
+          dto,
+        );
+        if (
+          (dto.previewDigest || preview.partial.length > 0) &&
+          preview.digest !== dto.previewDigest
+        ) {
+          throw reportSelectionChanged();
+        }
+      }
+      return postings;
+    };
+  }
+
   async bulkUpdate(
     userId: string,
-    bulkUpdateDto: BulkUpdateDto,
+    dto: BulkUpdateDto,
   ): Promise<BulkUpdateResult> {
-    return this.bulkUpdateService.bulkUpdate(userId, bulkUpdateDto);
+    if (!dto.reportCategoryScope) {
+      if (dto.previewDigest) throw reportSelectionChanged();
+      return this.bulkUpdateService.bulkUpdate(userId, dto);
+    }
+    return this.bulkUpdateService.bulkUpdate(
+      userId,
+      dto,
+      this.confirmedReportPostings(userId, "update", dto),
+    );
   }
 
   async bulkDelete(
     userId: string,
-    bulkDeleteDto: BulkDeleteDto,
+    dto: BulkDeleteDto,
   ): Promise<BulkDeleteResult> {
-    return this.bulkUpdateService.bulkDelete(userId, bulkDeleteDto);
+    if (!dto.reportCategoryScope) {
+      if (dto.previewDigest) throw reportSelectionChanged();
+      return this.bulkUpdateService.bulkDelete(userId, dto);
+    }
+    return this.bulkUpdateService.bulkDelete(
+      userId,
+      dto,
+      this.confirmedReportPostings(userId, "delete", dto),
+    );
   }
 
   /**
@@ -5043,6 +5784,8 @@ export class TransactionsService {
       parentTransactionId: tx.parentTransactionId,
       reconciledDate: tx.reconciledDate,
       createdAt: tx.createdAt,
+      // Undo puts the flag back with the row (design P7).
+      amountIsProvisional: tx.amountIsProvisional,
       splits: tx.splits?.map((s) => ({
         id: s.id,
         kind: s.kind,
@@ -5105,37 +5848,27 @@ export class TransactionsService {
    */
   async getLlmTransactionRows(
     userId: string,
-    filters: {
-      accountId?: string;
-      categoryId?: string;
-      payeeId?: string;
-      startDate?: string;
-      endDate?: string;
-      query?: string;
-      minAmount?: number;
-      maxAmount?: number;
-      limit?: number;
-      sortBy?: TransactionSortField;
-      sortDirection?: "asc" | "desc";
-    },
+    filters: LlmTransactionRowFilters,
   ): Promise<LlmTransactionSearch> {
     const limit = Math.min(filters.limit || 50, 100);
     const sortBy = filters.sortBy ?? "date";
     const sortDirection = filters.sortDirection === "asc" ? "ASC" : "DESC";
-    // Push the amount filter into the SQL WHERE clause so pagination, total and
-    // hasMore reflect the filtered set. Filtering only the expanded rows after
-    // the page was fetched returned a biased sample with a total/hasMore that
-    // counted unfiltered parent rows -- the model would see e.g. 3 rows but be
-    // told there were 50 and never page to the real matches. The per-row filter
-    // below still applies to split sub-rows (whose individual amounts differ
-    // from the parent total) so a split row outside the range is not shown.
+    if (filters.minAmount !== undefined || filters.maxAmount !== undefined) {
+      return this.getLlmRowsInAmountRange(
+        userId,
+        filters,
+        limit,
+        sortBy,
+        sortDirection,
+      );
+    }
     const result = await this.findAll(
       userId,
-      filters.accountId ? [filters.accountId] : undefined,
+      filters.accountIds,
       filters.startDate,
       filters.endDate,
-      filters.categoryId ? [filters.categoryId] : undefined,
-      filters.payeeId ? [filters.payeeId] : undefined,
+      filters.categoryIds,
+      filters.payeeIds,
       1,
       limit,
       false,
@@ -5153,11 +5886,7 @@ export class TransactionsService {
     // counterparts the user cannot read are masked here, before projection
     // (rewrites the auto payee tail on the visible leg). Pure-payload fast
     // path first: same-owner result sets never pay the grants query.
-    if (payloadHasCrossOwnerTransfer(result.data)) {
-      const readable =
-        await this.crossOwnerAccess.readableAccountIdSetFor(userId);
-      maskTransactionsAgainst(readable, result.data);
-    }
+    await this.maskLlmCounterparts(userId, result.data);
 
     // Category names are qualified ("Business: Cell Phone"), because a leaf
     // name does not identify a category: a chart of accounts with "Cell Phone"
@@ -5184,23 +5913,99 @@ export class TransactionsService {
     const nameOf = (category?: { id: string; name: string } | null) =>
       category ? (categoryNames.get(category.id) ?? category.name) : undefined;
 
-    const transactions = result.data
-      .flatMap((t) => this.toLlmRows(t, completeSplits.get(t.id), nameOf))
-      .filter((row) => {
-        if (filters.minAmount !== undefined && row.amount < filters.minAmount) {
-          return false;
-        }
-        if (filters.maxAmount !== undefined && row.amount > filters.maxAmount) {
-          return false;
-        }
-        return true;
-      });
+    const transactions = result.data.flatMap((t) =>
+      this.toLlmRows(t, completeSplits.get(t.id), nameOf),
+    );
 
     return {
       transactions,
       total: result.pagination.total,
       hasMore: result.pagination.hasMore,
     };
+  }
+
+  private async maskLlmCounterparts(userId: string, rows: Transaction[]) {
+    if (payloadHasCrossOwnerTransfer(rows)) {
+      const readable =
+        await this.crossOwnerAccess.readableAccountIdSetFor(userId);
+      maskTransactionsAgainst(readable, rows);
+    }
+  }
+
+  /** Page the matching postings before hydrating their tags and transfer links. */
+  private async getLlmRowsInAmountRange(
+    userId: string,
+    filters: LlmTransactionRowFilters,
+    limit: number,
+    sortBy: TransactionSortField,
+    sortDirection: RegisterSortDirection,
+  ): Promise<LlmTransactionSearch> {
+    return withScopedDb(this.dataSource, async (m) => {
+      const page = await this.unpagedRegisterQuery(m, userId, {
+        ...filters,
+        search: filters.query,
+        sortBy,
+        sortDirection,
+        jointAccountIds: [],
+        includeInvestmentBrokerage: false,
+      });
+      const amount = "COALESCE(splits.amount, transaction.amount)";
+      if (filters.minAmount !== undefined) {
+        page.andWhere(`${amount} >= :minAmount`, {
+          minAmount: filters.minAmount,
+        });
+      }
+      if (filters.maxAmount !== undefined) {
+        page.andWhere(`${amount} <= :maxAmount`, {
+          maxAmount: filters.maxAmount,
+        });
+      }
+      page
+        .select("transaction.id", "parent_id")
+        .addSelect("splits.id", "split_id")
+        .addSelect("COUNT(*) OVER ()", "total")
+        .groupBy(
+          "transaction.id, splits.id, account.id, category.id, splitCategory.id",
+        );
+      applyPostingPage(page, sortBy, sortDirection, limit, amount);
+
+      // A single statement keeps the page, its count and the returned amounts
+      // on the same snapshot. Nullable split_id identifies a standalone row.
+      const { entities, raw } = await this.registerRowsQuery(m)
+        .addCommonTableExpression(page, "matching_postings")
+        .innerJoin(
+          "matching_postings",
+          "p",
+          "transaction.id = p.parent_id AND splits.id IS NOT DISTINCT FROM p.split_id",
+        )
+        .addSelect("p.total", "match_count")
+        .addSelect("p.parent_id", "parent_id")
+        .addSelect("p.split_id", "split_id")
+        .orderBy("p.position", "ASC")
+        .getRawAndEntities<{
+          match_count: string;
+          parent_id: string;
+          split_id: string | null;
+        }>();
+      const rows = ownSplitCounterpartsOnly(userId, entities);
+      await this.maskLlmCounterparts(userId, rows);
+      const names = await loadQualifiedCategoryNames(m, userId);
+      const byId = new Map(
+        rows
+          .flatMap((t) =>
+            this.toLlmRows(t, t.splits, (category) =>
+              category ? (names.get(category.id) ?? category.name) : undefined,
+            ),
+          )
+          .map((row) => [row.id + "/" + (row.splitId ?? ""), row]),
+      );
+      const keys = new Set(
+        raw.map((r) => r.parent_id + "/" + (r.split_id ?? "")),
+      );
+      const transactions = Array.from(keys, (key) => byId.get(key)!);
+      const total = Number(raw[0]?.match_count ?? 0);
+      return { transactions, total, hasMore: transactions.length < total };
+    });
   }
 
   /**
@@ -5211,18 +6016,20 @@ export class TransactionsService {
    */
   private toLlmRows(
     t: Transaction,
-    completeSplits: TransactionSplit[] | undefined,
+    selectedSplits: TransactionSplit[] | undefined,
     nameOf: (
       category?: { id: string; name: string } | null,
     ) => string | undefined,
   ): LlmTransactionRow[] {
-    const splits = completeSplits ?? t.splits;
+    const splits = selectedSplits ?? t.splits;
     const tagNamesOf = (tags?: readonly { name: string }[] | null) =>
       tags?.length ? { tagNames: tags.map((tag) => tag.name) } : {};
     const transactionTags = t.tags?.length
       ? { transactionTagNames: t.tags.map((tag) => tag.name) }
       : {};
-    return t.isSplit && Array.isArray(splits) && splits.length > 0
+    // A range query identifies its postings by stored split ID, including on
+    // a restored parent whose denormalized split flag is stale.
+    return (t.isSplit || selectedSplits !== undefined) && splits?.length
       ? splits.map((s) => ({
           id: t.id,
           splitId: s.id,
@@ -5268,6 +6075,9 @@ export class TransactionsService {
                   originalCurrencyCode: t.originalCurrencyCode,
                   exchangeRate: Number(t.exchangeRate),
                 }
+              : {}),
+            ...(t.amountIsProvisional === true
+              ? { amountIsProvisional: true }
               : {}),
           },
         ];

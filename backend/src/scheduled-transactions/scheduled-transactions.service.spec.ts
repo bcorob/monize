@@ -49,7 +49,12 @@ import {
   DataSourceMock,
 } from "../test-helpers/scoped-db-testing";
 import { Currency } from "../currencies/entities/currency.entity";
+import { Category } from "../categories/entities/category.entity";
 import { currencyPlacesRepoMock } from "../test-helpers/currency-places-testing";
+import {
+  answerCategoryFinds,
+  categoryFitRepoMock,
+} from "../test-helpers/category-fit-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -58,6 +63,7 @@ jest.mock("../common/db/scoped-db", () =>
 describe("ScheduledTransactionsService", () => {
   let service: ScheduledTransactionsService;
   let scheduledRepo: Record<string, jest.Mock>;
+  let categoriesRepo: ReturnType<typeof categoryFitRepoMock>;
   let splitsRepo: Record<string, any>;
   let overridesRepo: Record<string, jest.Mock>;
   let accountsRepo: Record<string, jest.Mock>;
@@ -247,7 +253,11 @@ describe("ScheduledTransactionsService", () => {
     };
     payrollRulesRepo = { find: jest.fn().mockResolvedValue([]) };
 
+    // Every category a schedule names is the owner's Expense category unless
+    // a test says otherwise (the fit helper's reads).
+    categoriesRepo = categoryFitRepoMock();
     const tenantMocks = createScopedDbMocks([
+      [Category, categoriesRepo],
       [Currency, currencyPlacesRepoMock({ BTC: 8 })],
       [ScheduledTransaction, scheduledRepo],
       [ScheduledTransactionSplit, splitsRepo],
@@ -279,7 +289,7 @@ describe("ScheduledTransactionsService", () => {
     txManager.findBy.mockResolvedValue([]);
     // The update split-rewrite reads the existing splits (to carry their FX pair
     // provenance forward, issue #1167) before deleting them; default to none.
-    txManager.find.mockResolvedValue([]);
+    txManager.find.mockImplementation(answerCategoryFinds(categoriesRepo));
     txManager.createQueryBuilder.mockImplementation(() => ({
       delete: jest.fn().mockReturnThis(),
       from: jest.fn().mockReturnThis(),
@@ -406,6 +416,24 @@ describe("ScheduledTransactionsService", () => {
       expect(result).toEqual(saved);
     });
 
+    // Issue #2647: a bare domain is stored absolute, like a payee's website,
+    // so the post dialog's link does not resolve relative to the app.
+    it.each([
+      ["hydro.example.com", "https://hydro.example.com"],
+      ["http://hydro.example.com/pay", "http://hydro.example.com/pay"],
+      ["  https://hydro.example.com  ", "https://hydro.example.com"],
+      ["", null],
+      [undefined, null],
+    ])("stores paymentWebsite %p as %p", async (input, stored) => {
+      const saved = makeScheduled();
+      scheduledRepo.save.mockResolvedValue(saved);
+      stubFindOne(saved);
+
+      await service.create(userId, { ...baseDto, paymentWebsite: input });
+
+      expect(scheduledRepo.create.mock.calls[0][0].paymentWebsite).toBe(stored);
+    });
+
     it("refuses a currencyCode other than the schedule account's before writing (A26-S15-10)", async () => {
       accountsService.findOne.mockResolvedValue({
         id: "acc-1",
@@ -479,6 +507,22 @@ describe("ScheduledTransactionsService", () => {
           ],
         }),
       ).rejects.toThrow(/"splits\[0\]\.amount" has more decimal places/);
+      expect(scheduledRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("refuses a Transfer category on a split's category line before the schedule is saved (INV-CATEGORY-001)", async () => {
+      categoriesRepo.find.mockImplementation(
+        categoryFitRepoMock({ "cat-t": "transfer" }).find,
+      );
+      await expect(
+        service.create(userId, {
+          ...baseDto,
+          splits: [
+            { categoryId: "cat-t", amount: -700 },
+            { categoryId: "cat-b", amount: -500 },
+          ],
+        }),
+      ).rejects.toThrow(/Transfer category/);
       expect(scheduledRepo.save).not.toHaveBeenCalled();
     });
 
@@ -1537,6 +1581,57 @@ describe("ScheduledTransactionsService", () => {
       expect(result.totalUpcomingDeposits).toBe(3000);
     });
 
+    it("publishes a split made only of transfer lines as a transfer with what it moves", async () => {
+      const rows = [
+        makeScheduled({
+          id: "s-xfer",
+          name: "Move",
+          amount: -100,
+          isSplit: true,
+          splits: [
+            {
+              id: "sp-1",
+              kind: "category",
+              amount: -100,
+              transferAccountId: "acc-2",
+            },
+          ] as never,
+        }),
+      ];
+      scheduledRepo.createQueryBuilder.mockReturnValue(mockQueryBuilder(rows));
+
+      const result = await service.getLlmUpcomingBillsAndDeposits(userId);
+
+      expect(result.items[0]).toMatchObject({ kind: "transfer", amount: -100 });
+      expect(result.totalUpcomingBills).toBe(0);
+    });
+
+    it("publishes a split's whole amount as due, transfer lines included", async () => {
+      const rows = [
+        makeScheduled({
+          id: "s-loan",
+          name: "Mortgage",
+          amount: -2000,
+          isSplit: true,
+          splits: [
+            { id: "sp-1", kind: "category", amount: -500 },
+            {
+              id: "sp-2",
+              kind: "category",
+              amount: -1500,
+              transferAccountId: "acc-2",
+            },
+          ] as never,
+        }),
+      ];
+      scheduledRepo.createQueryBuilder.mockReturnValue(mockQueryBuilder(rows));
+
+      const result = await service.getLlmUpcomingBillsAndDeposits(userId);
+
+      expect(result.items[0]).toMatchObject({ kind: "bill", amount: -2000 });
+      expect(result.totalUpcomingBills).toBe(2000);
+    });
+
     it("classifies an item from its occurrence, not the stored parent sign", async () => {
       // A mixed-sign split parent: an ordinary -1200 line beside an embedded
       // SELL of 10 x 100 whose stored pair is stale. The line re-prices at 1.35
@@ -1651,6 +1746,28 @@ describe("ScheduledTransactionsService", () => {
           currencyCode: "CAD",
         }),
       ];
+
+      it("reads the total at a coin reporting currency's eight places", async () => {
+        preferencesRepo.findOne.mockResolvedValue({ defaultCurrency: "BTC" });
+        mockExchangeRateService.getRateForDate.mockResolvedValue(0.00004115);
+        scheduledRepo.createQueryBuilder.mockReturnValue(
+          mockQueryBuilder(
+            [1, 2, 3].map((n) =>
+              makeScheduled({
+                id: `s-usd-${n}`,
+                name: `Bill ${n}`,
+                amount: -1,
+                currencyCode: "USD",
+              }),
+            ),
+          ),
+        );
+
+        const result = await service.getLlmUpcomingBillsAndDeposits(userId);
+
+        expect(result.totalsCurrency).toBe("BTC");
+        expect(result.totalUpcomingBills).toBe(0.00012345);
+      });
 
       it("converts each component into the reporting currency", async () => {
         mockExchangeRateService.getRateForDate.mockResolvedValue(0.74);
@@ -2278,10 +2395,20 @@ describe("ScheduledTransactionsService", () => {
 
       it("refuses a moved split schedule whose unsent stored lines do not fit", async () => {
         stubFindOne(btcSchedule(-0.12, { isSplit: true }));
-        mockQueryRunner.manager.find.mockResolvedValue([
-          { id: "split-1", scheduledTransactionId: stId, amount: -0.11999999 },
-          { id: "split-2", scheduledTransactionId: stId, amount: -0.00000001 },
-        ]);
+        mockQueryRunner.manager.find.mockImplementation(
+          answerCategoryFinds(categoriesRepo, async () => [
+            {
+              id: "split-1",
+              scheduledTransactionId: stId,
+              amount: -0.11999999,
+            },
+            {
+              id: "split-2",
+              scheduledTransactionId: stId,
+              amount: -0.00000001,
+            },
+          ]),
+        );
 
         await expect(
           service.update(userId, stId, { accountId: "acc-2" }),
@@ -2367,6 +2494,212 @@ describe("ScheduledTransactionsService", () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    describe("a transfer's pair is judged as the row will hold it", () => {
+      const sameAccountMessage =
+        "Source and destination accounts must be different";
+
+      it("refuses moving the source account onto the stored destination", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await expect(
+          service.update(userId, stId, { accountId: "acc-2" }),
+        ).rejects.toThrow(sameAccountMessage);
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+
+      it("refuses a destination equal to the stored source when isTransfer is omitted", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await expect(
+          service.update(userId, stId, { transferAccountId: "acc-1" }),
+        ).rejects.toThrow(sameAccountMessage);
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+
+      it("refuses turning a stored pair into one account by switching isTransfer on", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: false,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await expect(
+          service.update(userId, stId, {
+            isTransfer: true,
+            accountId: "acc-2",
+          }),
+        ).rejects.toThrow(sameAccountMessage);
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+
+      it("allows moving the source onto the old destination while turning isTransfer off", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await service.update(userId, stId, {
+          isTransfer: false,
+          accountId: "acc-2",
+        });
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          ScheduledTransaction,
+          stId,
+          expect.objectContaining({ accountId: "acc-2", isTransfer: false }),
+        );
+      });
+
+      it("allows a plain schedule's account to move onto a stale stored destination", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: false,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await service.update(userId, stId, { accountId: "acc-2" });
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          ScheduledTransaction,
+          stId,
+          expect.objectContaining({ accountId: "acc-2" }),
+        );
+      });
+
+      it("keeps a stored same-account pair editable by a request that leaves the pair alone", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-1",
+          } as never),
+        );
+
+        await service.update(userId, stId, { isActive: false });
+        await service.update(userId, stId, {
+          name: "Renamed",
+          accountId: "acc-1",
+          transferAccountId: "acc-1",
+          isTransfer: true,
+        });
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledTimes(2);
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          ScheduledTransaction,
+          stId,
+          expect.objectContaining({ isActive: false }),
+        );
+      });
+
+      it("re-checks the owner of a destination the request resends unchanged", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-foreign",
+          } as never),
+        );
+        accountsService.findOne.mockImplementation(
+          async (_user: string, id: string) => {
+            if (id === "acc-foreign") throw new NotFoundException("no account");
+            return { id, userId, currencyCode: "USD" };
+          },
+        );
+
+        await expect(
+          service.update(userId, stId, {
+            name: "Renamed",
+            accountId: "acc-1",
+            transferAccountId: "acc-foreign",
+            isTransfer: true,
+          }),
+        ).rejects.toThrow(NotFoundException);
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+
+      it("looks up no destination for a request that names none and moves nothing", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+        accountsService.findOne.mockClear();
+
+        await service.update(userId, stId, { isActive: false });
+
+        expect(accountsService.findOne).not.toHaveBeenCalledWith(
+          userId,
+          "acc-2",
+        );
+      });
+
+      it("checks the owner of a destination stored before the row became a transfer", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: false,
+            transferAccountId: "acc-foreign",
+          } as never),
+        );
+        accountsService.findOne.mockImplementation(
+          async (_user: string, id: string) => {
+            if (id === "acc-foreign") throw new NotFoundException("no account");
+            return { id, userId, currencyCode: "USD" };
+          },
+        );
+
+        await expect(
+          service.update(userId, stId, { isTransfer: true }),
+        ).rejects.toThrow(NotFoundException);
+        expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+      });
+
+      it("allows moving the source to a third account and re-pointing the destination", async () => {
+        stubFindOne(
+          makeScheduled({
+            accountId: "acc-1",
+            isTransfer: true,
+            transferAccountId: "acc-2",
+          } as never),
+        );
+
+        await service.update(userId, stId, {
+          accountId: "acc-3",
+          transferAccountId: "acc-1",
+        });
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          ScheduledTransaction,
+          stId,
+          expect.objectContaining({
+            accountId: "acc-3",
+            transferAccountId: "acc-1",
+          }),
+        );
+      });
+    });
+
     it("should delete old splits and create new ones", async () => {
       const scheduled = makeScheduled({ amount: -1000 });
       stubFindOne(scheduled);
@@ -2430,6 +2763,45 @@ describe("ScheduledTransactionsService", () => {
       const updateArg = mockQueryRunner.manager.update.mock.calls[0][2];
       expect(updateArg.description).toBeNull();
       expect(updateArg.referenceNumber).toBeNull();
+    });
+
+    it("stores a bare-domain paymentWebsite with https on update (#2647)", async () => {
+      const scheduled = makeScheduled();
+      stubFindOne(scheduled);
+
+      await service.update(userId, stId, {
+        paymentWebsite: "hydro.example.com",
+      });
+
+      const updateArg = mockQueryRunner.manager.update.mock.calls[0][2];
+      expect(updateArg.paymentWebsite).toBe("https://hydro.example.com");
+    });
+
+    it.each([[""], [null]])(
+      "clears paymentWebsite sent as %p on update (#2647)",
+      async (value) => {
+        const scheduled = makeScheduled({
+          paymentWebsite: "https://hydro.example.com",
+        });
+        stubFindOne(scheduled);
+
+        await service.update(userId, stId, { paymentWebsite: value });
+
+        const updateArg = mockQueryRunner.manager.update.mock.calls[0][2];
+        expect(updateArg.paymentWebsite).toBeNull();
+      },
+    );
+
+    it("leaves paymentWebsite alone when the update omits it (#2647)", async () => {
+      const scheduled = makeScheduled({
+        paymentWebsite: "https://hydro.example.com",
+      });
+      stubFindOne(scheduled);
+
+      await service.update(userId, stId, { name: "Hydro" });
+
+      const updateArg = mockQueryRunner.manager.update.mock.calls[0][2];
+      expect(updateArg).not.toHaveProperty("paymentWebsite");
     });
 
     it("stores a referenceNumber sent on update", async () => {
@@ -2609,13 +2981,37 @@ describe("ScheduledTransactionsService", () => {
 
   // ==================== remove ====================
   describe("remove", () => {
+    beforeEach(() => {
+      mockDataSource.query.mockResolvedValue([]);
+    });
+
     it("should find and remove the scheduled transaction", async () => {
       const scheduled = makeScheduled();
       stubFindOne(scheduled);
 
       await service.remove(userId, stId);
 
+      expect(scheduledRepo.findOne).toHaveBeenLastCalledWith({
+        where: { id: stId, userId },
+        lock: { mode: "pessimistic_write" },
+      });
       expect(scheduledRepo.remove).toHaveBeenCalledWith(scheduled);
+    });
+
+    it("unlinks a loan from the schedule in the delete's transaction, before the delete", async () => {
+      stubFindOne(makeScheduled());
+
+      await service.remove(userId, stId);
+
+      expect(mockDataSource.query).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "UPDATE accounts SET scheduled_transaction_id = NULL",
+        ),
+        [userId, stId],
+      );
+      expect(mockDataSource.query.mock.invocationCallOrder[0]).toBeLessThan(
+        scheduledRepo.remove.mock.invocationCallOrder[0],
+      );
     });
 
     it("should throw NotFoundException if not found", async () => {
@@ -4405,10 +4801,19 @@ describe("ScheduledTransactionsService", () => {
       const sqls = mockDataSource.query.mock.calls.map((c: unknown[]) =>
         String(c[0]),
       );
-      const lock = sqls.findIndex((q: string) =>
-        q.includes("pg_advisory_xact_lock"),
+      const params = (i: number) =>
+        mockDataSource.query.mock.calls[i][1] as unknown[] | undefined;
+      // The payroll category's lock (scope 9), after the shared
+      // category-owner lock the posting takes as its first statement.
+      const lock = sqls.findIndex(
+        (q: string, i: number) =>
+          q.includes("pg_advisory_xact_lock") && params(i)?.[0] === 9,
+      );
+      const ownerLock = sqls.findIndex((q: string) =>
+        q.includes("pg_advisory_xact_lock_shared"),
       );
       const paid = sqls.findIndex((q: string) => q.includes("foreign_rows"));
+      expect(ownerLock).toBe(0);
       expect(lock).toBeGreaterThanOrEqual(0);
       expect(lock).toBeLessThan(paid);
       expect(mockDataSource.query.mock.calls[lock][1]).toEqual([
@@ -6226,6 +6631,52 @@ describe("ScheduledTransactionsService", () => {
         expect.objectContaining({
           originalAmount: null,
           originalCurrencyCode: null,
+          exchangeRate: 1,
+        }),
+      );
+    });
+
+    it("refuses a foreign entry added to a plain schedule without a rate of its own", async () => {
+      // The plain schedule's 1 is the column's default, not a rate (#2358).
+      stubFindOne(
+        makeScheduled({
+          currencyCode: "CAD",
+          originalAmount: null,
+          originalCurrencyCode: null,
+          exchangeRate: 1,
+        }),
+      );
+
+      await expect(
+        service.update(userId, stId, {
+          originalAmount: -40,
+          originalCurrencyCode: "USD",
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps a foreign schedule's stored rate when an edit names none", async () => {
+      stubFindOne(
+        makeScheduled({
+          currencyCode: "CAD",
+          originalAmount: -40,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1,
+        }),
+      );
+
+      await service.update(userId, stId, {
+        originalAmount: -45,
+        originalCurrencyCode: "USD",
+      });
+
+      expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+        ScheduledTransaction,
+        stId,
+        expect.objectContaining({
+          originalAmount: -45,
+          originalCurrencyCode: "USD",
           exchangeRate: 1,
         }),
       );
@@ -9205,15 +9656,17 @@ describe("ScheduledTransactionsService", () => {
         } as any),
       );
       // The existing (pre-edit) split recorded EUR->CAD for sec-eur at rate 1.5.
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          kind: "investment",
-          investmentSecurityId: "sec-eur",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            kind: "investment",
+            investmentSecurityId: "sec-eur",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9262,16 +9715,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -685,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-x",
-          kind: "investment",
-          investmentSecurityId: "sec-x",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-x",
+            kind: "investment",
+            investmentSecurityId: "sec-x",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9323,7 +9778,9 @@ describe("ScheduledTransactionsService", () => {
       // No existing split for sec-usd -> a fresh rate for the current pair. The
       // client marks the line new (rateExplicit), so the current pair is stamped
       // -- an unmarked line with no id would instead be left unprovenanced (R8-F2).
-      mockQueryRunner.manager.find.mockResolvedValue([]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => []),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9568,22 +10025,24 @@ describe("ScheduledTransactionsService", () => {
           amount: -1525,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          kind: "investment",
-          investmentSecurityId: "sec-1",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-        {
-          kind: "investment",
-          investmentSecurityId: "sec-1",
-          investmentExchangeRate: 1.55,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            kind: "investment",
+            investmentSecurityId: "sec-1",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+          {
+            kind: "investment",
+            investmentSecurityId: "sec-1",
+            investmentExchangeRate: 1.55,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9648,24 +10107,26 @@ describe("ScheduledTransactionsService", () => {
           amount: -1500,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-A",
-          kind: "investment",
-          investmentSecurityId: "sec-1",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-        {
-          id: "split-B",
-          kind: "investment",
-          investmentSecurityId: "sec-1",
-          investmentExchangeRate: 1.55,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-A",
+            kind: "investment",
+            investmentSecurityId: "sec-1",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+          {
+            id: "split-B",
+            kind: "investment",
+            investmentSecurityId: "sec-1",
+            investmentExchangeRate: 1.55,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9804,16 +10265,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -1500,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-legacy",
-          kind: "investment",
-          investmentSecurityId: "sec-usd",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: null,
-          investmentExchangeRateToCurrency: null,
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-legacy",
+            kind: "investment",
+            investmentSecurityId: "sec-usd",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: null,
+            investmentExchangeRateToCurrency: null,
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -9868,16 +10331,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -1600,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-legacy",
-          kind: "investment",
-          investmentSecurityId: "sec-usd",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: null,
-          investmentExchangeRateToCurrency: null,
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-legacy",
+            kind: "investment",
+            investmentSecurityId: "sec-usd",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: null,
+            investmentExchangeRateToCurrency: null,
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -10057,16 +10522,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -1500,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-legacy",
-          kind: "investment",
-          investmentSecurityId: "sec-usd",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: null,
-          investmentExchangeRateToCurrency: null,
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-legacy",
+            kind: "investment",
+            investmentSecurityId: "sec-usd",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: null,
+            investmentExchangeRateToCurrency: null,
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -10113,7 +10580,9 @@ describe("ScheduledTransactionsService", () => {
           amount: -1370,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => []),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -10214,16 +10683,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -1500,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "split-e",
-          kind: "investment",
-          investmentSecurityId: "sec-1",
-          investmentExchangeRate: 1.5,
-          investmentExchangeRateFromCurrency: "EUR",
-          investmentExchangeRateToCurrency: "CAD",
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "split-e",
+            kind: "investment",
+            investmentSecurityId: "sec-1",
+            investmentExchangeRate: 1.5,
+            investmentExchangeRateFromCurrency: "EUR",
+            investmentExchangeRateToCurrency: "CAD",
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -10410,17 +10881,19 @@ describe("ScheduledTransactionsService", () => {
           amount: -1370,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "cat-split",
-          kind: "category",
-          categoryId: "cat-1",
-          investmentSecurityId: null,
-          investmentExchangeRate: null,
-          investmentExchangeRateFromCurrency: null,
-          investmentExchangeRateToCurrency: null,
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "cat-split",
+            kind: "category",
+            categoryId: "cat-1",
+            investmentSecurityId: null,
+            investmentExchangeRate: null,
+            investmentExchangeRateFromCurrency: null,
+            investmentExchangeRateToCurrency: null,
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -10472,16 +10945,18 @@ describe("ScheduledTransactionsService", () => {
           amount: -1000,
         } as any),
       );
-      mockQueryRunner.manager.find.mockResolvedValue([
-        {
-          id: "leg-null",
-          kind: "investment",
-          investmentSecurityId: "sec-usd",
-          investmentExchangeRate: null,
-          investmentExchangeRateFromCurrency: null,
-          investmentExchangeRateToCurrency: null,
-        },
-      ]);
+      mockQueryRunner.manager.find.mockImplementation(
+        answerCategoryFinds(categoriesRepo, async () => [
+          {
+            id: "leg-null",
+            kind: "investment",
+            investmentSecurityId: "sec-usd",
+            investmentExchangeRate: null,
+            investmentExchangeRateFromCurrency: null,
+            investmentExchangeRateToCurrency: null,
+          },
+        ]),
+      );
       mockQueryRunner.manager.delete = jest
         .fn()
         .mockResolvedValue({ affected: 1 });
@@ -11053,6 +11528,296 @@ describe("ScheduledTransactionsService", () => {
           BadRequestException,
         );
         expect(transactionsService.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("a foreign-currency bill (issue #2458)", () => {
+      /** The same history priced in USD, each occurrence converted at 1.4. */
+      const foreignEstimate = (): ScheduleAmountEstimate => ({
+        ...knownEstimate(),
+        currencyCode: "CAD",
+        entry: {
+          currencyCode: "USD",
+          rate: 1.4,
+          fxFeePercent: null,
+          accountMoneyDecimals: 4,
+        },
+      });
+      const foreignSchedule = (extra: Record<string, unknown> = {}) =>
+        makeScheduled({
+          amountIsEstimated: true,
+          amount: -140,
+          currencyCode: "CAD",
+          originalAmount: -100,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1.4,
+          account: {
+            id: "acc-1",
+            currencyCode: "CAD",
+            fxFeePercent: null,
+          } as any,
+          ...extra,
+        } as never);
+      const stubNoOverride = () => {
+        const overrideQb = mockQueryBuilder(null);
+        overrideQb.getOne.mockResolvedValue(null);
+        overridesRepo.createQueryBuilder.mockReturnValue(overrideQb);
+        accountsRepo.findOne.mockResolvedValue(null);
+      };
+
+      beforeEach(() => {
+        accountsService.findOne.mockResolvedValue({
+          id: "acc-1",
+          userId,
+          currencyCode: "CAD",
+          fxFeePercent: null,
+        });
+      });
+
+      it("accepts the estimate and stores both figures of the next occurrence", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        const saved = foreignSchedule();
+        scheduledRepo.save.mockResolvedValue(saved);
+        stubFindOne(saved);
+
+        await service.create(userId, {
+          ...baseDto,
+          currencyCode: "CAD",
+          amount: -1,
+          originalAmount: -1,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1,
+        });
+
+        expect(amountEstimates.estimateFor).toHaveBeenCalledWith(userId, {
+          payeeId: "payee-1",
+          categoryId: "cat-1",
+          currencyCode: "CAD",
+          entry: { currencyCode: "USD", accountId: "acc-1" },
+        });
+        expect(scheduledRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amountIsEstimated: true,
+            amount: -154,
+            originalAmount: -110,
+            originalCurrencyCode: "USD",
+            exchangeRate: 1.4,
+          }),
+        );
+      });
+
+      it("keeps the sent entry while the estimate is unknown", async () => {
+        amountEstimates.estimateFor.mockResolvedValue({
+          ...unknownEstimate,
+          currencyCode: "CAD",
+        });
+        const saved = foreignSchedule();
+        scheduledRepo.save.mockResolvedValue(saved);
+        stubFindOne(saved);
+
+        await service.create(userId, {
+          ...baseDto,
+          currencyCode: "CAD",
+          amount: -13.5,
+          originalAmount: -10,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1.35,
+        });
+
+        expect(scheduledRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amount: -13.5,
+            originalAmount: -10,
+            exchangeRate: 1.35,
+          }),
+        );
+      });
+
+      it("turns the estimate on for a stored foreign bill and writes both figures", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule({ amountIsEstimated: false }));
+
+        await service.update(userId, stId, {
+          amountIsEstimated: true,
+          amount: -140,
+          originalAmount: -100,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1.4,
+        });
+
+        expect(mockQueryRunner.manager.update).toHaveBeenCalledWith(
+          ScheduledTransaction,
+          stId,
+          expect.objectContaining({
+            amountIsEstimated: true,
+            amount: -154,
+            originalAmount: -110,
+            exchangeRate: 1.4,
+          }),
+        );
+      });
+
+      it("keeps the flag when an estimated bill moves to another currency", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(
+          makeScheduled({
+            amountIsEstimated: true,
+            currencyCode: "CAD",
+            account: { id: "acc-1", currencyCode: "CAD" } as any,
+          } as never),
+        );
+
+        await service.update(userId, stId, {
+          amount: -140,
+          originalAmount: -100,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1.4,
+        });
+
+        const fields = mockQueryRunner.manager.update.mock.calls.find(
+          (c: any[]) => c[1] === stId,
+        )?.[2];
+        expect(fields.amountIsEstimated).toBeUndefined();
+        expect(fields).toMatchObject({
+          originalCurrencyCode: "USD",
+          amount: -154,
+          originalAmount: -110,
+        });
+        expect(amountEstimates.estimateFor).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            entry: { currencyCode: "USD", accountId: "acc-1" },
+          }),
+        );
+      });
+
+      it("writes neither figure for an edit that cannot move the snapshot", async () => {
+        stubFindOne(foreignSchedule());
+
+        await service.update(userId, stId, {
+          name: "Streaming",
+          amount: -150,
+          originalAmount: -107,
+          originalCurrencyCode: "USD",
+          exchangeRate: 1.4,
+        });
+
+        expect(amountEstimates.estimateFor).not.toHaveBeenCalled();
+        const fields = mockQueryRunner.manager.update.mock.calls.find(
+          (c: any[]) => c[1] === stId,
+        )?.[2];
+        expect(fields).toMatchObject({ name: "Streaming" });
+        expect(fields.amount).toBeUndefined();
+        expect(fields.originalAmount).toBeUndefined();
+        expect(fields.exchangeRate).toBeUndefined();
+      });
+
+      it("posts the biller-currency estimate at the posting date's rate", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule());
+        stubNoOverride();
+        mockExchangeRateService.getRateForDate.mockResolvedValue(1.5);
+
+        await service.post(userId, stId);
+
+        // USD -110 at the day's 1.5, not the stored -100 nor the list's -154.
+        expect(transactionsService.create).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            amount: -165,
+            originalAmount: -110,
+            originalCurrencyCode: "USD",
+            exchangeRate: 1.5,
+          }),
+          { fromScheduledPosting: true, recordHistory: false },
+        );
+      });
+
+      it("posts the foreign amount the person entered over the estimate", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule());
+        stubNoOverride();
+        mockExchangeRateService.getRateForDate.mockResolvedValue(1.5);
+
+        await service.post(userId, stId, { originalAmount: -120 } as never);
+
+        expect(transactionsService.create).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({ amount: -180, originalAmount: -120 }),
+          { fromScheduledPosting: true, recordHistory: false },
+        );
+      });
+
+      it("derives an inline amount's rate from the month's estimate, not the snapshot", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule());
+        stubNoOverride();
+
+        await service.post(userId, stId, { amount: -165 } as never);
+
+        expect(transactionsService.create).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            amount: -165,
+            originalAmount: -110,
+            exchangeRate: 1.5,
+          }),
+          { fromScheduledPosting: true, recordHistory: false },
+        );
+      });
+
+      it("re-reads the snapshot when the bill moves to another account, a delegate included", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule());
+
+        await service.update(
+          userId,
+          stId,
+          { accountId: "acc-9" },
+          { actorIsDelegate: true },
+        );
+
+        expect(amountEstimates.estimateFor).toHaveBeenCalledWith(
+          userId,
+          expect.objectContaining({
+            entry: { currencyCode: "USD", accountId: "acc-9" },
+          }),
+        );
+      });
+
+      it("refuses an unknown estimate before writing", async () => {
+        amountEstimates.estimateFor.mockResolvedValue({
+          ...unknownEstimate,
+          currencyCode: "CAD",
+        });
+        stubFindOne(foreignSchedule());
+        stubNoOverride();
+        mockExchangeRateService.getRateForDate.mockResolvedValue(1.5);
+
+        await expect(service.post(userId, stId)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(transactionsService.create).not.toHaveBeenCalled();
+      });
+
+      it("refreshes both figures of the snapshot after posting", async () => {
+        amountEstimates.estimateFor.mockResolvedValue(foreignEstimate());
+        stubFindOne(foreignSchedule());
+        stubNoOverride();
+        mockExchangeRateService.getRateForDate.mockResolvedValue(1.5);
+        scheduledRepo.update = jest.fn().mockResolvedValue({ affected: 1 });
+
+        await service.post(userId, stId);
+
+        expect(scheduledRepo.update).toHaveBeenCalledWith(
+          {
+            id: stId,
+            userId,
+            amountIsEstimated: true,
+            originalCurrencyCode: "USD",
+          },
+          { amount: -154, originalAmount: -110, exchangeRate: 1.4 },
+        );
       });
     });
 

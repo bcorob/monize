@@ -20,6 +20,7 @@ import { useReportData } from '@/hooks/useReportData';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { resolveRangePreset } from '@/lib/date-range';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { chartColors } from '@/lib/chart-colors';
 import { ChartTooltip } from '@/components/reports/ChartTooltip';
 import { PartialDataNotice } from '@/components/reports/PartialDataNotice';
@@ -48,9 +49,11 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
     MONTHLY_SPENDING_TREND_DEFAULT,
   );
 
+  const today = useFinancialToday();
+
   const { start, end } = useMemo(
-    () => resolveRangePreset(config.range, { alignment: 'month' }),
-    [config.range],
+    () => resolveRangePreset(config.range, { alignment: 'month', today }),
+    [config.range, today],
   );
 
   const { data: response, isLoading: dataLoading } = useReportData(
@@ -67,8 +70,11 @@ export function MonthlySpendingTrendWidget({ isLoading }: MonthlySpendingTrendWi
       (response?.data ?? []).map((item: IncomeExpensePeriodItem) => ({
         name: item.period,
         fullName: formatChartDate(parseISO(item.periodStart), 'MMM yyyy'),
-        Expenses: Math.round(item.expenses),
-        Income: Math.round(item.income),
+        // The server's figures as they arrive: the tooltip prints them at the
+        // currency's places, so a whole-unit value would read "$1,235.00"
+        // for 1,234.56.
+        Expenses: item.expenses,
+        Income: item.income,
       })),
     [response, formatChartDate],
   );

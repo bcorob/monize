@@ -25,6 +25,10 @@
     "modifiedDateTitle": "이 일정의 날짜가 변경됨",
     "splitBadge": "분할 ({count})",
     "autoPostBadge": "켜짐",
+    "autoPostNextOnBadge": "다음 회차 자동",
+    "autoPostNextOffBadge": "다음 회차 수동",
+    "autoPostNextOnTitle": "{date} 회차는 자동으로 게시됩니다. 이 청구서는 평소에는 직접 게시합니다. 발생 편집에서 변경하세요.",
+    "autoPostNextOffTitle": "{date} 회차는 직접 게시해야 합니다. 이 청구서는 평소에는 자동으로 게시됩니다. 발생 편집에서 변경하세요.",
     "inactiveSuffix": " — 비활성",
     "actionTitles": {
       "post": "거래 게시",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "{account}에서 {security}의 {action}을(를) 게시합니다. 이번 발생이 다른 경우 아래 수량 / 가격 / 합계를 조정하세요.",
     "descriptionTransfer": "{sourceAccount}에서 {targetAccount}로의 이체 \"{name}\"을(를) 게시합니다.",
     "descriptionRegular": "{account}에 \"{name}\"을(를) 게시합니다. 이번 게시에만 필요한 경우 아래 값을 수정하세요.",
+    "paymentWebsite": "결제 웹사이트: <link>{site}</link>",
     "transactionDateLabel": "거래 날짜",
     "todayButton": "오늘",
     "quantityLabel": "수량 (주식수)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "총 금액이 필요합니다"
     },
     "estimatedHint": "이 금액은 이 회차의 예상치입니다. 그대로 두면 새 결제가 들어올 때마다 이 회차는 계속 예상치를 따릅니다. {detail}",
-    "keepEstimate": "새 결제로 예상이 바뀌어도 이 금액 유지"
+    "keepEstimate": "새 결제로 예상이 바뀌어도 이 금액 유지",
+    "autoPostLabel": "만기일에 자동 게시",
+    "autoPostNeedsAmount": "이 회차를 자동으로 게시하려면 이 회차의 금액을 입력하세요. 예상 금액을 따르는 동안에는 직접 게시하여 확정합니다."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "목적지 계정 선택...",
     "transferAmountLabel": "이체 금액",
     "transferCategoryLabel": "카테고리 (선택)",
-    "transferCategoryNote": "선택 사항: 이 이체를 분류하면(예: 정기 투자 납입) 월별 카테고리 분석에 표시됩니다. 수입이나 지출로 집계되지 않습니다.",
+    "transferCategoryNote": "선택 사항: 이 이체를 분류합니다(예: 정기 투자 납입). 이체 카테고리를 지정하면 월별 카테고리 내역에서 해당 카테고리 아래에 표시됩니다. 수입이나 지출로 집계되지 않습니다.",
     "actionLabel": "작업",
     "securityLabel": "유가증권",
     "securityPlaceholder": "유가증권 선택...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "만기일에 자동 게시",
     "tagsLabel": "태그",
     "tagsPlaceholder": "태그 선택...",
+    "paymentWebsiteLabel": "결제 웹사이트",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "새 태그 만들기...",
     "newTagTitle": "새 태그",
     "noPriceHistory": "이 유가증권에 대한 가격 이력이 아직 없습니다. 가격을 수동으로 입력하세요.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "이름은 필수입니다",
-    "dueDateRequired": "만기일은 필수입니다"
+    "dueDateRequired": "만기일은 필수입니다",
+    "paymentWebsiteInvalid": "웹 주소를 입력하세요 (예: example.com)"
   },
   "estimate": {
     "thePayee": "이 수취인",

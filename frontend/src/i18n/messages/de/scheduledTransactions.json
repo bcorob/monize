@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Datum für dieses Vorkommen geändert",
     "splitBadge": "Buchungsteil ({count})",
     "autoPostBadge": "Ein",
+    "autoPostNextOnBadge": "Nächster an",
+    "autoPostNextOffBadge": "Nächster aus",
+    "autoPostNextOnTitle": "Der Termin am {date} wird automatisch gebucht, obwohl diese Rechnung sonst von Hand gebucht wird. Ändern Sie das unter „Ausführung bearbeiten“.",
+    "autoPostNextOffTitle": "Der Termin am {date} bleibt Ihnen zum Buchen überlassen, obwohl diese Rechnung sonst automatisch gebucht wird. Ändern Sie das unter „Ausführung bearbeiten“.",
     "inactiveSuffix": " — Inaktiv",
     "actionTitles": {
       "post": "Buchung ausführen",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "{action} {security} auf {account} buchen. Menge / Kurs / Gesamtbetrag unten anpassen, falls diese Ausführung abweicht.",
     "descriptionTransfer": "Überweisung \"{name}\" von {sourceAccount} nach {targetAccount} buchen.",
     "descriptionRegular": "\"{name}\" auf {account} buchen. Werte unten bei Bedarf nur für diese Buchung anpassen.",
+    "paymentWebsite": "Zahlungswebsite: <link>{site}</link>",
     "transactionDateLabel": "Buchungsdatum",
     "todayButton": "Heute",
     "quantityLabel": "Menge (Anteile)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "Gesamtbetrag ist erforderlich"
     },
     "estimatedHint": "Dieser Betrag ist die Schätzung für diesen Termin. Lassen Sie ihn unverändert, folgt der Termin weiter der Schätzung, wenn neue Zahlungen eingehen. {detail}",
-    "keepEstimate": "Diesen Betrag behalten, auch wenn neue Zahlungen die Schätzung ändern"
+    "keepEstimate": "Diesen Betrag behalten, auch wenn neue Zahlungen die Schätzung ändern",
+    "autoPostLabel": "Am Fälligkeitsdatum automatisch buchen",
+    "autoPostNeedsAmount": "Geben Sie den Betrag dieses Termins ein, um ihn automatisch zu buchen. Solange er der Schätzung folgt, bestätigen Sie ihn, indem Sie ihn selbst buchen."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Zielkonto auswählen...",
     "transferAmountLabel": "Überweisungsbetrag",
     "transferCategoryLabel": "Kategorie (optional)",
-    "transferCategoryNote": "Optional: Kategorisieren Sie diese Überweisung (z. B. einen wiederkehrenden Anlagebeitrag), damit sie in der monatlichen Kategorienübersicht erscheint. Sie zählt nicht als Einnahme oder Ausgabe.",
+    "transferCategoryNote": "Optional: Kategorisieren Sie diese Überweisung (z. B. einen wiederkehrenden Anlagebeitrag). Eine Überweisungskategorie listet sie in der monatlichen Kategorienübersicht unter dieser Kategorie auf. Sie zählt nicht als Einnahme oder Ausgabe.",
     "actionLabel": "Aktion",
     "securityLabel": "Wertpapier",
     "securityPlaceholder": "Wertpapier auswählen...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Am Fälligkeitsdatum automatisch buchen",
     "tagsLabel": "Tags",
     "tagsPlaceholder": "Tags auswählen...",
+    "paymentWebsiteLabel": "Zahlungswebsite",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Neuen Tag erstellen...",
     "newTagTitle": "Neuer Tag",
     "noPriceHistory": "Noch kein Kursverlauf für dieses Wertpapier. Bitte den Kurs manuell eingeben.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "Name ist erforderlich",
-    "dueDateRequired": "Fälligkeitsdatum ist erforderlich"
+    "dueDateRequired": "Fälligkeitsdatum ist erforderlich",
+    "paymentWebsiteInvalid": "Gib eine Webadresse ein, z. B. example.com"
   },
   "estimate": {
     "thePayee": "diesen Zahlungsempfänger",

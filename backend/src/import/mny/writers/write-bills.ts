@@ -1,9 +1,10 @@
+import { fitMnyCategory, type MnyCategoryInput } from "./fit-mny-category";
 import { randomUUID } from "node:crypto";
 import { EntityManager } from "typeorm";
 import { ScheduledTransaction } from "../../../scheduled-transactions/entities/scheduled-transaction.entity";
 import { ScheduledTransactionSplit } from "../../../scheduled-transactions/entities/scheduled-transaction-split.entity";
 import { SplitKind } from "../../../transactions/entities/split-kind.enum";
-import { roundMoney } from "../../../common/round.util";
+import { FIAT_MONEY_DECIMALS, roundMoney } from "../../../common/round.util";
 import { FUNDING_ACCOUNT_ACTIONS } from "../../../securities/investment-replay.util";
 import { MappedBill } from "../model/mny-import-model";
 import { tagIdsFor } from "./write-tags";
@@ -21,7 +22,7 @@ import { tagIdsFor } from "./write-tags";
  *   that only reminds is noise; one that posts money is a real error.
  */
 
-export interface WriteBillsInput {
+export interface WriteBillsInput extends MnyCategoryInput {
   /** The wizard's selection -- candidates whose handle is in `options.bills`. */
   readonly bills: readonly MappedBill[];
   readonly accountIdByKey: ReadonlyMap<string, string>;
@@ -33,6 +34,8 @@ export interface WriteBillsInput {
   readonly linkedKeyByKey: ReadonlyMap<string, string>;
   /** Classification item (`CAT.hcat`) -> Monize tag id, from `writeTags`. */
   readonly tagIdByHandle: ReadonlyMap<number, string>;
+  /** Currency code -> the places a bill's amounts are written at; absent: four (Money). */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
 }
 
 export interface WrittenBills {
@@ -72,6 +75,8 @@ export async function writeBills(
   );
 
   for (const bill of input.bills) {
+    const places =
+      input.moneyPlaces?.get(bill.currencyCode) ?? FIAT_MONEY_DECIMALS;
     const accountId = input.accountIdByKey.get(bill.accountKey);
     if (!accountId) {
       continue;
@@ -92,14 +97,17 @@ export async function writeBills(
       bill.payeeHandle === null
         ? null
         : (input.payeeNameByHandle.get(bill.payeeHandle) ?? null);
-    const categoryId =
-      bill.categoryHandle === null
-        ? null
-        : (input.categoryIdByHandle.get(bill.categoryHandle) ?? null);
     const transferAccountId =
       bill.transferAccountKey === null
         ? null
         : (input.accountIdByKey.get(bill.transferAccountKey) ?? null);
+    // A scheduled transfer takes a category of any type, a scheduled
+    // ordinary transaction only Income or Expense (INV-CATEGORY-001).
+    const categoryId = fitMnyCategory(
+      input,
+      bill.categoryHandle,
+      bill.isTransfer ? "transfer" : "category",
+    );
 
     const investment = bill.investment;
     const securityId =
@@ -127,7 +135,7 @@ export async function writeBills(
       payeeId,
       payeeName,
       categoryId,
-      amount: roundMoney(bill.amount),
+      amount: roundMoney(bill.amount, places),
       currencyCode: bill.currencyCode,
       description: bill.description,
       frequency: bill.frequency,
@@ -147,7 +155,8 @@ export async function writeBills(
       investmentPrice: investment?.price ?? null,
       investmentCommission: investment === null ? null : investment.commission,
       investmentTotalAmount:
-        investment === null ? null : roundMoney(Math.abs(bill.amount)),
+        investment === null ? null : roundMoney(Math.abs(bill.amount), places),
+      customRecurrence: bill.customRecurrence ?? null,
       tagIds: tagIdsFor(bill.tagHandles, input.tagIdByHandle),
     });
 
@@ -165,12 +174,15 @@ export async function writeBills(
           split.kind === SplitKind.TRANSFER && splitTransferAccountId === null
             ? SplitKind.CATEGORY
             : split.kind,
-        categoryId:
-          split.categoryHandle === null
-            ? null
-            : (input.categoryIdByHandle.get(split.categoryHandle) ?? null),
+        categoryId: fitMnyCategory(
+          input,
+          split.categoryHandle,
+          split.kind === SplitKind.TRANSFER && splitTransferAccountId !== null
+            ? "transfer"
+            : "category",
+        ),
         transferAccountId: splitTransferAccountId,
-        amount: roundMoney(split.amount),
+        amount: roundMoney(split.amount, places),
         memo: split.memo,
       });
     }

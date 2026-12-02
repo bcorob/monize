@@ -180,7 +180,8 @@
       "saved": "設定を保存しました",
       "saveFailed": "設定の保存に失敗しました",
       "themeSaveFailed": "テーマの保存に失敗しました",
-      "colorThemeSaveFailed": "カラーテーマの保存に失敗しました"
+      "colorThemeSaveFailed": "カラーテーマの保存に失敗しました",
+      "uiStyleSaveFailed": "UIスタイルを保存できませんでした"
     },
     "browserLocale": "ブラウザのロケールを使用（自動検出）",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "ライト",
       "dark": "ダーク"
     },
+    "uiStyleLabel": "UIスタイル",
+    "uiStyleHint": "フォント、形、表のスタイルを変更します。どのカラーテーマとも組み合わせられます。",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "標準",
+        "description": "おなじみのMonizeの外観。"
+      },
+      "folio": {
+        "name": "フォリオ",
+        "description": "帳簿風：セリフ体の見出し、罫線入りの表、角ばったコーナー。"
+      },
+      "pebble": {
+        "name": "ペブル",
+        "description": "太い書体、角丸のカラーブロック、ピル型のコントロール。"
+      }
+    },
     "colorThemeLabel": "カラーテーマ",
     "colorThemeHint": "プレビューには現在のライトまたはダークモードが使用されます。",
+    "colorThemeStyleHint": "{style}スタイル向けのカラーテーマを表示しています。",
     "colorThemeOptions": {
       "default": "デフォルト",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "元帳",
+      "studio": "スタジオ",
       "midnight": "Midnight",
       "highcontrast": "ハイコントラスト",
       "colorblind": "色覚対応"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "スマートフォンやタブレットの下部バーに表示するタブを3つまで選択します。追加ボタンと「その他」は常に表示されます。",
       "slotLabel": "タブ {number}",
-      "none": "なし"
+      "none": "なし",
+      "addOpensLabel": "+ ボタンで開くもの",
+      "addOpensOptions": {
+        "quickAdd": "クイック追加",
+        "fullForm": "新規取引フォーム"
+      },
+      "addOpensHelp": "+ ボタンで新規取引を開始する場所に適用されます。取引ページと、追加できる固有の項目がないページです。クイック追加には、それ以外の入力用に「詳細フォーム」ボタンがあります。"
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "カスタムレポート、タグ、インポートマッピング",
         "actionHistory": "操作履歴（元に戻す/やり直す）",
         "rules": "すべての取引ルール",
-        "institutions": "金融機関"
+        "institutions": "金融機関",
+        "deletedTransactions": "削除済みの取引の記録"
       },
       "optionalHeading": "オプションで追加削除:",
       "accountsOption": "口座",
+      "accountsOptionDetail": "口座を指定している投資レポートとモンテカルロシナリオも削除されます。",
       "categoriesOption": "カテゴリ",
       "payeesOption": "支払先",
       "currencyPreferencesOption": "通貨設定",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "なし"
+    }
+  },
+  "connectedApps": {
+    "heading": "接続済みアプリ",
+    "description": "同意画面から Monize アカウントへのアクセスを許可したアプリです。MCP 経由で接続された AI アシスタントなどが含まれます。アプリの名前は本人が自称しているだけなので、各行の先頭にはそのアプリの認可の送信先を表示しています。心当たりのないアプリは取り消してください。",
+    "emptyTitle": "接続済みのアプリはありません",
+    "emptyDescription": "Monize の同意画面でアプリを許可すると、ここに表示されます。",
+    "loadError": "接続済みアプリを読み込めなかったため、この一覧は不完全な可能性があります。",
+    "retryButton": "再試行",
+    "callsItself": "「{name}」と名乗っています",
+    "destinationUnknown": "送信先不明",
+    "registrationExpired": "登録の有効期限が切れました。アプリは再接続時に再び登録されます",
+    "scopes": {
+      "read": "読み取り",
+      "write": "書き込み"
+    },
+    "connectedOn": "{date} に接続",
+    "lastUsed": "最終使用 {time}",
+    "notUsedYet": "未使用",
+    "expiresOn": "{date} にアクセスが終了します",
+    "separator": " · ",
+    "revokeButton": "取り消し",
+    "revokeAriaLabel": "{name} を取り消す",
+    "revokeModal": {
+      "title": "このアプリを取り消しますか？",
+      "message": "「{name}」は Monize アカウントへのアクセスをすぐに失います。再び使うには、アプリから接続し直してください。",
+      "confirmLabel": "取り消し",
+      "revoking": "取り消し中..."
+    },
+    "toasts": {
+      "loadFailed": "接続済みアプリを読み込めませんでした",
+      "revoked": "アプリを取り消しました",
+      "revokeFailed": "アプリを取り消せませんでした"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "共有支出の個人記帳",
         "sharedLedgerLinks": "リンクされた個人取引",
         "budgetBuckets": "予算のバケット",
-        "budgetPeriodBuckets": "予算期間のバケット"
+        "budgetPeriodBuckets": "予算期間のバケット",
+        "investmentTransactionCharges": "投資の手数料と税金",
+        "deletedTransactions": "削除済みの取引"
+      },
+      "delegationRowsLost": "復元できなかった共有アクセスのエントリ: {count} 件。別のユーザーがあなたの口座に設定した権限、お気に入り、純資産からの除外です。口座がバックアップにないか、共有が削除されています。そのユーザーと口座をもう一度共有してください。",
+      "delegationRowsKept": "保持された共有アクセスのエントリ: {count} 件。口座を共有している相手は、復元された口座に対するアクセス、お気に入り、純資産からの除外を引き続き保持します。",
+      "severedReferences": "一部の行が、バックアップにないデータを指していました。そのリンクなしで復元されました:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "対応する取引を失った、他のユーザーとの間の振替: {count} 件。相手側のデータはバックアップに含まれていません。",
+        "accounts_institution_id": "金融機関を失った口座: {count} 件。バックアップには含まれていません。口座で金融機関を選び直してください。",
+        "budget_categories_bucket_id": "バケットを失った予算カテゴリ: {count} 件。未割り当てとして扱われます。",
+        "other": "リンクを失った行 ({name}): {count} 件。"
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "共有アクセス",
     "emergencyAccess": "緊急アクセス",
     "apiAccess": "APIアクセス",
+    "connectedApps": "接続済みアプリ",
     "aiSettings": "AI設定",
     "emailReceipts": "メールレシート",
     "backupRestore": "バックアップと復元",

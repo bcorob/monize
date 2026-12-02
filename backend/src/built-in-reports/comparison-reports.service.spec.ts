@@ -10,6 +10,13 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { reportPlacesMock } from "../test-helpers/report-rate-testing";
+
+/** The window `yearsToCompare` years ending this year, as the controller resolves it. */
+const lastYears = (years: number) => {
+  const endYear = new Date().getFullYear();
+  return { startYear: endYear - years + 1, endYear };
+};
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -35,7 +42,7 @@ describe("ComparisonReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -51,7 +58,7 @@ describe("ComparisonReportsService", () => {
     description: null,
     icon: null,
     color: "#33FF57",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-02"),
@@ -67,7 +74,7 @@ describe("ComparisonReportsService", () => {
     description: null,
     icon: null,
     color: "#3357FF",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-03"),
@@ -84,6 +91,7 @@ describe("ComparisonReportsService", () => {
 
     currencyService = {
       getDefaultCurrency: jest.fn().mockResolvedValue("USD"),
+      getReportPlaces: reportPlacesMock(),
       // The converter a report builds, per row; a test swaps its body.
       convertRow: jest.fn().mockImplementation((amount: number) => amount),
       buildConverter: jest.fn(),
@@ -152,7 +160,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(result.data[0].months[0].expenses).toBe(0);
       expect(result.data[0].totals.expenses).toBeNull();
@@ -163,24 +171,24 @@ describe("ComparisonReportsService", () => {
 
     it("classifies income and expenses by category, like Income vs Expenses", async () => {
       scopedManager.query.mockResolvedValue([]);
-      await service.getYearOverYear(mockUserId, 1);
+      await service.getYearOverYear(mockUserId, lastYears(1));
 
       const sql = scopedManager.query.mock.calls[0][0];
       expect(sql).toContain(
         "LEFT JOIN categories c ON c.id = COALESCE(ts.category_id, t.category_id)",
       );
       expect(sql).toContain(
-        "WHEN c.is_income = true THEN COALESCE(ts.amount, t.amount)",
+        "WHEN c.category_type = 'income' THEN COALESCE(ts.amount, t.amount)",
       );
       expect(sql).toContain(
-        "WHEN c.is_income = false THEN -1 * COALESCE(ts.amount, t.amount)",
+        "WHEN c.category_type = 'expense' THEN -1 * COALESCE(ts.amount, t.amount)",
       );
     });
 
     it("returns empty year structures when no transactions exist", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       expect(result.data).toHaveLength(3);
       result.data.forEach((yearData) => {
@@ -201,13 +209,64 @@ describe("ComparisonReportsService", () => {
       });
     });
 
+    it("answers a window that ends in a past year, bounding the query by it", async () => {
+      scopedManager.query.mockResolvedValue([]);
+
+      const result = await service.getYearOverYear(mockUserId, {
+        startYear: 2019,
+        endYear: 2020,
+      });
+
+      expect(result.data.map((y) => y.year)).toEqual([2019, 2020]);
+      const params =
+        scopedManager.query.mock.calls[
+          scopedManager.query.mock.calls.length - 1
+        ][1];
+      expect(params.slice(1, 3)).toEqual([2019, 2020]);
+    });
+
+    it("opens All Time on the first year with transactions", async () => {
+      scopedManager.query.mockResolvedValue([
+        {
+          year: 2017,
+          month: 3,
+          currency_code: "USD",
+          tx_date: "2017-03-04",
+          own_rate: null,
+          income: "10",
+          expenses: "0",
+        },
+      ]);
+
+      const result = await service.getYearOverYear(mockUserId, {
+        startYear: null,
+        endYear: 2020,
+      });
+
+      expect(result.data.map((y) => y.year)).toEqual([2017, 2018, 2019, 2020]);
+      const params =
+        scopedManager.query.mock.calls[
+          scopedManager.query.mock.calls.length - 1
+        ][1];
+      expect(params[1]).toBe(1900);
+    });
+
+    it("opens All Time on the end year when there are no transactions", async () => {
+      scopedManager.query.mockResolvedValue([]);
+      const result = await service.getYearOverYear(mockUserId, {
+        startYear: null,
+        endYear: 2020,
+      });
+      expect(result.data.map((y) => y.year)).toEqual([2020]);
+    });
+
     it("creates correct number of year entries based on yearsToCompare", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result1 = await service.getYearOverYear(mockUserId, 1);
+      const result1 = await service.getYearOverYear(mockUserId, lastYears(1));
       expect(result1.data).toHaveLength(1);
 
-      const result5 = await service.getYearOverYear(mockUserId, 5);
+      const result5 = await service.getYearOverYear(mockUserId, lastYears(5));
       expect(result5.data).toHaveLength(5);
     });
 
@@ -230,7 +289,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(result.data).toHaveLength(1);
       const yearData = result.data[0];
@@ -262,7 +321,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const yearData = result.data[0];
 
       expect(yearData.totals.income).toBe(3000);
@@ -296,7 +355,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const march = result.data[0].months[2];
 
       // USD: 1000 income, 400 expenses
@@ -325,7 +384,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       expect(result.data[0].year).toBe(currentYear - 2);
       expect(result.data[1].year).toBe(currentYear - 1);
@@ -336,7 +395,7 @@ describe("ComparisonReportsService", () => {
       const currentYear = new Date().getFullYear();
       scopedManager.query.mockResolvedValue([]);
 
-      await service.getYearOverYear(mockUserId, 3);
+      await service.getYearOverYear(mockUserId, lastYears(3));
 
       const queryCall = scopedManager.query.mock.calls[0];
       expect(queryCall[1]).toEqual([
@@ -359,12 +418,14 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const jan = result.data[0].months[0];
 
-      expect(jan.income).toBe(100.555);
-      expect(jan.expenses).toBe(50.444);
-      expect(jan.savings).toBe(50.111);
+      // USD's two places (issue #2410); savings is income less expenses
+      // rounded once, 50.111 -> 50.11, not 100.56 - 50.44.
+      expect(jan.income).toBe(100.56);
+      expect(jan.expenses).toBe(50.44);
+      expect(jan.savings).toBe(50.11);
     });
 
     it("rounds year totals to 2 decimal places", async () => {
@@ -386,18 +447,18 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const totals = result.data[0].totals;
 
-      expect(totals.income).toBe(66.666);
-      expect(totals.expenses).toBe(22.222);
-      expect(totals.savings).toBe(44.444);
+      expect(totals.income).toBe(66.67);
+      expect(totals.expenses).toBe(22.22);
+      expect(totals.savings).toBe(44.44);
     });
 
     it("initializes all 12 months for each year", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(result.data[0].months).toHaveLength(12);
       result.data[0].months.forEach((m, index) => {
@@ -417,7 +478,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const may = result.data[0].months[4];
 
       expect(may.income).toBe(0);
@@ -428,7 +489,7 @@ describe("ComparisonReportsService", () => {
     it("calls currency service with correct user id", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      await service.getYearOverYear(mockUserId, 1);
+      await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(currencyService.getDefaultCurrency).toHaveBeenCalledWith(
         mockUserId,
@@ -444,6 +505,75 @@ describe("ComparisonReportsService", () => {
   // getWeekendVsWeekday
   // ---------------------------------------------------------------------------
   describe("getWeekendVsWeekday", () => {
+    // 0.0049 on a Saturday and 0.0051 on a Tuesday read 0.00 and 0.01, so a
+    // share over the two totals read 0% and 100% where the spending splits
+    // 49% and 51% (docs/specs/report-rounding-and-aggregation.md rule 8,
+    // issue #2413).
+    it("divides each side's share from the unrounded sums, not the two totals", async () => {
+      scopedManager.query.mockResolvedValue([
+        {
+          day_of_week: 6,
+          category_id: null,
+          currency_code: "USD",
+          tx_count: 1,
+          total: "0.0049",
+        },
+        {
+          day_of_week: 2,
+          category_id: null,
+          currency_code: "USD",
+          tx_count: 1,
+          total: "0.0051",
+        },
+      ]);
+      categoriesRepository.find.mockResolvedValue([]);
+
+      const result = await service.getWeekendVsWeekday(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.summary.weekendTotal).toBe(0);
+      expect(result.summary.weekdayTotal).toBe(0.01);
+      expect(result.summary.weekendShare).toBeCloseTo(49, 10);
+      expect(result.summary.weekdayShare).toBeCloseTo(51, 10);
+    });
+
+    // 10.01 over two weekend transactions and 5.004 over one weekday one. The
+    // page divided the two read totals (10.01 and 5.00), so the means' gap was
+    // 5.005 - 5.00 = 0.005, shown as a cent; the gap of the unrounded means,
+    // 5.005 - 5.004 = 0.001, reads 0.00 (issue #2413).
+    it("divides each mean and the means' difference before reading them", async () => {
+      scopedManager.query.mockResolvedValue([
+        {
+          day_of_week: 0,
+          category_id: null,
+          currency_code: "USD",
+          tx_count: 2,
+          total: "10.01",
+        },
+        {
+          day_of_week: 3,
+          category_id: null,
+          currency_code: "USD",
+          tx_count: 1,
+          total: "5.004",
+        },
+      ]);
+      categoriesRepository.find.mockResolvedValue([]);
+
+      const result = await service.getWeekendVsWeekday(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.summary.weekendAverage).toBe(5.01);
+      expect(result.summary.weekdayAverage).toBe(5);
+      expect(result.summary.averageDifference).toBe(0);
+    });
+
     it("returns zeroed summary when no transactions exist", async () => {
       scopedManager.query.mockResolvedValue([]);
       categoriesRepository.find.mockResolvedValue([]);
@@ -539,7 +669,8 @@ describe("ComparisonReportsService", () => {
           currency_code: "EUR",
           tx_date: "2025-06-07",
           own_rate: null,
-          tx_count: 1,
+          tx_count: 0,
+          split_ids: ["split-purchase"],
           total: "100.00",
         },
         {
@@ -571,21 +702,24 @@ describe("ComparisonReportsService", () => {
         // Dining on Saturday: 100 spent, 30 refunded -> 70 net.
         {
           day_of_week: 6,
-          category_id: null,
+          category_id: "cat-expense",
           currency_code: "USD",
           tx_count: 2,
           total: "70.00",
         },
-        // A day whose credits exceed its debits was not spent in.
+        // A refund to the same expense category on Tuesday stays on Tuesday.
         {
           day_of_week: 2,
-          category_id: null,
+          category_id: "cat-expense",
           currency_code: "USD",
           tx_count: 1,
           total: "-25.00",
         },
       ]);
 
+      categoriesRepository.find.mockResolvedValue([
+        { id: "cat-expense", name: "Dining", categoryType: "expense" },
+      ]);
       const result = await service.getWeekendVsWeekday(
         mockUserId,
         "2025-01-01",
@@ -597,8 +731,8 @@ describe("ComparisonReportsService", () => {
       expect(sql).not.toContain("COALESCE(ts.amount, t.amount) < 0");
       expect(sql).not.toContain("ABS(");
       expect(result.summary.weekendTotal).toBe(70);
-      expect(result.summary.weekdayTotal).toBe(0);
-      expect(result.summary.weekdayCount).toBe(0);
+      expect(result.summary.weekdayTotal).toBe(-25);
+      expect(result.summary.weekdayCount).toBe(1);
     });
 
     it("separates weekend and weekday spending correctly", async () => {
@@ -787,7 +921,7 @@ describe("ComparisonReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
         createdAt: new Date(),
@@ -865,8 +999,8 @@ describe("ComparisonReportsService", () => {
       );
 
       expect(result.summary.weekendTotal).toBe(100);
-      expect(result.byDay[0].total).toBe(33.337);
-      expect(result.byDay[6].total).toBe(66.663);
+      expect(result.byDay[0].total).toBe(33.34);
+      expect(result.byDay[6].total).toBe(66.66);
     });
 
     it("includes startDate filter when provided", async () => {
@@ -973,6 +1107,96 @@ describe("ComparisonReportsService", () => {
   // ---------------------------------------------------------------------------
   // A missing exchange rate is unknown, never 1:1 (INV-FX-001)
   // ---------------------------------------------------------------------------
+  describe("rounded once, after the parts are folded (issues #2384, #2410)", () => {
+    // 1.93 EUR at 1.2474 is 2.407482 USD: 2.41 alone, and 4.814964 for two,
+    // which reads 4.81. Adding the two-place readings (issue #2410) gives
+    // 4.82, and so does adding the four-place ones, 2.4075 each, read at two
+    // (issue #2384).
+    beforeEach(() => {
+      currencyService.convertRow.mockImplementation(
+        (amount: number, row: RawRateBasis) =>
+          row.currency_code === "EUR" ? amount * 1.2474 : amount,
+      );
+    });
+
+    it("totals a month's two days of income at 4.81", async () => {
+      const currentYear = new Date().getFullYear();
+      scopedManager.query.mockResolvedValue(
+        ["2026-01-05", "2026-01-06"].map((txDate) => ({
+          year: currentYear,
+          month: 1,
+          currency_code: "EUR",
+          tx_date: txDate,
+          own_rate: null,
+          income: "1.93",
+          expenses: "0",
+        })),
+      );
+
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
+
+      const yearData = result.data[0];
+      expect(yearData.months[0].income).toBe(4.81);
+      expect(yearData.months[0].savings).toBe(4.81);
+      expect(yearData.totals.income).toBe(4.81);
+    });
+
+    it("takes savings from income and expenses before either is rounded", async () => {
+      // 1.2474 in and 0.0049896 out save 1.2424104, which reads 1.24. The
+      // two readings, 1.25 and 0.00, saved 1.25.
+      const currentYear = new Date().getFullYear();
+      scopedManager.query.mockResolvedValue([
+        {
+          year: currentYear,
+          month: 1,
+          currency_code: "EUR",
+          tx_date: "2026-01-05",
+          own_rate: null,
+          income: "1",
+          expenses: "0.004",
+        },
+      ]);
+
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
+
+      const yearData = result.data[0];
+      expect(yearData.months[0].income).toBe(1.25);
+      expect(yearData.months[0].expenses).toBe(0);
+      expect(yearData.months[0].savings).toBe(1.24);
+      expect(yearData.totals.savings).toBe(1.24);
+    });
+
+    it("totals a Saturday's two categories at 4.81", async () => {
+      scopedManager.query.mockResolvedValue(
+        ["cat-parent", "cat-standalone"].map((categoryId) => ({
+          day_of_week: 6,
+          category_id: categoryId,
+          currency_code: "EUR",
+          tx_date: "2025-06-07",
+          own_rate: null,
+          tx_count: 1,
+          total: "1.93",
+        })),
+      );
+      categoriesRepository.find.mockResolvedValue([
+        mockParentCategory,
+        mockStandaloneCategory,
+      ]);
+
+      const result = await service.getWeekendVsWeekday(
+        mockUserId,
+        "2025-06-01",
+        "2025-06-30",
+      );
+
+      expect(result.byDay[6].total).toBe(4.81);
+      expect(result.summary.weekendTotal).toBe(4.81);
+      expect(result.byCategory.map((c) => c.weekendTotal)).toEqual([
+        2.41, 2.41,
+      ]);
+    });
+  });
+
   describe("a currency that has no rate", () => {
     const noJpyRate = (
       amount: number,
@@ -999,7 +1223,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
       const year = result.data[0];
 
       expect(year.totals.expenses).toBeNull();
@@ -1035,7 +1259,7 @@ describe("ComparisonReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 2);
+      const result = await service.getYearOverYear(mockUserId, lastYears(2));
 
       expect(result.data[0].totals.expenses).toBe(5);
       expect(result.data[1].totals.expenses).toBeNull();
@@ -1070,6 +1294,11 @@ describe("ComparisonReportsService", () => {
       expect(result.summary.weekdayTotal).toBeNull();
       expect(result.summary.knownWeekendTotal).toBe(50);
       expect(result.summary.knownWeekdayTotal).toBe(0);
+      // A share or a mean of a withheld week is withheld with it.
+      expect(result.summary.weekendShare).toBeNull();
+      expect(result.summary.weekdayShare).toBeNull();
+      expect(result.summary.weekendAverage).toBeNull();
+      expect(result.summary.averageDifference).toBeNull();
       expect(result.summary.weekendCount).toBe(1);
       expect(result.currency).toBe("USD");
       expect(result.missingCurrencies).toEqual(["JPY"]);
@@ -1088,6 +1317,10 @@ describe("ComparisonReportsService", () => {
 
       expect(result.summary.weekendTotal).toBe(0);
       expect(result.summary.weekdayTotal).toBe(0);
+      expect(result.summary.weekendShare).toBe(0);
+      expect(result.summary.weekdayShare).toBe(0);
+      expect(result.summary.weekendAverage).toBe(0);
+      expect(result.summary.weekdayAverage).toBe(0);
       expect(result.missingCurrencies).toEqual([]);
       expect(result.excludedCount).toBe(0);
     });

@@ -6,14 +6,14 @@
       "WANT": "Wensen",
       "SAVING": "Sparen"
     },
-    "target": "Doel: {percent}%",
-    "budgeted": "Gebudgetteerd: {percent}% ({amount})"
+    "target": "Doel: {percent}",
+    "budgeted": "Gebudgetteerd: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Bewerken: {name}",
     "budgetAmount": "Budgetbedrag",
     "rolloverType": "Overdrachttype",
-    "rolloverTypeTooltip": "Niet-gebruikt budget van deze categorie wordt overgedragen naar de volgende periode in plaats van gereset. Overbesteding wordt nooit als schuld overgedragen, en een overdrachtsmaximum beperkt hoeveel er kan worden opgebouwd.",
+    "rolloverTypeTooltip": "Een overschot in een uitgavencategorie verhoogt het budget van de volgende periode. Een overschrijding verlaagt het. De overdrachtslimiet geldt alleen voor overschotten.",
     "rolloverCap": "Overdrachtsmaximum (optioneel)",
     "rolloverCapPlaceholder": "Geen maximum",
     "flexGroup": "Flexgroep (optioneel)",
@@ -62,7 +62,9 @@
     "onPace": "Op tempo",
     "rollover": "Overdracht: {type}",
     "remaining": "{amount} over",
-    "over": "{amount} te veel"
+    "over": "{amount} te veel",
+    "leftWord": "over",
+    "overWord": "over budget"
   },
   "categoryTrend": {
     "title": "Categorietrends",
@@ -132,11 +134,12 @@
       "carriedIn": "Ingebracht:",
       "carriedOut": "Uitgebracht:"
     },
+    "noPositiveFunding": "Het gebruikspercentage kan alleen worden berekend bij een positief budget.",
     "overallUsage": "Totaal budgetgebruik",
     "expenseCategories": "Uitgavencategorieën",
     "incomeCategories": "Inkomstencategorieën",
     "categorySublabel": "{count} categorieën",
-    "rolloverBadge": "+{amount} overdracht",
+    "rolloverBadge": "{amount} overdracht",
     "underBudgetLabel": "{amount} onder budget",
     "overBudgetLabel": "{amount} boven budget",
     "carriedForward": "{amount} overgedragen",
@@ -149,8 +152,8 @@
     "projected": "{label} (Gepland)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% gebruikt",
-    "paceMarkerTitle": "Verwacht tempo: {percent}%"
+    "ariaLabel": "{percent} gebruikt",
+    "paceMarkerTitle": "Verwacht tempo: {percent}"
   },
   "scenarioPlanner": {
     "title": "Wat-als-scenarioplanner",
@@ -163,7 +166,12 @@
     "savingsChange": "Bespaarwijziging",
     "original": "Origineel: {amount}"
   },
+  "partialSpent": {
+    "reason": "Er is geen wisselkoers voor {pairs}, dus uitgaven in die valuta's worden niet meegeteld. Voeg de koers toe op de pagina Valuta's.",
+    "known": "Tot nu toe omgerekende uitgaven: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Budgettotalen",
     "totalBudget": "Totaal budget",
     "spent": "Uitgegeven",
     "remaining": "Resterend",
@@ -290,6 +298,7 @@
       "income": "Inkomsten",
       "expenses": "Uitgaven",
       "transfers": "Overboekingen / Sparen",
+      "transferCategories": "Overboekingscategorieën",
       "transfersIn": "Inkomende overboekingen (inkomen)",
       "trendMedian": "Trend / Mediaan",
       "amount": "Bedrag"
@@ -340,7 +349,7 @@
     "estimatedFromAnalysis": "Geraamd uit analyse: {amount}/mnd",
     "defaultRolloverType": "Standaard overdrachttype",
     "rolloverHint": "Dit stelt de standaard in voor alle categorieën. Je kunt individuele categorieën aanpassen nadat je het budget hebt aangemaakt.",
-    "rolloverTooltip": "Niet-gebruikt budget van een categorie wordt overgedragen naar de volgende periode in plaats van gereset. Overbesteding wordt nooit als schuld overgedragen, en een overdrachtsmaximum beperkt hoeveel een categorie kan opbouwen.",
+    "rolloverTooltip": "Een overschot in een uitgavencategorie verhoogt het budget van de volgende periode. Een overschrijding verlaagt het. De overdrachtslimiet geldt alleen voor overschotten.",
     "rolloverOptions": {
       "NONE": "Geen -- Reset elke periode",
       "MONTHLY": "Maandelijks -- Elke maand overgedragen",
@@ -529,6 +538,7 @@
   },
   "pages": {
     "list": {
+      "eyebrow": "Budgetboek",
       "title": "Budgetten",
       "subtitle": "Beheer jouw budgetten en volg uitgaven bij",
       "newBudget": "+ Nieuw budget",
@@ -668,8 +678,8 @@
       "targetTypeTooltip": "Een procentdoel is een deel van de inkomsten van het budget: de in deze periode ontvangen inkomsten bij een aan inkomsten gekoppeld budget, anders de basisinkomsten, anders de bedragen van de inkomstencategorieën. Een vast bedrag is elke periode hetzelfde.",
       "targetPercent": "Percentage van de inkomsten",
       "targetAmount": "Bedrag per periode",
-      "carryOver": "Restant overdragen",
-      "carryOverTooltip": "Wat er aan het einde van een periode in het potje overblijft, wordt bij de volgende periode opgeteld. Een overbesteed potje draagt niets over.",
+      "carryOver": "Saldo overdragen",
+      "carryOverTooltip": "Een positief saldo verhoogt de volgende toewijzing aan het potje. Een negatief saldo verlaagt deze. De overdrachtslimiet geldt alleen voor positieve saldi.",
       "carryCap": "Overdrachtsmaximum (optioneel)",
       "carryCapPlaceholder": "Geen maximum",
       "save": "Opslaan",
@@ -753,5 +763,13 @@
     "carriedOut": "Overgedragen",
     "targetPercent": "{percent} van de inkomsten",
     "targetAmount": "{amount} per periode"
+  },
+  "funding": {
+    "actualIncome": "Werkelijke inkomsten",
+    "transferFunding": "Financiering via overboekingen",
+    "totalFunding": "Totale budgetfinanciering",
+    "hint": "Financiering via overboekingen is geld dat van je eigen rekeningen is overgeboekt. Het financiert het budget, maar is in je rapporten geen inkomen.",
+    "thisPeriod": "Deze periode",
+    "parts": "Werkelijke inkomsten {income}, financiering via overboekingen {transfers}"
   }
 }

@@ -11,7 +11,9 @@ import {
   Query,
   ParseBoolPipe,
   ParseUUIDPipe,
+  ForbiddenException,
 } from "@nestjs/common";
+import { tr } from "../i18n/translate";
 import {
   ApiTags,
   ApiOperation,
@@ -27,6 +29,7 @@ import { CategoryDetailService } from "./category-detail.service";
 import { CategoryDetailDto } from "./dto/category-detail.dto";
 import { CreateCategoryDto } from "./dto/create-category.dto";
 import { UpdateCategoryDto } from "./dto/update-category.dto";
+import { RemoveCategoryQueryDto } from "./dto/remove-category-query.dto";
 import { ReassignTransactionsDto } from "./dto/reassign-transactions.dto";
 import { ImportDefaultsDto } from "./dto/import-defaults.dto";
 import { DEFAULT_CATEGORY_COUNTRY_CODES } from "./country-category-additions";
@@ -104,6 +107,13 @@ export class CategoriesController {
     type: Boolean,
     description: "Include system categories",
   })
+  @ApiQuery({
+    name: "usage",
+    required: false,
+    type: Boolean,
+    description:
+      "Add usageCount: every record a delete would refuse for (the Categories page)",
+  })
   @ApiResponse({
     status: 200,
     description: "List of categories retrieved successfully",
@@ -114,8 +124,12 @@ export class CategoriesController {
     @Request() req,
     @Query("includeSystem", new ParseBoolPipe({ optional: true }))
     includeSystem?: boolean,
+    @Query("usage", new ParseBoolPipe({ optional: true }))
+    usage?: boolean,
   ) {
-    return this.categoriesService.findAll(req.user.id, includeSystem || false);
+    return this.categoriesService.findAll(req.user.id, includeSystem || false, {
+      withUsage: usage || false,
+    });
   }
 
   @Get("tree")
@@ -196,6 +210,18 @@ export class CategoriesController {
   @ApiResponse({ status: 401, description: "Unauthorized" })
   getExpenseCategories(@Request() req) {
     return this.categoriesService.findByType(req.user.id, false);
+  }
+
+  @Get("transfer")
+  @AllowDelegate()
+  @ApiOperation({ summary: "Get all transfer categories" })
+  @ApiResponse({
+    status: 200,
+    description: "Transfer categories retrieved successfully",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  getTransferCategories(@Request() req) {
+    return this.categoriesService.findByCategoryType(req.user.id, "transfer");
   }
 
   @Get(":id/detail")
@@ -279,22 +305,42 @@ export class CategoriesController {
   @ApiResponse({ status: 404, description: "Category not found" })
   @AllowDelegate()
   @DelegateRequiresCapability("categories", "delete")
-  remove(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
-    return this.categoriesService.remove(req.user.id, id);
+  remove(
+    @Request() req,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Query() query: RemoveCategoryQueryDto,
+  ) {
+    // Moving rows rewrites the owner's whole ledger, which POST /:id/reassign
+    // keeps owner-only; a delegate may delete only a category nothing uses.
+    const realUserId = req.user.realUserId ?? req.user.id;
+    // An empty `reassignTo=` is absent, as the DTO treats it.
+    const reassignTo = query.reassignTo || undefined;
+    if (reassignTo !== undefined && realUserId !== req.user.id) {
+      throw new ForbiddenException(
+        tr(
+          "errors.categories.reassignOwnerOnly",
+          "Only the owner can move transactions to another category",
+        ),
+      );
+    }
+    return this.categoriesService.remove(req.user.id, id, reassignTo);
   }
 
   @Get(":id/transaction-count")
   @AllowDelegate()
-  @ApiOperation({ summary: "Get the count of transactions using a category" })
+  @ApiOperation({
+    summary:
+      "Get how many records use a category (every reference a delete refuses for) and how many of them a reassign moves",
+  })
   @ApiParam({ name: "id", description: "Category UUID" })
   @ApiResponse({
     status: 200,
-    description: "Transaction count retrieved successfully",
+    description: "Usage retrieved successfully: { count, movableCount }",
   })
   @ApiResponse({ status: 401, description: "Unauthorized" })
   @ApiResponse({ status: 404, description: "Category not found" })
-  getTransactionCount(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
-    return this.categoriesService.getTransactionCount(req.user.id, id);
+  getUsage(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
+    return this.categoriesService.getUsage(req.user.id, id);
   }
 
   @Post(":id/reassign")

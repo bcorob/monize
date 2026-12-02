@@ -37,7 +37,8 @@
       "withoutCategory": "カテゴリなし"
     },
     "applyDefaultCategories": "デフォルトカテゴリを適用",
-    "lookupSettings": "支払先検索の設定"
+    "lookupSettings": "支払先検索の設定",
+    "eyebrow": "支払先の索引"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "支払先が正常に削除されました",
       "deleteFailed": "支払先の削除に失敗しました"
+    },
+    "inUse": {
+      "mergeHint": "これらの項目を残すには、この支払先を別の支払先に統合してください。統合すると、すべての項目が選んだ支払先に移ります。",
+      "mergeInstead": "代わりに統合"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "ターゲット支払先にエイリアスとして「{name}」を追加",
     "willLabel": "これにより：",
     "willMoveTransactions": "「{source}」からすべての取引を「{target}」に移動",
+    "willRepointRules": "{count, plural, one {\"{source}\"を使用している # 件のルールを \"{target}\" を使用するよう変更} other {\"{source}\"を使用している # 件のルールを \"{target}\" を使用するよう変更}}",
+    "willRepointReports": "{count, plural, one {\"{source}\"で絞り込んでいる # 件のカスタムレポートを \"{target}\" で絞り込むよう変更} other {\"{source}\"で絞り込んでいる # 件のカスタムレポートを \"{target}\" で絞り込むよう変更}}",
     "willAddAlias": "将来のインポートが自動マッチするようにエイリアスとして「{source}」を追加",
     "willDelete": "「{source}」支払先を削除",
     "merging": "マージ中...",

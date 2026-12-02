@@ -4,7 +4,8 @@
     "subtitle": "거래가 생성되거나 가져올 때 태그, 카테고리, 수취인을 자동으로 채웁니다",
     "createButton": "규칙 만들기",
     "loading": "규칙을 불러오는 중...",
-    "totalCount": "{count, plural, other {규칙 #개}}"
+    "totalCount": "{count, plural, other {규칙 #개}}",
+    "eyebrow": "자동화"
   },
   "empty": {
     "title": "아직 규칙이 없습니다",
@@ -232,6 +233,7 @@
       "directionFrom": "수입: 돈이 다른 계좌에서 옵니다",
       "clearCategory": "카테고리 지우기",
       "clearCategoryHelp": "이체에는 카테고리가 없습니다. 거래가 이미 가진 카테고리를 유지하려면 끄세요.",
+      "convertCategory": "이체 카테고리(선택 사항)",
       "splitPayee": "거래의 수취인(선택)",
       "splitHint": "각 부분은 위 패턴의 캡처에서 금액을 가져오거나 나머지를 가져갑니다. 부분의 합이 거래 금액과 같아야 하며, 그렇지 않으면 규칙이 거래를 그대로 둡니다.",
       "splitNoCaptures": "아직 정의된 캡처가 없습니다. 위 패턴에서 이름을 중괄호로 묶으면(예: PRINCIPAL: {example}) 여기서 금액으로 사용할 수 있습니다.",
@@ -277,7 +279,8 @@
         "interestCategory": "이자 범주(선택 사항)",
         "interestCategoryPlaceholder": "대출 자체의 이자 범주",
         "autoPostTitle": "대출의 예약된 결제가 자동으로 등록됩니다",
-        "autoPostBody": "이 대출의 예약된 결제는 자동 등록이 켜져 있어, 그것과 이 규칙이 처리하는 은행 출금이 같은 할부금을 지불하게 됩니다. 예약된 결제의 자동 등록을 끄세요."
+        "autoPostBody": "이 대출의 예약된 결제는 자동 등록이 켜져 있어, 그것과 이 규칙이 처리하는 은행 출금이 같은 할부금을 지불하게 됩니다. 예약된 결제의 자동 등록을 끄세요.",
+        "autoPostBodyOccurrence": "이 대출의 예약된 결제 중 다가오는 할부금이 자동 등록으로 설정되어 있어, 그것과 이 규칙이 처리하는 은행 출금이 모두 그 할부금을 지불할 수 있습니다. 발생 편집에서 그 할부금의 자동 등록을 끄세요."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "조정되어 잠겨 있습니다",
-      "transfer_leg_category": "이체이며 이체에는 카테고리가 없습니다",
+      "transfer_category_on_category_row": "이체가 아니며, 이체 카테고리는 이체에만 사용할 수 있습니다",
       "split_category": "분할되어 있어 카테고리가 분할 항목에 속합니다",
       "cross_owner_transfer_payee": "다른 소유자에게 보내는 이체이며, 이 규칙으로 그 수취인을 변경할 수 없습니다",
       "empty_render": "작업의 텍스트가 비어 버렸기 때문",

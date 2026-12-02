@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { useRouter } from 'next/navigation';
@@ -13,7 +13,7 @@ import { showErrorToast } from '@/lib/errors';
 import type { DuplicateConfidence, DuplicateTransactionItem } from '@/types/built-in-reports';
 import { parseLocalDate } from '@/lib/utils';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
 import { exportToCsv } from '@/lib/csv-export';
@@ -28,6 +28,8 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DuplicateGroupCard } from '@/components/reports/DuplicateGroupCard';
 import { useDuplicateLabels } from '@/components/reports/useDuplicateLabels';
+import { PartialTotal } from '@/components/ui/PartialTotal';
+import { isComplete, reportTotal } from '@/lib/currency-total';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import {
   DUPLICATE_CONFIDENCE_LEVELS,
@@ -44,8 +46,8 @@ export function DuplicateTransactionReport() {
   const t = useTranslations('reports');
   const tc = useTranslations('common');
   const router = useRouter();
-  const { formatCurrency } = useNumberFormat();
-  const { dateRange, setDateRange, resolvedRange } = useDateRange({ defaultRange: '3m', alignment: 'day' });
+  const { formatCurrency, defaultCurrency } = useNumberFormat();
+  const { dateRange, setDateRange, resolvedRange, periodNav } = useReportPeriod({ defaultRange: '3m' });
   const [sensitivity, setSensitivity] = useState<'high' | 'medium' | 'low'>('medium');
   const [selected, setSelected] = useState<ReadonlySet<string>>(EMPTY_SELECTION);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -72,11 +74,15 @@ export function DuplicateTransactionReport() {
   const categoryColorMap = useMemo(() => buildCategoryColorMap(categories ?? []), [categories]);
   const categoryIconMap = useMemo(() => buildCategoryIconMap(categories ?? []), [categories]);
 
-  const handleTransactionClick = (tx: DuplicateTransactionItem) => {
-    // An exact payee term, so "Costco" does not also open "Costco Gas Bar".
-    const search = tx.payeeName ? quoteSearchValue('payee', tx.payeeName) : '';
-    router.push(`/transactions?search=${encodeURIComponent(search)}`);
-  };
+  // Stable, so a tick redraws only the group it falls in (DuplicateGroupCard is memoised).
+  const handleTransactionClick = useCallback(
+    (tx: DuplicateTransactionItem) => {
+      // An exact payee term, so "Costco" does not also open "Costco Gas Bar".
+      const search = tx.payeeName ? quoteSearchValue('payee', tx.payeeName) : '';
+      router.push(`/transactions?search=${encodeURIComponent(search)}`);
+    },
+    [router],
+  );
 
   // Loading and error render inside the tree below, never as an early return,
   // so the toolbar stays mounted across a reload.
@@ -89,7 +95,17 @@ export function DuplicateTransactionReport() {
     mediumCount: 0,
     lowCount: 0,
     potentialSavings: 0,
+    knownPotentialSavings: 0,
   };
+  // The impact is a figure in the reporting currency; while a group's currency
+  // has no rate it is withheld and the part that converted is shown, marked as
+  // a subtotal, never a mix of currencies added together.
+  const impactCurrency = reportData?.currency ?? defaultCurrency;
+  const impact = reportTotal(
+    summary.potentialSavings ?? summary.knownPotentialSavings ?? 0,
+    reportData,
+  );
+  const impactText = `${formatCurrency(impact.value, impactCurrency)}${isComplete(impact) ? '' : '*'}`;
 
   const duplicateGroups = useMemo(() => reportData?.groups ?? [], [reportData]);
 
@@ -104,14 +120,14 @@ export function DuplicateTransactionReport() {
 
   const { confidenceLabel, reasonLabel, categoryLabel } = useDuplicateLabels();
 
-  const toggleRow = (id: string) => {
+  const toggleRow = useCallback((id: string) => {
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   // Under the strict lock a reconciled copy cannot be deleted, so selecting a
   // level leaves those for the user rather than letting one refuse the batch.
@@ -141,7 +157,9 @@ export function DuplicateTransactionReport() {
     }
   };
 
-  const getExportData = () => {
+  // The CSV writes each amount as the server's number; the PDF is read by a
+  // person and formats it as the group card does, in the row's own currency.
+  const getExportData = (surface: 'csv' | 'pdf') => {
     const headers = [t('duplicateTransactions.colDate'), t('duplicateTransactions.colPayee'), t('duplicateTransactions.colDescription'), t('duplicateTransactions.colCategory'), t('duplicateTransactions.colAccount'), t('duplicateTransactions.colAmount'), t('duplicateTransactions.colConfidence'), t('duplicateTransactions.colReason')];
     const rows: (string | number)[][] = [];
     for (const group of duplicateGroups) {
@@ -152,7 +170,7 @@ export function DuplicateTransactionReport() {
           tx.description || '',
           categoryLabel(tx),
           tx.accountName || '',
-          tx.amount,
+          surface === 'pdf' ? formatCurrency(tx.amount, tx.currencyCode) : tx.amount,
           confidenceLabel(group.confidence),
           reasonLabel(group),
         ]);
@@ -162,22 +180,22 @@ export function DuplicateTransactionReport() {
   };
 
   const handleExportCsv = () => {
-    const { headers, rows } = getExportData();
+    const { headers, rows } = getExportData('csv');
     exportToCsv('duplicate-transactions', headers, rows);
   };
 
   const handleExportPdf = async () => {
     const { exportToPdf } = await import('@/lib/pdf-export');
-    const { headers, rows } = getExportData();
+    const { headers, rows } = getExportData('pdf');
     await exportToPdf({
       title: t('duplicateTransactions.pdfTitle'),
-      subtitle: `${summary.totalGroups} ${t('duplicateTransactions.groupsFound')} | ${t('duplicateTransactions.potentialImpact')}: ${formatCurrency(summary.potentialSavings)}`,
+      subtitle: `${summary.totalGroups} ${t('duplicateTransactions.groupsFound')} | ${t('duplicateTransactions.potentialImpact')}: ${impactText}`,
       summaryCards: [
         { label: t('duplicateTransactions.potentialDuplicates'), value: String(summary.totalGroups), color: '#ea580c' },
         { label: t('duplicateTransactions.veryHighConfidence'), value: String(summary.veryHighCount), color: '#9333ea' },
         { label: t('duplicateTransactions.highConfidence'), value: String(summary.highCount), color: '#dc2626' },
         { label: t('duplicateTransactions.mediumConfidence'), value: String(summary.mediumCount), color: '#ea580c' },
-        { label: t('duplicateTransactions.potentialImpact'), value: formatCurrency(summary.potentialSavings), color: '#111827' },
+        { label: t('duplicateTransactions.potentialImpact'), value: impactText, color: '#111827' },
       ],
       tableData: { headers, rows },
       filename: 'duplicate-transactions',
@@ -204,19 +222,19 @@ export function DuplicateTransactionReport() {
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{t('duplicateTransactions.groupsFound')}</div>
         </Card>
-        <div className="bg-purple-50 dark:bg-purple-900/20 rounded-lg p-4">
+        <div className="ui-rep-tile bg-purple-50 dark:bg-purple-900/20 rounded-lg p-4">
           <div className="text-sm text-purple-600 dark:text-purple-400">{t('duplicateTransactions.veryHighConfidence')}</div>
           <div className="text-xl font-bold text-purple-700 dark:text-purple-300">
             {summary.veryHighCount}
           </div>
         </div>
-        <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+        <div className="ui-rep-tile bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
           <div className="text-sm text-red-600 dark:text-red-400">{t('duplicateTransactions.highConfidence')}</div>
           <div className="text-xl font-bold text-red-700 dark:text-red-300">
             {summary.highCount}
           </div>
         </div>
-        <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-4">
+        <div className="ui-rep-tile bg-orange-50 dark:bg-orange-900/20 rounded-lg p-4">
           <div className="text-sm text-orange-600 dark:text-orange-400">{t('duplicateTransactions.mediumConfidence')}</div>
           <div className="text-xl font-bold text-orange-700 dark:text-orange-300">
             {summary.mediumCount}
@@ -225,7 +243,9 @@ export function DuplicateTransactionReport() {
         <Card padding="sm">
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('duplicateTransactions.potentialImpact')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            {formatCurrency(summary.potentialSavings)}
+            <PartialTotal total={impact} displayCurrency={impactCurrency}>
+              {formatCurrency(impact.value, impactCurrency)}
+            </PartialTotal>
           </div>
         </Card>
       </div>
@@ -241,6 +261,7 @@ export function DuplicateTransactionReport() {
             labels={{ all: t('duplicateTransactions.rangeAll') }}
             value={dateRange}
             onChange={setDateRange}
+            periodNav={periodNav}
           />
           <div className="flex flex-wrap items-stretch gap-3">
             <div className="flex items-center gap-2">
@@ -349,7 +370,7 @@ export function DuplicateTransactionReport() {
       />
 
       {/* Info */}
-      <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
+      <div className="ui-rep-tile bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
         <div className="flex gap-3">
           <svg className="h-5 w-5 text-blue-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

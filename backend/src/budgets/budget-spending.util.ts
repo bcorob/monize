@@ -1,8 +1,13 @@
+import {
+  categoryTypeIs,
+  categoryTypeOfOrUndefined,
+} from "../categories/category-type.util";
 import { ObjectLiteral, Repository, SelectQueryBuilder } from "typeorm";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { BudgetCategory } from "./entities/budget-category.entity";
 import { FxAggregate } from "../common/fx-aggregate";
+import type { BudgetPaceInput } from "./budget-velocity";
 import { roundMoney, sumMoney } from "../common/round.util";
 import { buildRateIndex } from "../common/time-series/rate-index.util";
 import {
@@ -233,8 +238,53 @@ export function isTransferIncomeLine(bc: BudgetCategory): boolean {
   return isTransferLine(bc) && bc.isIncome;
 }
 
+/**
+ * Whether a transfer out of a budget account would add to the budget's spent
+ * once posted, by the actuals' own rules (docs/specs/transfer-categories.md
+ * sections 5, 6.1 and 6.3):
+ *
+ * - a line on the transfer's category reads the net of the rows holding it in
+ *   the budget's accounts, so a transfer to another budget account nets to zero
+ *   and counts only where the destination is outside the budget
+ *   (`excludedAccountIds`); only an outgoing line is spending;
+ * - a Transfer category that has a line here takes the leg from every
+ *   per-account line (6.3); any other category leaves them in force;
+ * - a per-account outgoing line counts a transfer to that account.
+ */
+export function transferCountsAgainstBudget(
+  lines: readonly BudgetCategory[],
+  transfer: { transferAccountId: string | null; categoryId: string | null },
+  excludedAccountIds: readonly string[],
+): boolean {
+  const onCategory =
+    transfer.categoryId === null
+      ? []
+      : lines.filter(
+          (bc) => !bc.isTransfer && bc.categoryId === transfer.categoryId,
+        );
+  const leavesBudget =
+    transfer.transferAccountId !== null &&
+    excludedAccountIds.includes(transfer.transferAccountId);
+  if (leavesBudget && onCategory.some((bc) => !bc.isIncome)) return true;
+  // A Transfer category's own line (either direction) takes the leg.
+  if (
+    onCategory.some(
+      (bc) => categoryTypeOfOrUndefined(bc.category) === "transfer",
+    )
+  ) {
+    return false;
+  }
+  return lines.some(
+    (bc) =>
+      !bc.isIncome &&
+      isTransferLine(bc) &&
+      bc.transferAccountId === transfer.transferAccountId,
+  );
+}
+
 /** What `queryCategorySpending` returns: converted sums plus what is unknown. */
 export interface CategorySpending {
+  paceByLine?: ReadonlyMap<string, BudgetPaceInput>;
   /** categoryId -> signed net sum of the rows that converted, in `currency`. */
   spendingMap: Map<string, number>;
   /** destination accountId -> outgoing total of the rows that converted. */
@@ -257,17 +307,63 @@ export interface CategorySpending {
    * names, when `config.transfersInAsIncome` is on; `0` when it is off.
    */
   outsideTransferIncome: number;
+  /**
+   * The aggregate `outsideTransferIncome` reads, for a caller that folds it
+   * into a figure of its own rather than adding its four-place reading
+   * (`docs/specs/report-rounding-and-aggregation.md` rule 2).
+   */
+  outsideTransferIncomeAggregate: FxAggregate;
   /** `false` when a row of `outsideTransferIncome` had no rate. */
   outsideTransferIncomeComplete: boolean;
   /** `"JPY->CAD"` for each pair with no admissible rate, sorted. */
   missingRatePairs: string[];
+  /**
+   * The pairs behind each incomplete key, so a line names only its own:
+   * categoryId, destination accountId and source accountId respectively, and
+   * the outside transfers in as a list (`missingRatePairs` is their union).
+   */
+  categoryMissingPairs: Map<string, string[]>;
+  transferMissingPairs: Map<string, string[]>;
+  transferIncomeMissingPairs: Map<string, string[]>;
+  outsideMissingPairs: string[];
+  /**
+   * destination accountId -> the provisional transfer legs (an imported
+   * estimate, `amount_is_provisional`) inside its `transferSpendingMap`
+   * figure; absent when there are none. Only rows that converted count
+   * (design section 8 of `docs/specs/provisional-amounts.md`).
+   */
+  transferProvisionalCounts: Map<string, number>;
+  /** source accountId -> the same, inside its `transferIncomeMap` figure. */
+  transferIncomeProvisionalCounts: Map<string, number>;
+  /** The same, inside `outsideTransferIncome`. */
+  outsideTransferIncomeProvisionalCount: number;
+  /**
+   * categoryId -> the same, inside its `spendingMap` figure: the transfer legs
+   * a line on a Transfer category takes off the per-account lines (the overlap
+   * rule, docs/specs/transfer-categories.md section 6.3), so an estimate the
+   * rule moves is still disclosed. Absent for every other category.
+   */
+  categoryProvisionalCounts: Map<string, number>;
+  /**
+   * The distinct provisional legs in any transfer figure above, once each
+   * however many figures hold it.
+   */
+  provisionalCount: number;
+  /** The same converted legs, for reports that also count them in another figure. */
+  provisionalRowIds?: ReadonlySet<string>;
 }
 
 interface SpendingRow {
+  purchases?: string;
   key: string;
   currencyCode: string;
   txDate: string;
   total: string | null;
+  /**
+   * The group's provisional legs by id (transfer reads only). A split's
+   * transfer line is never provisional, so its reads name none.
+   */
+  provisionalIds?: string[] | null;
   /** The row's own rate columns (`splitByRateBasis`). */
   fx_original_currency?: string | null;
   fx_exchange_rate?: string | null;
@@ -309,6 +405,7 @@ export async function queryCategorySpending(
   periodStart: string,
   periodEnd: string,
   budgetId?: string,
+  paceThrough?: string,
 ): Promise<CategorySpending> {
   const { currency, buckets } = await queryCategorySpendingBuckets(
     transactionsRepository,
@@ -319,6 +416,7 @@ export async function queryCategorySpending(
     periodEnd,
     () => "",
     budgetId,
+    paceThrough,
   );
   return buckets.get("") ?? emptyCategorySpending(currency);
 }
@@ -337,10 +435,30 @@ export function emptyCategorySpending(currency: string): CategorySpending & {
     transferIncomeMap: new Map(),
     incompleteTransferIncomeAccountIds: new Set(),
     outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
     outsideTransferIncomeComplete: true,
     missingRatePairs: [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
+
+/**
+ * The provisional legs of a transfer read's group, by id
+ * (`amount_is_provisional`, design section 6, P5 of
+ * `docs/specs/provisional-amounts.md`): a group of whole legs names
+ * each estimate in it, and a split's transfer line, never provisional, names
+ * none. `NULL` when the group holds no estimate.
+ */
+const PROVISIONAL_IDS_SQL =
+  "ARRAY_AGG(DISTINCT t.id::text) FILTER (WHERE t.amount_is_provisional = true)";
 
 /**
  * `queryCategorySpending` over one range, with the figures kept apart per
@@ -362,6 +480,7 @@ export async function queryCategorySpendingBuckets(
   periodEnd: string,
   bucketOf: (txDate: string) => string,
   budgetId: string | undefined = budgetCategories[0]?.budgetId,
+  paceThrough?: string,
 ): Promise<{ currency: string; buckets: Map<string, CategorySpending> }> {
   const buckets = new Map<string, CategorySpending>();
 
@@ -376,13 +495,19 @@ export async function queryCategorySpendingBuckets(
     currency_code: string;
     config: unknown;
     transfer_account_ids?: string[] | null;
+    transfer_category_ids?: string[] | null;
   }> = await manager.query(
     `SELECT b.currency_code, b.config,
             ARRAY(
               SELECT bc.transfer_account_id::text FROM budget_categories bc
               WHERE bc.budget_id = b.id AND bc.is_transfer = true
                 AND bc.transfer_account_id IS NOT NULL
-            ) AS transfer_account_ids
+            ) AS transfer_account_ids,
+            ARRAY(
+              SELECT DISTINCT bc.category_id::text FROM budget_categories bc
+                JOIN categories c ON c.id = bc.category_id
+              WHERE bc.budget_id = b.id AND ${categoryTypeIs("c", "transfer")}
+            ) AS transfer_category_ids
        FROM budgets b WHERE b.id = $1`,
     [budgetId],
   );
@@ -413,6 +538,28 @@ export async function queryCategorySpendingBuckets(
       : [],
   );
 
+  // The overlap rule (docs/specs/transfer-categories.md section 6.3): a
+  // transfer leg holding a Transfer category that has its own line here is
+  // counted on that line, and left out of every per-account transfer line and
+  // of the toggle. The leg's own category decides: a whole leg's
+  // `t.category_id`, a split line's `s.category_id`. A line on an Income or
+  // Expense category takes nothing away from them (section 5).
+  // Read off the budget's own lines, as the toggle's named accounts are, so a
+  // caller passing a subset of lines cannot widen a per-account figure.
+  const lineTransferCategoryIds: string[] = (
+    budgetRows[0]?.transfer_category_ids ?? []
+  ).filter((id): id is string => typeof id === "string");
+  const leaveLinedTransferCategories = <T extends ObjectLiteral>(
+    qb: SelectQueryBuilder<T>,
+    column: string,
+  ): SelectQueryBuilder<T> =>
+    lineTransferCategoryIds.length === 0
+      ? qb
+      : qb.andWhere(
+          `(${column} IS NULL OR ${column} NOT IN (:...lineTransferCategoryIds))`,
+          { lineTransferCategoryIds },
+        );
+
   // Every query groups by currency and transaction date as well as by key, so
   // each group is one currency on one day and converts at one rate.
   const dateExpr = "TO_CHAR(t.transaction_date, 'YYYY-MM-DD')";
@@ -420,7 +567,15 @@ export async function queryCategorySpendingBuckets(
   const transferRows: SpendingRow[] = [];
   const incomeTransferRows: SpendingRow[] = [];
 
-  if (categoryIds.length > 0) {
+  // A Transfer category's legs convert at the rate their two posted amounts
+  // imply, as they did on the per-account line the overlap rule took them
+  // from (INV-FX-002); every other category reads as it always has.
+  const transferTyped = new Set(lineTransferCategoryIds);
+  const readCategoryRows = async (
+    ids: string[],
+    transferBasis: boolean,
+  ): Promise<void> => {
+    if (ids.length === 0) return;
     const directQb = transactionsRepository
       .createQueryBuilder("t")
       .select("t.category_id", "key")
@@ -428,18 +583,34 @@ export async function queryCategorySpendingBuckets(
       .addSelect(dateExpr, "txDate")
       .addSelect("COALESCE(SUM(t.amount), 0)", "total")
       .where("t.user_id = :userId", { userId })
-      .andWhere("t.category_id IN (:...categoryIds)", { categoryIds })
+      .andWhere("t.category_id IN (:...categoryIds)", { categoryIds: ids })
       .andWhere("t.transaction_date >= :periodStart", { periodStart })
       .andWhere("t.transaction_date <= :periodEnd", { periodEnd })
       .andWhere("t.status != :void", { void: "VOID" })
       .andWhere("t.is_split = false");
+    if (paceThrough)
+      directQb.addSelect("SUM(-LEAST(t.amount, 0))", "purchases");
+    // The estimates among the transfer legs a Transfer category's line takes
+    // over. A leg holding an Income or Expense category is not tracked on its
+    // category line, as before.
+    if (transferBasis)
+      directQb.addSelect(
+        "ARRAY_AGG(DISTINCT t.id::text) FILTER (WHERE t.amount_is_provisional = true AND t.is_transfer = true)",
+        "provisionalIds",
+      );
     excludeBudgetAccounts(directQb, excludedAccountIds)
       .groupBy("t.category_id")
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
-    splitByRateBasis(directQb, OWN_RATE_COLUMNS, currency, { byDay: false });
-    const directRows = await directQb.getRawMany();
-    categoryRows.push(...directRows);
+    splitByRateBasis(
+      directQb,
+      transferBasis
+        ? { ...OWN_RATE_COLUMNS, transferLegs: { transactionAlias: "t" } }
+        : OWN_RATE_COLUMNS,
+      currency,
+      { byDay: false },
+    );
+    categoryRows.push(...(await directQb.getRawMany()));
 
     const splitQb = splitsRepository
       .createQueryBuilder("s")
@@ -449,18 +620,37 @@ export async function queryCategorySpendingBuckets(
       .addSelect(dateExpr, "txDate")
       .addSelect("COALESCE(SUM(s.amount), 0)", "total")
       .where("t.user_id = :userId", { userId })
-      .andWhere("s.category_id IN (:...categoryIds)", { categoryIds })
+      .andWhere("s.category_id IN (:...categoryIds)", { categoryIds: ids })
       .andWhere("t.transaction_date >= :periodStart", { periodStart })
       .andWhere("t.transaction_date <= :periodEnd", { periodEnd })
       .andWhere("t.status != :void", { void: "VOID" });
+    if (paceThrough) splitQb.addSelect("SUM(-LEAST(s.amount, 0))", "purchases");
     excludeBudgetAccounts(splitQb, excludedAccountIds)
       .groupBy("s.category_id")
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
-    splitByRateBasis(splitQb, OWN_RATE_COLUMNS, currency, { byDay: false });
-    const splitRows = await splitQb.getRawMany();
-    categoryRows.push(...splitRows);
-  }
+    splitByRateBasis(
+      splitQb,
+      transferBasis
+        ? {
+            ...OWN_RATE_COLUMNS,
+            transferLegs: { transactionAlias: "t", splitAlias: "s" },
+          }
+        : OWN_RATE_COLUMNS,
+      currency,
+      { byDay: false },
+    );
+    categoryRows.push(...(await splitQb.getRawMany()));
+  };
+  // In turn, not together: one transaction, one connection.
+  await readCategoryRows(
+    categoryIds.filter((id) => !transferTyped.has(id)),
+    false,
+  );
+  await readCategoryRows(
+    categoryIds.filter((id) => transferTyped.has(id)),
+    true,
+  );
 
   if (transferBudgetCategories.length > 0) {
     const window: OutgoingTransferWindow = {
@@ -473,11 +663,15 @@ export async function queryCategorySpendingBuckets(
       excludedAccountIds,
     };
 
-    const parentQb = outgoingParentTransfers(transactionsRepository, window)
+    const parentQb = leaveLinedTransferCategories(
+      outgoingParentTransfers(transactionsRepository, window),
+      "t.category_id",
+    )
       .select(PARENT_TRANSFER_DESTINATION, "key")
       .addSelect("t.currency_code", "currencyCode")
       .addSelect(dateExpr, "txDate")
       .addSelect(`COALESCE(ABS(SUM(${PARENT_TRANSFER_AMOUNT})), 0)`, "total")
+      .addSelect(PROVISIONAL_IDS_SQL, "provisionalIds")
       .groupBy(PARENT_TRANSFER_DESTINATION)
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
@@ -490,11 +684,15 @@ export async function queryCategorySpendingBuckets(
       { byDay: false },
     );
     transferRows.push(...(await parentQb.getRawMany()));
-    const splitTransferQb = outgoingSplitTransfers(splitsRepository, window)
+    const splitTransferQb = leaveLinedTransferCategories(
+      outgoingSplitTransfers(splitsRepository, window),
+      "s.category_id",
+    )
       .select(SPLIT_TRANSFER_DESTINATION, "key")
       .addSelect("t.currency_code", "currencyCode")
       .addSelect(dateExpr, "txDate")
       .addSelect(`COALESCE(ABS(SUM(${SPLIT_TRANSFER_AMOUNT})), 0)`, "total")
+      .addSelect(PROVISIONAL_IDS_SQL, "provisionalIds")
       .groupBy(SPLIT_TRANSFER_DESTINATION)
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
@@ -520,11 +718,15 @@ export async function queryCategorySpendingBuckets(
       excludedAccountIds,
     };
     // Signed sums: the net change of each source (spec section 2).
-    const parentQb = incomingParentTransfers(transactionsRepository, window)
+    const parentQb = leaveLinedTransferCategories(
+      incomingParentTransfers(transactionsRepository, window),
+      "t.category_id",
+    )
       .select(PARENT_TRANSFER_SOURCE, "key")
       .addSelect("t.currency_code", "currencyCode")
       .addSelect(dateExpr, "txDate")
       .addSelect(`COALESCE(SUM(${PARENT_TRANSFER_AMOUNT}), 0)`, "total")
+      .addSelect(PROVISIONAL_IDS_SQL, "provisionalIds")
       .groupBy(PARENT_TRANSFER_SOURCE)
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
@@ -535,11 +737,15 @@ export async function queryCategorySpendingBuckets(
       { byDay: false },
     );
     incomeTransferRows.push(...(await parentQb.getRawMany()));
-    const splitQb = incomingSplitTransfers(splitsRepository, window)
+    const splitQb = leaveLinedTransferCategories(
+      incomingSplitTransfers(splitsRepository, window),
+      "s.category_id",
+    )
       .select(SPLIT_TRANSFER_SOURCE, "key")
       .addSelect("t.currency_code", "currencyCode")
       .addSelect(dateExpr, "txDate")
       .addSelect(`COALESCE(SUM(${SPLIT_TRANSFER_AMOUNT}), 0)`, "total")
+      .addSelect(PROVISIONAL_IDS_SQL, "provisionalIds")
       .groupBy(SPLIT_TRANSFER_SOURCE)
       .addGroupBy("t.currency_code")
       .addGroupBy("t.transaction_date");
@@ -576,9 +782,21 @@ export async function queryCategorySpendingBuckets(
 
   const fold = (
     rows: SpendingRow[],
-  ): { totals: Map<string, FxAggregate>; pairs: Set<string> } => {
+  ): {
+    totals: Map<string, FxAggregate>;
+    pairs: Set<string>;
+    /** Per key, the provisional legs of its groups that converted. */
+    provisional: Map<string, Set<string>>;
+  } => {
     const totals = new Map<string, FxAggregate>();
     const pairs = new Set<string>();
+    const provisional = new Map<string, Set<string>>();
+    const noteProvisional = (row: SpendingRow) => {
+      if (!row.provisionalIds || row.provisionalIds.length === 0) return;
+      const ids = provisional.get(row.key) ?? new Set<string>();
+      for (const id of row.provisionalIds) ids.add(id);
+      provisional.set(row.key, ids);
+    };
     for (const row of rows) {
       let agg = totals.get(row.key);
       if (!agg) {
@@ -590,6 +808,7 @@ export async function queryCategorySpendingBuckets(
       // that nets to nothing moves the category by nothing.
       if (row.currencyCode === currency || amount === 0) {
         agg.addConverted(amount);
+        noteProvisional(row);
         continue;
       }
       // Its own settled rate where it reaches the budget's currency
@@ -601,11 +820,14 @@ export async function queryCategorySpendingBuckets(
         rateIndex,
       );
       agg.add(converted, row.currencyCode, currency);
+      // A group left out for want of a rate is in no figure, so its
+      // estimates are counted nowhere (design section 8).
+      if (converted !== null) noteProvisional(row);
     }
     for (const agg of totals.values()) {
       for (const pair of agg.missingPairs) pairs.add(pair);
     }
-    return { totals, pairs };
+    return { totals, pairs, provisional };
   };
 
   // One pass per row set, so the work is O(rows), not O(buckets x rows).
@@ -642,24 +864,57 @@ export async function queryCategorySpendingBuckets(
     const categories = fold(categoryByBucket.get(bucket) ?? []);
     for (const [key, agg] of categories.totals) {
       spending.spendingMap.set(key, agg.knownSubtotal);
-      if (!agg.isComplete) spending.incompleteCategoryIds.add(key);
+      if (!agg.isComplete) {
+        spending.incompleteCategoryIds.add(key);
+        spending.categoryMissingPairs.set(key, agg.missingPairs);
+      }
     }
     const transfers = fold(transferByBucket.get(bucket) ?? []);
     for (const [key, agg] of transfers.totals) {
       spending.transferSpendingMap.set(key, agg.knownSubtotal);
-      if (!agg.isComplete) spending.incompleteTransferAccountIds.add(key);
+      if (!agg.isComplete) {
+        spending.incompleteTransferAccountIds.add(key);
+        spending.transferMissingPairs.set(key, agg.missingPairs);
+      }
     }
     const lineIncome = fold(lineIncomeByBucket.get(bucket) ?? []);
     for (const [key, agg] of lineIncome.totals) {
       spending.transferIncomeMap.set(key, agg.knownSubtotal);
-      if (!agg.isComplete) spending.incompleteTransferIncomeAccountIds.add(key);
+      if (!agg.isComplete) {
+        spending.incompleteTransferIncomeAccountIds.add(key);
+        spending.transferIncomeMissingPairs.set(key, agg.missingPairs);
+      }
     }
     const outsideIncome = fold(outsideIncomeByBucket.get(bucket) ?? []);
     const outsideAgg = outsideIncome.totals.get("");
     if (outsideAgg) {
       spending.outsideTransferIncome = outsideAgg.knownSubtotal;
+      spending.outsideTransferIncomeAggregate = outsideAgg;
       spending.outsideTransferIncomeComplete = outsideAgg.isComplete;
+      spending.outsideMissingPairs = outsideAgg.missingPairs;
     }
+    // An outgoing line and an income line naming one account can both read
+    // the same leg, so the whole count is over distinct ids.
+    const provisionalIds = new Set<string>();
+    for (const [key, ids] of categories.provisional) {
+      spending.categoryProvisionalCounts.set(key, ids.size);
+      for (const id of ids) provisionalIds.add(id);
+    }
+    for (const [key, ids] of transfers.provisional) {
+      spending.transferProvisionalCounts.set(key, ids.size);
+      for (const id of ids) provisionalIds.add(id);
+    }
+    for (const [key, ids] of lineIncome.provisional) {
+      spending.transferIncomeProvisionalCounts.set(key, ids.size);
+      for (const id of ids) provisionalIds.add(id);
+    }
+    const outsideIds = outsideIncome.provisional.get("");
+    if (outsideIds) {
+      spending.outsideTransferIncomeProvisionalCount = outsideIds.size;
+      for (const id of outsideIds) provisionalIds.add(id);
+    }
+    spending.provisionalCount = provisionalIds.size;
+    spending.provisionalRowIds = provisionalIds;
     spending.missingRatePairs = [
       ...new Set([
         ...categories.pairs,
@@ -668,6 +923,38 @@ export async function queryCategorySpendingBuckets(
         ...outsideIncome.pairs,
       ]),
     ].sort();
+    if (paceThrough) {
+      const elapsedRows = (categoryByBucket.get(bucket) ?? []).filter(
+        (row) => row.txDate <= paceThrough,
+      );
+      const net = fold(elapsedRows).totals;
+      const purchases = fold(
+        elapsedRows.map((row) => ({ ...row, total: row.purchases! })),
+      ).totals;
+      const outgoing = fold(
+        (transferByBucket.get(bucket) ?? []).filter(
+          (row) => row.txDate <= paceThrough,
+        ),
+      ).totals;
+      const byLine = new Map<string, BudgetPaceInput>();
+      for (const line of budgetCategories) {
+        if (line.isIncome) continue;
+        if (isTransferLine(line) && line.transferAccountId) {
+          const amount =
+            outgoing.get(line.transferAccountId) ?? new FxAggregate();
+          byLine.set(line.id, { purchases: amount, spent: amount });
+        } else if (line.categoryId) {
+          const spent = new FxAggregate();
+          const ledger = net.get(line.categoryId);
+          if (ledger) spent.mergeNegated(ledger);
+          byLine.set(line.id, {
+            spent,
+            purchases: purchases.get(line.categoryId) ?? new FxAggregate(),
+          });
+        }
+      }
+      spending.paceByLine = byLine;
+    }
     buckets.set(bucket, spending);
   }
 
@@ -675,8 +962,8 @@ export async function queryCategorySpendingBuckets(
 }
 
 /**
- * A budget's actual income from its spending maps: the signed net of its
- * income lines, converted into the budget's currency by `queryCategorySpending`
+ * Funding for income-linked budget allocations: the signed net of income
+ * lines, converted into the budget's currency by `queryCategorySpending`
  * and clamped at zero as a whole, so a deduction in one income category nets
  * against another's pay. Each category counts once however many lines name
  * it. The figure is the KNOWN converted part (`incompleteCategoryIds` names an
@@ -717,12 +1004,25 @@ export function resolveBudgetIncome(
 
 /**
  * The income `config.transfersInAsIncome` adds, as a line reads it: the net
- * change clamped at zero, like an income line's actual (issue #2141).
+ * change clamped at zero, like a transfer income line (issue #2141).
  */
 export function resolveOutsideTransferIncome(
   spending: Pick<CategorySpending, "outsideTransferIncome">,
 ): number {
   return Math.max(spending.outsideTransferIncome, 0);
+}
+
+/**
+ * {@link resolveOutsideTransferIncome} as an aggregate, for a caller that folds
+ * it into a total of its own: a copy of the toggle's net when its sign is
+ * positive, an empty aggregate otherwise. The direction is read before
+ * rounding (rule 5).
+ */
+export function resolveOutsideTransferIncomeAggregate(
+  spending: Pick<CategorySpending, "outsideTransferIncomeAggregate">,
+): FxAggregate {
+  const net = spending.outsideTransferIncomeAggregate;
+  return net.sign > 0 ? FxAggregate.sum([net]) : new FxAggregate();
 }
 
 /**
@@ -756,18 +1056,19 @@ export function resolveCategoryName(bc: BudgetCategory): string {
     : "Uncategorized";
 }
 
+/** Signed spending in an ordinary expense category, including a net refund. */
+export function categoryExpenseActual(
+  spendingMap: ReadonlyMap<string, number>,
+  categoryId: string,
+): number {
+  const net = spendingMap.get(categoryId) ?? 0;
+  return net === 0 ? 0 : -net;
+}
+
 /**
- * Resolves the actual spent/earned amount for a budget category from the
- * spending maps.  The maps now contain signed net sums (expenses negative,
- * income positive).  We convert to a non-negative "spent" / "earned" value:
- *   - Expense categories: negate the sum so spending is positive, clamp to 0
- *     when refunds exceed spending.
- *   - Income categories: keep the positive sum, clamp to 0 when deductions
- *     exceed income.
- *   - Transfers: already filtered to outgoing (amount < 0), returned as a
- *     positive value by the query.
- *   - Transfer income lines: the signed net in from the source, clamped to 0
- *     when more went back to it than came out (issue #2141).
+ * Ordinary expense lines report the negative of their signed ledger sum;
+ * ordinary income lines report the signed sum itself. Transfer funding has
+ * its own direction and availability rules (issue #2141).
  *
  * The figure is the KNOWN converted part: a row with no exchange rate is not in
  * it. A caller that can show "unknown" uses `resolveCategorySpentOrNull`.
@@ -787,14 +1088,46 @@ export function resolveCategorySpent(
   if (bc.isTransfer && bc.transferAccountId) {
     return transferSpendingMap.get(bc.transferAccountId) || 0;
   }
-  const raw = bc.categoryId ? spendingMap.get(bc.categoryId) || 0 : 0;
-  return bc.isIncome ? Math.max(raw, 0) : Math.max(-raw, 0);
+  if (!bc.categoryId) return 0;
+  return bc.isIncome
+    ? (spendingMap.get(bc.categoryId) ?? 0)
+    : categoryExpenseActual(spendingMap, bc.categoryId);
+}
+
+/**
+ * The provisional transfer legs inside the figure `resolveCategorySpent`
+ * reads for `bc`: a transfer line's own count; for a line on a Transfer
+ * category, the legs it took over (the overlap rule); 0 for every other
+ * category line.
+ */
+export function resolveCategoryProvisionalCount(
+  bc: BudgetCategory,
+  spending: Pick<
+    CategorySpending,
+    "transferProvisionalCounts" | "transferIncomeProvisionalCounts"
+  > &
+    Partial<Pick<CategorySpending, "categoryProvisionalCounts">>,
+): number {
+  if (isTransferIncomeLine(bc)) {
+    return (
+      spending.transferIncomeProvisionalCounts.get(
+        bc.transferAccountId as string,
+      ) ?? 0
+    );
+  }
+  if (bc.isTransfer && bc.transferAccountId) {
+    return spending.transferProvisionalCounts.get(bc.transferAccountId) ?? 0;
+  }
+  if (bc.categoryId) {
+    return spending.categoryProvisionalCounts?.get(bc.categoryId) ?? 0;
+  }
+  return 0;
 }
 
 /**
  * `resolveCategorySpent` for a caller that can show "unknown": `null` when a
  * row of this line had no rate to the budget currency (a partial sum is not the
- * line's spent), otherwise the same clamped value.
+ * line's spent), otherwise the same actual.
  */
 export function resolveCategorySpentOrNull(
   bc: BudgetCategory,
@@ -815,4 +1148,68 @@ export function resolveCategorySpentOrNull(
     spending.transferSpendingMap,
     spending.transferIncomeMap,
   );
+}
+
+/**
+ * The pairs with no rate behind one line's own figure: empty while the line is
+ * complete. Keyed like `resolveCategorySpentOrNull`.
+ */
+export function resolveCategoryMissingPairs(
+  bc: BudgetCategory,
+  spending: Pick<
+    CategorySpending,
+    | "categoryMissingPairs"
+    | "transferMissingPairs"
+    | "transferIncomeMissingPairs"
+  >,
+): string[] {
+  if (isTransferIncomeLine(bc)) {
+    return (
+      spending.transferIncomeMissingPairs.get(bc.transferAccountId as string) ??
+      []
+    );
+  }
+  if (bc.isTransfer && bc.transferAccountId) {
+    return spending.transferMissingPairs.get(bc.transferAccountId) ?? [];
+  }
+  return bc.categoryId
+    ? (spending.categoryMissingPairs.get(bc.categoryId) ?? [])
+    : [];
+}
+
+/**
+ * Whether the income `resolveBudgetIncome` reads is complete and, when it is
+ * not, the pairs with no rate behind it. An income-linked budget derives its
+ * percentage lines from that income, so they are unknown while it is.
+ */
+export function resolveBudgetIncomeCompleteness(
+  budgetCategories: readonly BudgetCategory[],
+  spending: Pick<
+    CategorySpending,
+    | "incompleteCategoryIds"
+    | "incompleteTransferIncomeAccountIds"
+    | "categoryMissingPairs"
+    | "transferMissingPairs"
+    | "transferIncomeMissingPairs"
+    | "outsideMissingPairs"
+    | "outsideTransferIncomeComplete"
+  >,
+): { complete: boolean; missingRatePairs: string[] } {
+  let complete = spending.outsideTransferIncomeComplete;
+  const pairs = new Set<string>(spending.outsideMissingPairs);
+  for (const bc of budgetCategories) {
+    if (!bc.isIncome || (bc.isTransfer && !isTransferIncomeLine(bc))) continue;
+    const incomplete = isTransferIncomeLine(bc)
+      ? spending.incompleteTransferIncomeAccountIds.has(
+          bc.transferAccountId as string,
+        )
+      : bc.categoryId !== null &&
+        spending.incompleteCategoryIds.has(bc.categoryId);
+    if (!incomplete) continue;
+    complete = false;
+    for (const pair of resolveCategoryMissingPairs(bc, spending)) {
+      pairs.add(pair);
+    }
+  }
+  return { complete, missingRatePairs: [...pairs].sort() };
 }

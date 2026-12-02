@@ -180,7 +180,8 @@
       "saved": "Préférences enregistrées",
       "saveFailed": "Échec de l'enregistrement des préférences",
       "themeSaveFailed": "Échec de l'enregistrement du thème",
-      "colorThemeSaveFailed": "Échec de l'enregistrement du thème de couleur"
+      "colorThemeSaveFailed": "Échec de l'enregistrement du thème de couleur",
+      "uiStyleSaveFailed": "Échec de l'enregistrement du style d'interface"
     },
     "browserLocale": "Utiliser les paramètres régionaux du navigateur (détection automatique)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Clair",
       "dark": "Sombre"
     },
+    "uiStyleLabel": "Style d'interface",
+    "uiStyleHint": "Modifie la typographie, les formes et le style des tableaux. Compatible avec tous les thèmes de couleur.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standard",
+        "description": "L'apparence habituelle de Monize."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Inspiré des livres comptables : titres à empattements, tableaux lignés, coins carrés."
+      },
+      "pebble": {
+        "name": "Galet",
+        "description": "Typographie en gras, blocs de couleur arrondis et contrôles en forme de pilule."
+      }
+    },
     "colorThemeLabel": "Thème de couleur",
     "colorThemeHint": "Les aperçus utilisent votre mode clair ou sombre actuel.",
+    "colorThemeStyleHint": "Affichage des thèmes de couleur conçus pour le style {style}.",
     "colorThemeOptions": {
       "default": "Défaut",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Registre",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Contraste élevé",
       "colorblind": "Adapté aux daltoniens"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Choisissez jusqu’à trois onglets pour la barre en bas du téléphone ou de la tablette. Le bouton d’ajout et Plus sont toujours présents.",
       "slotLabel": "Onglet {number}",
-      "none": "Aucun"
+      "none": "Aucun",
+      "addOpensLabel": "Le bouton + ouvre",
+      "addOpensOptions": {
+        "quickAdd": "Ajout rapide",
+        "fullForm": "Formulaire de nouvelle transaction"
+      },
+      "addOpensHelp": "S’applique là où le bouton + commence une nouvelle transaction : sur la page Transactions et sur une page qui n’a rien à ajouter de son côté. L’ajout rapide comporte un bouton Formulaire complet pour le reste."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Rapports personnalisés, étiquettes et correspondances d'importation",
         "actionHistory": "Historique des actions (annuler/rétablir)",
         "rules": "Toutes les règles de transaction",
-        "institutions": "Institutions financières"
+        "institutions": "Institutions financières",
+        "deletedTransactions": "L'historique des transactions supprimées"
       },
       "optionalHeading": "Supprimer également en option :",
       "accountsOption": "Comptes",
+      "accountsOptionDetail": "Supprime aussi les rapports d'investissement et les scénarios Monte Carlo qui nomment un compte.",
       "categoriesOption": "Catégories",
       "payeesOption": "Bénéficiaires",
       "currencyPreferencesOption": "Préférences de devise",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Jamais"
+    }
+  },
+  "connectedApps": {
+    "heading": "Applications connectées",
+    "description": "Applications auxquelles vous avez autorisé l'accès à votre compte Monize depuis son écran de consentement, comme les assistants IA connectés via MCP. Chaque ligne commence par la destination des autorisations de l'application, car le nom d'une application est celui qu'elle s'est choisi. Révoquez toute application que vous ne reconnaissez pas.",
+    "emptyTitle": "Aucune application connectée",
+    "emptyDescription": "Lorsque vous autorisez une application sur l'écran de consentement de Monize, elle apparaît ici.",
+    "loadError": "Impossible de charger les applications connectées, cette liste peut donc être incomplète.",
+    "retryButton": "Réessayer",
+    "callsItself": "Se nomme « {name} »",
+    "destinationUnknown": "Destination inconnue",
+    "registrationExpired": "Enregistrement expiré ; l'application s'enregistre à nouveau lorsqu'elle se reconnecte",
+    "scopes": {
+      "read": "Lecture",
+      "write": "Écriture"
+    },
+    "connectedOn": "Connectée le {date}",
+    "lastUsed": "Dernière utilisation {time}",
+    "notUsedYet": "Pas encore utilisée",
+    "expiresOn": "L'accès prend fin le {date}",
+    "separator": " · ",
+    "revokeButton": "Révoquer",
+    "revokeAriaLabel": "Révoquer {name}",
+    "revokeModal": {
+      "title": "Révoquer cette application ?",
+      "message": "« {name} » perd immédiatement l'accès à votre compte Monize. Pour l'utiliser à nouveau, reconnectez-la depuis l'application.",
+      "confirmLabel": "Révoquer",
+      "revoking": "Révocation..."
+    },
+    "toasts": {
+      "loadFailed": "Impossible de charger les applications connectées",
+      "revoked": "Application révoquée",
+      "revokeFailed": "Impossible de révoquer l'application"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Écritures personnelles des dépenses partagées",
         "sharedLedgerLinks": "Transactions personnelles liées",
         "budgetBuckets": "Enveloppes budgétaires",
-        "budgetPeriodBuckets": "Enveloppes de périodes budgétaires"
+        "budgetPeriodBuckets": "Enveloppes de périodes budgétaires",
+        "investmentTransactionCharges": "Frais et taxes d'investissement",
+        "deletedTransactions": "Transactions supprimées"
+      },
+      "delegationRowsLost": "Entrées d'accès partagé qui n'ont pas pu être restaurées : {count}. Ce sont des autorisations, ou des favoris ou exclusions du patrimoine net définis par un autre utilisateur sur l'un de vos comptes. Le compte n'est pas dans la sauvegarde, ou le partage a été supprimé. Partagez de nouveau le compte avec cet utilisateur.",
+      "delegationRowsKept": "Entrées d'accès partagé conservées : {count}. Les personnes avec qui vous partagez des comptes gardent leur accès, leurs favoris et leurs exclusions du patrimoine net sur les comptes restaurés.",
+      "severedReferences": "Certaines lignes pointaient vers des données absentes de la sauvegarde. Elles ont été restaurées sans ce lien :",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Virements vers ou depuis un autre utilisateur qui ont perdu leur transaction jumelle : {count}. Le côté de l'autre utilisateur n'est pas dans votre sauvegarde.",
+        "accounts_institution_id": "Comptes qui ont perdu leur établissement : {count}. La sauvegarde ne le contient pas. Choisissez de nouveau l'établissement sur le compte.",
+        "budget_categories_bucket_id": "Catégories de budget qui ont perdu leur regroupement : {count}. Elles comptent comme non affectées.",
+        "other": "Lignes qui ont perdu un lien ({name}) : {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Accès partagé",
     "emergencyAccess": "Accès d'urgence",
     "apiAccess": "Accès API",
+    "connectedApps": "Applications connectées",
     "aiSettings": "Paramètres IA",
     "emailReceipts": "Reçus par e-mail",
     "backupRestore": "Sauvegarde et restauration",

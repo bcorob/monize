@@ -119,6 +119,10 @@ Four cards at the top provide an at-a-glance overview:
 | **Remaining** | Budget remaining, with the number of days left in the period (or **Period ended**) |
 | **Savings** | Income received so far minus spending, marked **On track** or **Over budget** |
 
+Purchases add to **Spent** and refunds in the same expense category reduce it. For a budget of 100, a purchase of 100 and a refund of 150 show **Spent −50** and **Remaining 150**. An ordinary income line likewise shows negative income if reversals exceed receipts. Open periods use these signed figures, and closing a period records them. Previously closed periods keep their saved figures.
+
+If a transaction is in a currency with no exchange rate to the budget currency, Monize cannot work out the figures that depend on it. **Spent**, **Remaining**, **Savings**, the percentage, the health score, the safe daily spend and the category lines that include it show an unknown marker instead of a number. Point at the marker to see the missing currency pair. The dashboard widget lists those categories apart and does not rank them. On an income-linked budget the same applies when the income has no rate: **Total Budget** and the percentage lines are unknown, because they are a share of that income. Add the rate on the Currencies page to see the figures again.
+
 ### Health Score
 
 A circular gauge from 0 to 100 summarizing how well you are sticking to your budget.
@@ -142,14 +146,14 @@ The [Budget Health Score report](#budget-reports) gives a more detailed version 
 
 Shows your spending pace and whether you will finish the period within budget:
 
-- **Daily burn rate** -- How much you are spending per day
+- **Daily burn rate** -- Purchases divided by elapsed days. Refunds do not reduce the purchase pace.
 - **Safe to spend** -- How much you can spend per day and stay on track
-- **Projected month-end** -- Where you will land at the current pace
+- **Projected month-end** -- Net spending so far, plus expected purchases over the remaining days. If you buy 50 and receive a refund of 300 in the first five days of a 30-day month, the purchase pace is 10 per day. The remaining 25 days add 250, giving projected net spending of zero. Projected-overspend alerts use the same calculation for each category.
 - **Pace status** -- **Under budget pace** (green), **On track** (yellow), or **Over budget pace** (red)
 - **Budget total**, **Bills coming** and **Truly available** -- your budget less the scheduled bills still to come this period
 - A progress bar showing **Day X of Y** and the days remaining
 
-Because the widget factors in upcoming bills from your scheduled transactions, "safe to spend" reflects your truly available discretionary budget.
+Because the widget factors in upcoming bills from your scheduled transactions, "safe to spend" reflects your truly available discretionary budget. A scheduled transfer between your own accounts counts as a bill only where a budget line takes it, and bills from accounts the budget excludes are left out (see **Upcoming Bills** below).
 
 ![The health score gauge and the spending velocity widget](images/budget-health-velocity.png)
 
@@ -165,6 +169,8 @@ Each row shows:
 - **Amount spent** of the **budgeted amount**, and the percentage used
 - **Pace status** -- **Under pace**, **On pace**, or **Over pace** compared with how far through the period you are
 - **Amount left**, or how much you are **over**
+
+If refunds exceed purchases in the period, net spending and the percentage used can be negative. For a budget of 100 and net spending of −50, the progress bar is empty and the amount left is 150. Above 100% the bar stays full while the figure shows the actual percentage.
 
 Use the **Sort** dropdown to sort by **% Used** (the default), **Spent**, **Remaining**, or **Name**, and the arrow beside it to reverse the order. On mobile, the sort controls stack below the heading.
 
@@ -204,7 +210,7 @@ If none of these is known, the card shows **Unknown** and **No income found**, a
 
 **What each bucket shows.** Its target, **Carried in** (when not zero), **Spent**, and **Available**: the allocation plus what was carried in, less what was spent. A bucket that has gone past that shows **Overspent**.
 
-**Carry-over.** Turn on **Carry Over What Is Left** for a bucket and, when a period closes, what is left in it is added to the next period. An optional **Carry Cap (optional)** limits how much can be carried; a cap needs carry-over turned on. An overspent bucket carries nothing, not a debt. With carry-over off, the bucket starts each period fresh.
+**Carry-over.** Turn on **Carry Over Balance** to carry a bucket’s closing balance into the next period. A surplus adds to the next allocation. A shortfall reduces it, even if the bucket starts the period below zero. **Carry Cap (optional)** limits how much surplus can carry over. With carry-over off, the bucket starts each period fresh.
 
 A bucket's carry-over and a category's [rollover](#rollover-rules) are independent. A bucket's balance comes from its allocation and its categories' spending only; a category's own rollover does not enter it. To build balances at the bucket level, leave the categories' rollover on **None**.
 
@@ -220,6 +226,8 @@ Integrates with your scheduled transactions to show:
 - **Bills coming due** this period with dates and amounts
 - **Total upcoming** -- the sum of those bills
 - **Truly available** -- remaining budget minus upcoming bills
+
+Each row shows the whole amount that is due. The totals count only what posting the bill would add to your spending, the same rule the budget's actuals use. A scheduled transfer counts only where a budget line takes it: a transfer line for the account it pays, or a line for its category when the money leaves the accounts the budget tracks. Any other transfer, such as a payment to a credit card or a move between your own accounts, is left out because it is not spending. The same holds for a transfer line inside a split, such as the principal of a loan payment. Bills that leave an account the budget excludes are left out too. The Bills page and the calendar still list every transfer as an amount due.
 
 This prevents a false sense of security when you have budget left but bills still to pay. When nothing is due, the card says "No bills due this period."
 
@@ -252,7 +260,7 @@ Monize supports five budget strategies, each suited to a different financial sty
 | Strategy | Description |
 |----------|-------------|
 | **Fixed** | Set fixed amounts per category. Simple and predictable. Unused budget resets at the end of each period. |
-| **Rollover** | Unused budget carries forward to the next period based on per-category rollover rules. Good for saving toward irregular expenses. |
+| **Rollover** | An expense category can carry its surplus or shortfall into the next period. Good for saving toward irregular expenses. |
 | **Zero-Based** | Every dollar of income is assigned a purpose: income minus all budgeted amounts should equal zero. The dashboard shows how much is still unassigned. |
 | **50/30/20** | Categories are grouped as Needs (50%), Wants (30%), or Savings (20%) of your income. The wizard and dashboard compare each group with its target. |
 | **Bucket** | Income is split into a few named buckets, each with a target that is a share of income or a fixed amount. Every category belongs to one bucket, so you watch the bucket instead of each category, and a bucket can carry what is left into the next period. See [Buckets](#buckets). |
@@ -268,13 +276,13 @@ Each category can have its own rollover setting:
 | Rollover Type | Description |
 |---------------|-------------|
 | **None** | The budget resets each period -- no carry-forward |
-| **Monthly** | Unused budget rolls forward into the next period |
-| **Quarterly** | Unused budget rolls forward, intended for quarterly saving |
-| **Annual** | Unused budget rolls forward, intended for saving across the year |
+| **Monthly** | The closing balance rolls into the next period |
+| **Quarterly** | The closing balance rolls forward for quarterly saving |
+| **Annual** | The closing balance rolls forward for saving across the year |
 
-Whichever rolling type you choose, the unused amount carries into the next period when the current one closes. Overspending is not carried forward as a debt.
+When an expense category rolls over, its closing balance increases or reduces what you can spend next period. Refunds count in full in the month you receive them. For example, with 100 budgeted per month and no cap, buying a TV for 300 in January carries −200 into February. February starts at −100. A full refund of 300 brings the balance to 200, so March starts at 300.
 
-You can also set a **Rollover Cap** to limit how much accumulates. For example, a clothing category might roll over monthly with a $500 cap.
+You can also set a **Rollover Cap** to limit how much surplus accumulates. A shortfall carries forward in full. For example, a clothing category might roll over monthly with a $500 cap.
 
 **Common patterns:**
 - **Groceries** -- None (no point accumulating)
@@ -300,6 +308,14 @@ If you keep a reserve in one account and move a set amount out of it each month 
 - **Count transfers in from excluded accounts as income**, a single option in step 3 of the wizard (beside **Excluded Accounts**) and on the budget's edit page. Money moved from any account the budget excludes into the budget's accounts counts as income. The edit page shows this period's figure as **Transfers from accounts outside this budget**.
 
 Either way the figure is the net change: money moved in, less anything moved back to the same account in the period, and never below zero. A transfer between two accounts that are both in the budget, such as a credit card payment, is never income under the option. An account with its own transfer line is counted on that line, never twice, and an account can have only one transfer line in a budget: a savings line or an income line, not both. Voided transfers never count.
+
+### A budget line on a Transfer category
+
+A budget line can also name a [Transfer category](categories-and-payees.md#categories-on-transfers), as a planned outgoing amount (a savings or investment contribution) or as an income line. In step 2 of the wizard the **Transfer Categories** table lists them; on the edit page add the line as you would a category line. The line counts the transfers that hold that category in the budget's accounts, net of anything moved back, as a category line counts its rows. A transfer between two accounts of the budget nets to zero.
+
+**The category line wins.** A transfer holding a Transfer category that has a line in the budget is counted on that line and left out of any per-account transfer line and of **Count transfers in from excluded accounts as income**. A transfer whose Transfer category has no line in the budget is counted by the account lines exactly as an uncategorized one. A line on an Income or Expense category counts what it counted before.
+
+**Income is shown in three figures.** **Actual Income** is what your income categories received, **Transfer Funding** is money moved in from your own accounts (transfer income lines, income lines on a Transfer category and the excluded-accounts option), and **Total Budget Funding** is the two together. Transfer Funding funds the budget but is not income in your reports. A budget with no Transfer category line shows the same total as before; a period closed before the upgrade keeps its old figure under its old caption, because its split was not recorded.
 
 Transfer income counts everywhere the budget's income does: the savings figures, an income-linked budget's percentages, the **Income Shortfall** alert, the income a closed period records, and the savings-rate report.
 
@@ -390,7 +406,7 @@ Once a budget has more than one period, a **Period:** selector appears at the to
 - **Total Budgeted**, **Total Spent**, and whether you finished **Under Budget** or **Over Budget**, plus **Income**
 - A **Rollover Summary** of the amounts carried in and carried out
 - For a Bucket budget, a **Buckets** table listing each bucket's **Target**, **Allocated**, **Carried in**, **Spent** and **Carried out**
-- **Overall Budget Usage**
+- **Overall Budget Usage** shows the share spent when effective funding is positive. If funding is zero or negative, the period and category still show their monetary amounts and remaining balance.
 - The final actual amount for every category, under **Expense Categories** and **Income Categories**
 
 ---
@@ -402,14 +418,16 @@ Nine budget-specific reports are available in the **Budget** category of the [Re
 | Report | Description |
 |--------|-------------|
 | **Budget vs Actual** | Compare your budgeted amounts to actual spending over time across all categories |
-| **Budget Health Score** | Get a 0--100 health score for your budget with detailed per-category impact analysis |
+| **Budget Health Score** | Get a 0--100 health score for your budget with detailed per-category impact analysis, for the current month or any period you pick (the budget and spending of every month in it are added together and scored as one) |
 | **Seasonal Spending Patterns** | Discover seasonal trends and high-spending months across your budget categories |
-| **Budget Trend** | Line chart showing total budgeted vs total actual spending over 6--12 months to track improvement |
-| **Category Performance** | Table showing each category's budget performance over multiple months with trend indicators |
-| **Savings Rate** | Track your savings rate (income minus expenses divided by income) over time vs your target |
+| **Budget Trend** | Line chart showing total budgeted vs total actual spending over the period you pick, to track improvement |
+| **Category Performance** | Table showing each category's budget performance over multiple months. A rise from −20% to +10% is marked **Up**, and a fall from −20% to −40% is marked **Down** |
+| **Savings Rate** | Track your savings rate (income minus expenses divided by income) over time vs your target. Without an income category in the budget, income is every deposit of the month, each line of a split on its own, leaving out transfers, investment trades and entries in configured asset valuation categories |
 | **Health Score History** | Line chart of monthly budget health scores showing your financial trajectory over time |
 | **Flex Group Analysis** | Stacked bar chart for each flex group showing component categories with group limit reference |
 | **Seasonal Spending Map** | Heatmap grid showing 12 months across all categories to identify seasonal spending patterns |
+
+Budget Health Score, Budget Trend, Category Performance, Savings Rate and Health Score History share the period selector the other reports use (**MTD**, **1M**, **3M**, **YTD**, **1Y**, **2Y**, **5Y**, **All Time** and **Custom**), with arrows to step back through earlier periods. Budgets work in whole months, so **MTD** and **1M** both show the current month, the current **1Y** is the twelve months ending this one, and **All Time** starts at the budget's first month. When the period ends before the current month, Savings Rate shows the **Last Rate in Period** and Health Score History the **Last Score in Period** in place of the current figure. See [Date Range Selection](reports.md#date-range-selection).
 
 ![The Budget vs Actual report](images/report-budget-vs-actual.png)
 
@@ -451,4 +469,6 @@ Unticking **Active** stops the daily alert checks for the budget without deletin
 
 ## Deleting a Budget
 
-Click **Delete** on the budget dashboard and confirm. Deleting a budget removes all of its data, including its periods and alerts; your transactions and categories are not affected. This cannot be undone.
+Click **Delete** on the budget dashboard and confirm. Deleting a budget removes all of its data, including its periods and alerts; your transactions and categories are not affected.
+
+**Undo** brings the budget back with its category lines and buckets, but not its closed periods or alerts. **Redo** of the delete is refused if you added a period, or added or changed a line or bucket, after the restore. **Undo** of creating a budget is refused once the budget has periods, lines or buckets; delete the budget instead.

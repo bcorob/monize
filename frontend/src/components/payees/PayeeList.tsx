@@ -2,13 +2,16 @@
 
 import { useState, useMemo, useCallback, memo } from 'react';
 import { useTranslations } from 'next-intl';
+import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useRouter } from 'next/navigation';
 import { Payee } from '@/types/payee';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { payeesApi } from '@/lib/payees';
+import { payeesApi, payeeInUseHref } from '@/lib/payees';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
+import { Button } from '@/components/ui/Button';
 import toast from 'react-hot-toast';
 import { createLogger } from '@/lib/logger';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
 import { useTableDensity, type DensityLevel } from '@/hooks/useTableDensity';
 import { useDensityPreference } from '@/store/densityStore';
 import { HIGHLIGHT_FLASH, HIGHLIGHT_FLASH_CELL, useScrollIntoViewWhen } from '@/hooks/useHighlightTarget';
@@ -241,6 +244,7 @@ const PayeeRow = memo(function PayeeRow({
 }: PayeeRowProps) {
   const t = useTranslations('payees');
   const tc = useTranslations('common');
+  const { formatNumber } = useNumberFormat();
   const rowRef = useScrollIntoViewWhen<HTMLTableRowElement>(!!isHighlighted);
   const actions = useMemo(
     () => buildPayeeActions(
@@ -261,7 +265,7 @@ const PayeeRow = memo(function PayeeRow({
     return (
       <tr
         ref={rowRef}
-        className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900 ${!payee.isActive ? 'opacity-60' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        className={`ui-list-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900 ${!payee.isActive ? 'opacity-60' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
         {...getRowHandlers(payee)}
       >
         <td className="p-0">
@@ -319,7 +323,7 @@ const PayeeRow = memo(function PayeeRow({
               <div className="text-right">
                 <CellLabel>{t('list.columns.count')}</CellLabel>
                 <div className="text-sm text-gray-600 dark:text-gray-400 whitespace-nowrap">
-                  {payee.transactionCount ?? 0}
+                  {formatNumber(payee.usageCount ?? payee.transactionCount ?? 0, 0)}
                 </div>
               </div>
               <div className="text-right">
@@ -411,7 +415,7 @@ const PayeeRow = memo(function PayeeRow({
   return (
     <tr
       ref={rowRef}
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${!payee.isActive ? 'opacity-60' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+      className={`ui-list-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${!payee.isActive ? 'opacity-60' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
       {...getRowHandlers(payee)}
     >
       <td className={`${cellPadding} whitespace-nowrap`}>
@@ -433,7 +437,7 @@ const PayeeRow = memo(function PayeeRow({
         />
       </td>
       <td className={`${cellPadding} whitespace-nowrap text-right text-sm text-gray-600 dark:text-gray-400 hidden md:table-cell`}>
-        {payee.transactionCount ?? 0}
+        {formatNumber(payee.usageCount ?? payee.transactionCount ?? 0, 0)}
       </td>
       <td className={`${cellPadding} whitespace-nowrap text-center text-sm text-gray-600 dark:text-gray-400 hidden lg:table-cell`}>
         {payee.aliasCount ?? 0}
@@ -484,6 +488,7 @@ export function PayeeList({
   const router = useRouter();
   const { formatDate } = useDateFormat();
   const [deletePayee, setDeletePayee] = useState<Payee | null>(null);
+  const [inUse, setInUse] = useState<{ payee: Payee; entries: RecordInUseEntry[] } | null>(null);
   const [actionSheet, setActionSheet] = useState<{ open: boolean; payee: Payee | null }>({ open: false, payee: null });
   const { density } = useDensityPreference('payees');
   const [localSortField, setLocalSortField] = useState<SortField>('name');
@@ -542,7 +547,7 @@ export function PayeeList({
         const catB = b.defaultCategory ? (categoryLabelMap?.get(b.defaultCategory.id) ?? b.defaultCategory.name) : '';
         comparison = catA.localeCompare(catB, undefined, { sensitivity: 'base' });
       } else if (sortField === 'count') {
-        comparison = (a.transactionCount ?? 0) - (b.transactionCount ?? 0);
+        comparison = (a.usageCount ?? a.transactionCount ?? 0) - (b.usageCount ?? b.transactionCount ?? 0);
       } else if (sortField === 'aliases') {
         comparison = (a.aliasCount ?? 0) - (b.aliasCount ?? 0);
       } else if (sortField === 'lastUsed') {
@@ -582,8 +587,13 @@ export function PayeeList({
         onRefresh();
       }
     } catch (error) {
-      toast.error(getErrorMessage(error, t('list.toasts.deleteFailed')));
-      logger.error(error);
+      const entries = getRecordInUseEntries(error);
+      if (entries) {
+        setInUse({ payee: deletePayee, entries });
+      } else {
+        toast.error(getErrorMessage(error, t('list.toasts.deleteFailed')));
+        logger.error(error);
+      }
     } finally {
       setDeletePayee(null);
     }
@@ -608,7 +618,7 @@ export function PayeeList({
     <div>
       <DensityToggleBar view="payees" />
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className="ui-table ui-list-ledger ui-list-payees min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           {/* On a phone the wrapped card labels its own values, so the column
               header is dropped -- but the controls in that header row must not
               go with it: these `<th>`s are how the list is sorted, the chosen
@@ -743,6 +753,26 @@ export function PayeeList({
         variant="danger"
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeletePayee(null)}
+      />
+
+      <RecordInUseDialog
+        inUse={inUse && { name: inUse.payee.name, entries: inUse.entries }}
+        hrefFor={(entry) => (inUse ? payeeInUseHref(inUse.payee.id, entry) : undefined)}
+        onClose={() => setInUse(null)}
+        hint={<p className="mt-3 text-sm text-gray-600 dark:text-gray-300">{t('list.inUse.mergeHint')}</p>}
+        actions={
+          onMerge && inUse?.payee.isActive && (
+            <Button
+              onClick={() => {
+                const payee = inUse.payee;
+                setInUse(null);
+                onMerge(payee);
+              }}
+            >
+              {t('list.inUse.mergeInstead')}
+            </Button>
+          )
+        }
       />
 
       <RowActionSheet

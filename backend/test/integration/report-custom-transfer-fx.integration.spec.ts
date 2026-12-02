@@ -110,7 +110,9 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
       } as Partial<Transaction>),
     );
 
-  async function insertPlainTransfer(): Promise<void> {
+  async function insertPlainTransfer(
+    incoming: Partial<Transaction> = {},
+  ): Promise<void> {
     const out = await insertRow({
       accountId: usdId,
       amount: -100,
@@ -123,6 +125,7 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
       // Deliberately not 90 / 100: the posted amounts are the fact.
       exchangeRate: 0.85,
       linkedTransactionId: out.id,
+      ...incoming,
     });
     await dataSource.manager.update(
       Transaction,
@@ -132,7 +135,9 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
   }
 
   /** -160 USD: 60 of groceries and a 100 USD line that arrived as 90 EUR. */
-  async function insertSplitTransfer(): Promise<void> {
+  async function insertSplitTransfer(
+    incoming: Partial<Transaction> = {},
+  ): Promise<void> {
     const parent = await insertRow({
       accountId: usdId,
       amount: -160,
@@ -146,6 +151,7 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
       currencyCode: "EUR",
       exchangeRate: 0.9,
       linkedTransactionId: parent.id,
+      ...incoming,
     });
     await dataSource.manager.save(
       dataSource.manager.create(TransactionSplit, {
@@ -164,7 +170,7 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
     );
   }
 
-  async function run(accountId: string) {
+  async function run(accountId?: string, metric = MetricType.NONE) {
     const report = await dataSource.manager.save(
       dataSource.manager.create(CustomReport, {
         userId,
@@ -172,9 +178,9 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
         viewType: ReportViewType.TABLE,
         timeframeType: TimeframeType.CUSTOM,
         groupBy: GroupByType.NONE,
-        filters: { accountIds: [accountId] },
+        filters: accountId ? { accountIds: [accountId] } : {},
         config: {
-          metric: MetricType.NONE,
+          metric,
           includeTransfers: true,
           direction: DirectionFilter.BOTH,
           customStartDate: START,
@@ -184,6 +190,29 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
     );
     return withUserContext(userId, () => reports.execute(userId, report.id));
   }
+
+  it("nets both linked legs and preserves the sign of either selected account under Total Amount", async () => {
+    await preferring("USD");
+    await insertPlainTransfer();
+    // The actual transfer exchanged 100 USD for 90 EUR. Both legs are worth
+    // 100 USD, including when the counterpart is outside the account filter.
+    for (const [accountId, expected, count] of [
+      [undefined, 0, 2],
+      [usdId, -100, 1],
+      [eurId, 100, 1],
+    ] as const) {
+      const result = await run(accountId, MetricType.TOTAL_AMOUNT);
+      expect(result.summary).toMatchObject({
+        total: expected,
+        knownTotal: expected,
+        count,
+      });
+      expect(result.data).toEqual([
+        expect.objectContaining({ value: expected, count }),
+      ]);
+      expect(result.excludedCount).toBe(0);
+    }
+  });
 
   it("reads the outgoing leg alone in EUR at what arrived", async () => {
     await preferring("EUR");
@@ -196,6 +225,44 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
     ]);
     expect(result.missingCurrencies).toEqual([]);
     expect(result.excludedCount).toBe(0);
+  });
+
+  it("reads no figure off a provisional leg still pending the EUR file's import (issue #2338)", async () => {
+    await preferring("EUR");
+    // A provisional incoming leg: its amount is not yet what arrived.
+    await insertPlainTransfer({
+      amount: 100,
+      exchangeRate: 1,
+      amountIsProvisional: true,
+    });
+
+    const result = await run(usdId);
+
+    // Only the 100 USD sent is confirmed, and no rate is on file to value it:
+    // the leg stays listed under its own amount, with no value (issue #2342).
+    expect(
+      result.data.map((d) => [d.account, d.accountAmount, d.value]),
+    ).toEqual([["US Chequing", -100, null]]);
+    expect(result.summary.total).toBeNull();
+    expect(result.missingCurrencies).toEqual(["USD"]);
+    expect(result.excludedCount).toBe(1);
+  });
+
+  it("reads a confirmed leg whose description still carries the old note (design P4)", async () => {
+    await preferring("EUR");
+    await insertPlainTransfer({
+      description:
+        "⚠️ PENDING IMPORT: Amount may need adjustment when importing the other account.",
+      amountIsProvisional: false,
+    });
+
+    const result = await run(usdId);
+
+    // The column is the only signal: the posted 90 EUR is what arrived.
+    expect(result.data.map((d) => [d.account, d.value])).toEqual([
+      ["US Chequing", -90],
+    ]);
+    expect(result.missingCurrencies).toEqual([]);
   });
 
   it("reads the incoming leg alone in USD at what was sent", async () => {
@@ -215,10 +282,41 @@ describe("custom report: a transfer leg converts at the amounts moved (integrati
 
     const result = await run(usdId);
 
-    // The groceries line has no rate on file and is left out, named.
-    expect(result.data.map((d) => d.value)).toEqual([-90]);
+    // The groceries line has no rate on file: it stays listed under its own
+    // amount with no converted value, and is left out of the total, named.
+    expect(
+      result.data
+        .map((d) => [d.accountAmount, d.value])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [-100, -90],
+      [-60, null],
+    ]);
+    expect(result.summary.total).toBeNull();
+    expect(result.summary.knownTotal).toBe(-90);
     expect(result.missingCurrencies).toEqual(["USD"]);
     expect(result.excludedCount).toBe(1);
+  });
+
+  it("reads no figure off a split line's provisional counterpart (issue #2338)", async () => {
+    await preferring("EUR");
+    await insertSplitTransfer({ amountIsProvisional: true });
+
+    const result = await run(usdId);
+
+    // No rate is on file: both lines stay listed under their own amounts,
+    // with no converted value.
+    expect(
+      result.data
+        .map((d) => [d.accountAmount, d.value])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [-100, null],
+      [-60, null],
+    ]);
+    expect(result.summary.total).toBeNull();
+    expect(result.missingCurrencies).toEqual(["USD"]);
+    expect(result.excludedCount).toBe(2);
   });
 
   it("reads a split transfer's counterpart at its own line, not the parent", async () => {

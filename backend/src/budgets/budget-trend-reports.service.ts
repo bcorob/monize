@@ -1,9 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { DataSource } from "typeorm";
+import { Between, DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { Budget } from "./entities/budget.entity";
 import { BudgetPeriod, PeriodStatus } from "./entities/budget-period.entity";
-import { formatMonthKey, getMonthEndYMD } from "../common/date-utils";
+import { formatMonthKey } from "../common/date-utils";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { BudgetsService } from "./budgets.service";
@@ -11,21 +11,50 @@ import {
   BudgetTrendPoint,
   CategoryTrendSeries,
 } from "./budget-reports.service";
-import { roundMoney, roundToDecimals, sumMoney } from "../common/round.util";
+import { roundToDecimals, sumMoney } from "../common/round.util";
+import { reportFigure, reportPlacesOf } from "../common/report-figure";
 import {
   CategorySpending,
+  categoryExpenseActual,
   queryCategorySpending,
   queryCategorySpendingBuckets,
   resolveCategorySpent,
 } from "./budget-spending.util";
 import { BudgetCategory } from "./entities/budget-category.entity";
+import {
+  BudgetReportMonthsQuery,
+  BudgetReportWindow,
+  namesReportWindow,
+  periodInWindow,
+  resolveBudgetReportWindow,
+  trailingWindow,
+  windowEndYMD,
+  windowMonthKeys,
+  windowStartYMD,
+} from "./budget-report-window";
+
+/** One month of a category's figures before they are rounded for the reader. */
+export interface CategoryTrendFigure {
+  monthKey: string;
+  budgeted: number;
+  actual: number;
+  valuationComplete?: boolean;
+  missingRatePairs?: string[];
+}
 
 /**
- * A budget's expense actual over one bucket: the net of its expense
- * categories plus its outgoing transfers, every figure already in the
- * budget's currency, clamped at zero as a whole so a net-refund month shows
- * no spending. `complete` is false while a line had a row with no rate.
+ * A category's unrounded monthly figures: what `getCategoryTrend` rounds once
+ * per month, and what a figure over several months folds before its own
+ * single rounding (`docs/specs/report-rounding-and-aggregation.md` rule 2).
  */
+export interface CategoryTrendFigures {
+  categoryId: string;
+  categoryName: string;
+  /** The budget line the figures belong to, for its group. */
+  budgetCategoryId: string | null;
+  data: CategoryTrendFigure[];
+}
+
 /**
  * Whether one category's figure in `spending` is complete and, when it is not,
  * the pairs with no rate, so the reader learns what to add.
@@ -41,6 +70,7 @@ function lineCompleteness(
   };
 }
 
+/** Signed expense actual plus outgoing transfer funding for one period. */
 function netExpenseActual(
   lines: readonly BudgetCategory[],
   spending: CategorySpending,
@@ -56,7 +86,9 @@ function netExpenseActual(
       .map((bc) => bc.transferAccountId as string),
   );
   const net = sumMoney([
-    ...[...categoryIds].map((id) => -(spending.spendingMap.get(id) ?? 0)),
+    ...[...categoryIds].map((id) =>
+      categoryExpenseActual(spending.spendingMap, id),
+    ),
     ...[...destinations].map((id) => spending.transferSpendingMap.get(id) ?? 0),
   ]);
   const complete =
@@ -64,7 +96,7 @@ function netExpenseActual(
     ![...destinations].some((id) =>
       spending.incompleteTransferAccountIds.has(id),
     );
-  return { actual: Math.max(net, 0), complete };
+  return { actual: net, complete };
 }
 
 @Injectable()
@@ -76,17 +108,41 @@ export class BudgetTrendReportsService {
     private budgetsService: BudgetsService,
   ) {}
 
+  /**
+   * Budget against actual per month. With `query` naming a window
+   * (`startMonth`/`endMonth`) the months are that window's; otherwise the
+   * newest `months` closed periods plus the open one, as before.
+   */
   async getTrend(
     userId: string,
     budgetId: string,
     months: number,
+    query?: BudgetReportMonthsQuery,
   ): Promise<BudgetTrendPoint[]> {
     const budget = await this.budgetsService.findOne(userId, budgetId);
+    // Each figure leaves rounded once at the budget currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await reportPlacesOf(this.dataSource, budget.currencyCode);
+    const window = namesReportWindow(query)
+      ? await resolveBudgetReportWindow(this.dataSource, budget, query)
+      : null;
 
-    const periods = await this.getClosedPeriods(budget.id, months);
+    const periods = window
+      ? await this.getClosedPeriodsIn(budget.id, window)
+      : await this.getClosedPeriods(budget.id, months);
 
-    if (periods.length === 0) {
-      return this.computeLiveTrendFromTransactions(userId, budget, months);
+    // No closed period at all: the trend comes from the transactions. A
+    // window that only misses the budget's closed periods keeps to them.
+    if (
+      periods.length === 0 &&
+      (window === null || !(await this.hasClosedPeriod(budget.id)))
+    ) {
+      return this.computeLiveTrendFromTransactions(
+        userId,
+        budget,
+        windowMonthKeys(window ?? trailingWindow(months)),
+        places,
+      );
     }
 
     const result: BudgetTrendPoint[] = periods.map((period) => {
@@ -98,16 +154,19 @@ export class BudgetTrendReportsService {
 
       return {
         monthKey: this.formatPeriodMonthKey(period.periodStart),
-        budgeted: roundMoney(budgeted),
-        actual: roundMoney(actual),
-        variance: roundMoney(variance),
+        budgeted: reportFigure(budgeted, places),
+        actual: reportFigure(actual, places),
+        variance: reportFigure(variance, places),
         percentUsed,
       };
     });
 
     // Add current open period if it exists
     const currentPeriod = await this.getCurrentOpenPeriod(budget.id);
-    if (currentPeriod) {
+    if (
+      currentPeriod &&
+      (window === null || periodInWindow(currentPeriod.periodStart, window))
+    ) {
       const expenseLines = (budget.categories || []).filter(
         (bc) => !bc.isIncome,
       );
@@ -126,9 +185,9 @@ export class BudgetTrendReportsService {
 
       result.push({
         monthKey: this.formatPeriodMonthKey(currentPeriod.periodStart),
-        budgeted: roundMoney(budgeted),
-        actual: roundMoney(current.actual),
-        variance: roundMoney(variance),
+        budgeted: reportFigure(budgeted, places),
+        actual: reportFigure(current.actual, places),
+        variance: reportFigure(variance, places),
         percentUsed,
         valuationComplete: current.complete,
         missingRatePairs: current.complete
@@ -145,29 +204,106 @@ export class BudgetTrendReportsService {
     budgetId: string,
     months: number,
     categoryIds?: string[],
+    query?: BudgetReportMonthsQuery,
   ): Promise<CategoryTrendSeries[]> {
     const budget = await this.budgetsService.findOne(userId, budgetId);
-
-    const periods = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(BudgetPeriod).find({
-        where: { budgetId: budget.id },
-        order: { periodStart: "ASC" },
-        take: months,
-        relations: [
-          "periodCategories",
-          "periodCategories.budgetCategory",
-          "periodCategories.category",
-          "periodCategories.category.parent",
-        ],
-      }),
+    const places = await reportPlacesOf(this.dataSource, budget.currencyCode);
+    const figures = await this.getCategoryTrendFigures(
+      userId,
+      budget,
+      months,
+      categoryIds,
+      query,
     );
+    // Each month's figure is rounded once, here, at the budget's places.
+    return figures.map((series) => ({
+      categoryId: series.categoryId,
+      categoryName: series.categoryName,
+      data: series.data.map((point) => {
+        const { budgeted, actual } = point;
+        const percentUsed =
+          budgeted > 0 ? roundToDecimals((actual / budgeted) * 100, 2) : 0;
+        return {
+          monthKey: point.monthKey,
+          budgeted: reportFigure(budgeted, places),
+          actual: reportFigure(actual, places),
+          variance: reportFigure(actual - budgeted, places),
+          percentUsed,
+          ...(point.valuationComplete === undefined
+            ? {}
+            : {
+                valuationComplete: point.valuationComplete,
+                missingRatePairs: point.missingRatePairs ?? [],
+              }),
+        };
+      }),
+    }));
+  }
+
+  /**
+   * Each expense category's unrounded budget and actual per month: the
+   * budget's stored periods (the newest `months`, or those in the window
+   * `query` names), an open period read live; with no stored period at all,
+   * the budget's lines against each month's transactions.
+   */
+  async getCategoryTrendFigures(
+    userId: string,
+    budget: Budget,
+    months: number,
+    categoryIds?: string[],
+    query?: BudgetReportMonthsQuery,
+  ): Promise<CategoryTrendFigures[]> {
+    const window = namesReportWindow(query)
+      ? await resolveBudgetReportWindow(this.dataSource, budget, query)
+      : null;
+    const relations = [
+      "periodCategories",
+      "periodCategories.budgetCategory",
+      "periodCategories.category",
+      "periodCategories.category.parent",
+    ];
+
+    // The newest `months` periods, read newest first so `take` keeps the
+    // latest rather than the earliest, then put back in calendar order; or
+    // every period the window holds.
+    const periods = window
+      ? await withScopedDb(this.dataSource, (m) =>
+          m.getRepository(BudgetPeriod).find({
+            where: {
+              budgetId: budget.id,
+              periodStart: Between(
+                windowStartYMD(window),
+                windowEndYMD(window),
+              ),
+            },
+            order: { periodStart: "ASC" },
+            relations,
+          }),
+        )
+      : [
+          ...(await withScopedDb(this.dataSource, (m) =>
+            m.getRepository(BudgetPeriod).find({
+              where: { budgetId: budget.id },
+              order: { periodStart: "DESC" },
+              take: months,
+              relations,
+            }),
+          )),
+        ].reverse();
 
     if (periods.length === 0) {
-      return this.computeLiveCategoryTrend(userId, budget, months, categoryIds);
+      // A window that only misses the budget's stored periods keeps to them.
+      if (window && (await this.hasAnyPeriod(budget.id))) return [];
+      return this.computeLiveCategoryTrend(
+        userId,
+        budget,
+        windowMonthKeys(window ?? trailingWindow(months)),
+        categoryIds,
+      );
     }
 
     // Build a map of category series
-    const seriesMap = new Map<string, CategoryTrendSeries>();
+    const seriesMap = new Map<string, CategoryTrendFigures>();
     const expenseLines = (budget.categories || []).filter(
       (bc) => !bc.isIncome && !bc.isTransfer && bc.categoryId !== null,
     );
@@ -208,6 +344,8 @@ export class BudgetTrendReportsService {
           seriesMap.set(catId, {
             categoryId: catId,
             categoryName,
+            budgetCategoryId:
+              pc.budgetCategory?.id ?? pc.budgetCategoryId ?? null,
             data: [],
           });
         }
@@ -220,20 +358,14 @@ export class BudgetTrendReportsService {
           | undefined;
 
         if (openSpending) {
-          actual = Math.max(-(openSpending.spendingMap.get(catId) ?? 0), 0);
+          actual = categoryExpenseActual(openSpending.spendingMap, catId);
           completeness = lineCompleteness(openSpending, catId);
         }
 
-        const variance = actual - budgeted;
-        const percentUsed =
-          budgeted > 0 ? roundToDecimals((actual / budgeted) * 100, 2) : 0;
-
         seriesMap.get(catId)!.data.push({
           monthKey: periodMonthKey,
-          budgeted: roundMoney(budgeted),
-          actual: roundMoney(actual),
-          variance: roundMoney(variance),
-          percentUsed,
+          budgeted,
+          actual,
           ...(completeness ?? {}),
         });
       }
@@ -248,13 +380,49 @@ export class BudgetTrendReportsService {
     budgetId: string,
     months: number,
   ): Promise<BudgetPeriod[]> {
-    return withScopedDb(this.dataSource, (m) =>
+    // Newest first so `take` keeps the latest closed periods, then returned
+    // in calendar order.
+    const newestFirst = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(BudgetPeriod).find({
         where: { budgetId, status: PeriodStatus.CLOSED },
-        order: { periodStart: "ASC" },
+        order: { periodStart: "DESC" },
         take: months,
       }),
     );
+    return [...newestFirst].reverse();
+  }
+
+  /** The closed periods starting in `window`, in calendar order. */
+  private async getClosedPeriodsIn(
+    budgetId: string,
+    window: BudgetReportWindow,
+  ): Promise<BudgetPeriod[]> {
+    return withScopedDb(this.dataSource, (m) =>
+      m.getRepository(BudgetPeriod).find({
+        where: {
+          budgetId,
+          status: PeriodStatus.CLOSED,
+          periodStart: Between(windowStartYMD(window), windowEndYMD(window)),
+        },
+        order: { periodStart: "ASC" },
+      }),
+    );
+  }
+
+  private async hasClosedPeriod(budgetId: string): Promise<boolean> {
+    const row = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(BudgetPeriod).findOne({
+        where: { budgetId, status: PeriodStatus.CLOSED },
+      }),
+    );
+    return row !== null;
+  }
+
+  private async hasAnyPeriod(budgetId: string): Promise<boolean> {
+    const row = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(BudgetPeriod).findOne({ where: { budgetId } }),
+    );
+    return row !== null;
   }
 
   private async getCurrentOpenPeriod(
@@ -314,9 +482,9 @@ export class BudgetTrendReportsService {
   private async computeLiveCategoryTrend(
     userId: string,
     budget: Budget,
-    months: number,
+    monthKeys: readonly string[],
     categoryIds?: string[],
-  ): Promise<CategoryTrendSeries[]> {
+  ): Promise<CategoryTrendFigures[]> {
     const expenseCategories = (budget.categories || []).filter(
       (bc) => !bc.isIncome && !bc.isTransfer && bc.categoryId,
     );
@@ -328,29 +496,21 @@ export class BudgetTrendReportsService {
           )
         : expenseCategories;
 
-    if (filtered.length === 0) return [];
-
-    const today = new Date();
-
-    // Compute full date range
-    const startD = new Date(
-      today.getFullYear(),
-      today.getMonth() - (months - 1),
-      1,
-    );
-    const rangeStart = `${startD.getFullYear()}-${String(startD.getMonth() + 1).padStart(2, "0")}-01`;
-    const rangeEnd = getMonthEndYMD(today.getFullYear(), today.getMonth() + 1);
+    if (filtered.length === 0 || monthKeys.length === 0) return [];
 
     // One converted read over the window, bucketed by month.
     const byMonth = await this.monthlySpending(
       userId,
       filtered,
-      rangeStart,
-      rangeEnd,
+      `${monthKeys[0]}-01`,
+      windowEndYMD({
+        startMonth: monthKeys[0],
+        endMonth: monthKeys[monthKeys.length - 1],
+      }),
     );
 
     // Build series
-    const seriesMap = new Map<string, CategoryTrendSeries>();
+    const seriesMap = new Map<string, CategoryTrendFigures>();
 
     for (const bc of filtered) {
       const catId = bc.categoryId as string;
@@ -361,14 +521,9 @@ export class BudgetTrendReportsService {
           : cat.name
         : "Uncategorized";
 
-      const data: CategoryTrendSeries["data"] = [];
+      const data: CategoryTrendFigure[] = [];
 
-      for (let i = months - 1; i >= 0; i--) {
-        const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
-        const year = d.getFullYear();
-        const month = d.getMonth();
-        const monthKey = formatMonthKey(year, month + 1);
-
+      for (const monthKey of monthKeys) {
         const budgeted = Number(bc.amount) || 0;
         const spending = byMonth.get(monthKey);
         const actual = spending
@@ -379,23 +534,23 @@ export class BudgetTrendReportsService {
               spending.transferIncomeMap,
             )
           : 0;
-        const variance = actual - budgeted;
-        const percentUsed =
-          budgeted > 0 ? roundToDecimals((actual / budgeted) * 100, 2) : 0;
 
         data.push({
           monthKey,
-          budgeted: roundMoney(budgeted),
-          actual: roundMoney(actual),
-          variance: roundMoney(variance),
-          percentUsed,
+          budgeted,
+          actual,
           ...(spending
             ? lineCompleteness(spending, catId)
             : { valuationComplete: true, missingRatePairs: [] }),
         });
       }
 
-      seriesMap.set(catId, { categoryId: catId, categoryName, data });
+      seriesMap.set(catId, {
+        categoryId: catId,
+        categoryName,
+        budgetCategoryId: bc.id,
+        data,
+      });
     }
 
     return Array.from(seriesMap.values());
@@ -404,7 +559,8 @@ export class BudgetTrendReportsService {
   private async computeLiveTrendFromTransactions(
     userId: string,
     budget: Budget,
-    months: number,
+    monthKeys: readonly string[],
+    places: number,
   ): Promise<BudgetTrendPoint[]> {
     // When no closed periods exist, compute trend from transaction data
     const categories = (budget.categories || []).filter((bc) => !bc.isIncome);
@@ -417,36 +573,25 @@ export class BudgetTrendReportsService {
       .map((bc) => bc.transferAccountId as string);
 
     if (categoryIds.length === 0 && transferAccountIds.length === 0) return [];
+    if (monthKeys.length === 0) return [];
 
     const totalBudgeted = sumMoney(categories.map((bc) => Number(bc.amount)));
-    const today = new Date();
-
-    // Compute full date range
-    const startD = new Date(
-      today.getFullYear(),
-      today.getMonth() - (months - 1),
-      1,
-    );
-    const rangeStart = `${startD.getFullYear()}-${String(startD.getMonth() + 1).padStart(2, "0")}-01`;
-    const rangeEnd = getMonthEndYMD(today.getFullYear(), today.getMonth() + 1);
 
     // One converted read over the window, bucketed by month.
     const byMonth = await this.monthlySpending(
       userId,
       categories,
-      rangeStart,
-      rangeEnd,
+      `${monthKeys[0]}-01`,
+      windowEndYMD({
+        startMonth: monthKeys[0],
+        endMonth: monthKeys[monthKeys.length - 1],
+      }),
     );
 
     // Build result from aggregated monthly data
     const result: BudgetTrendPoint[] = [];
 
-    for (let i = months - 1; i >= 0; i--) {
-      const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
-      const year = d.getFullYear();
-      const month = d.getMonth();
-      const monthKey = formatMonthKey(year, month + 1);
-
+    for (const monthKey of monthKeys) {
       const spending = byMonth.get(monthKey);
       const { actual, complete } = spending
         ? netExpenseActual(categories, spending)
@@ -459,9 +604,9 @@ export class BudgetTrendReportsService {
 
       result.push({
         monthKey,
-        budgeted: roundMoney(totalBudgeted),
-        actual: roundMoney(actual),
-        variance: roundMoney(variance),
+        budgeted: reportFigure(totalBudgeted, places),
+        actual: reportFigure(actual, places),
+        variance: reportFigure(variance, places),
         percentUsed,
         valuationComplete: complete,
         missingRatePairs:

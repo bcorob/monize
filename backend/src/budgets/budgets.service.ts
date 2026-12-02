@@ -1,3 +1,4 @@
+import { budgetFunding, isTransferFundingLine } from "./budget-funding.util";
 import {
   Injectable,
   NotFoundException,
@@ -15,7 +16,10 @@ import { CreateTransferIncomeLineDto } from "./dto/create-transfer-income-line.d
 import { BudgetPeriod, PeriodStatus } from "./entities/budget-period.entity";
 import { BudgetPeriodCategory } from "./entities/budget-period-category.entity";
 import { assertTransferAccountsOwned } from "./budget-transfer-lines.util";
-import { assertBucketAssignable } from "./budget-bucket-membership.util";
+import {
+  assertBucketAssignable,
+  assertBucketsAssignable,
+} from "./budget-bucket-membership.util";
 import {
   Notification,
   NotificationType,
@@ -25,12 +29,19 @@ import { NotificationDispatchService } from "../notifications/notification-dispa
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { Category } from "../categories/entities/category.entity";
-import { ScheduledOccurrenceService } from "../scheduled-transactions/scheduled-occurrence.service";
+import {
+  ScheduledOccurrenceService,
+  nonTransferAmount,
+} from "../scheduled-transactions/scheduled-occurrence.service";
 import { CreateBudgetDto } from "./dto/create-budget.dto";
 import { UpdateBudgetDto } from "./dto/update-budget.dto";
 import { CreateBudgetCategoryDto } from "./dto/create-budget-category.dto";
 import { UpdateBudgetCategoryDto } from "./dto/update-budget-category.dto";
 import { BulkCategoryAmountDto } from "./dto/bulk-update-budget-categories.dto";
+import {
+  effectiveLineBudget,
+  loadExpenseRolloverIn,
+} from "./budget-rollover.util";
 import {
   getCurrentMonthPeriodDates,
   PeriodDateRange,
@@ -38,12 +49,23 @@ import {
 import {
   budgetTransfersInAsIncome,
   queryCategorySpending,
+  resolveCategoryProvisionalCount,
   resolveBudgetIncome,
   resolveBudgetLineBudgeted,
   resolveCategoryName,
   resolveCategorySpent,
+  resolveCategoryMissingPairs,
+  resolveBudgetIncomeCompleteness,
+  resolveCategorySpentOrNull,
   resolveOutsideTransferIncome,
+  budgetExcludedAccountIds,
+  transferCountsAgainstBudget,
 } from "./budget-spending.util";
+import {
+  budgetPaceWindow,
+  projectBudgetSpending,
+  type BudgetPaceInput,
+} from "./budget-velocity";
 import { formatDateYMD, todayYMD } from "../common/date-utils";
 import { overdueCarryFrom } from "../common/scheduled-occurrences";
 import { roundMoney, sumMoney } from "../common/round.util";
@@ -68,6 +90,14 @@ export interface UpcomingBill {
    */
   amount: number | null;
   /**
+   * The positive magnitude of the whole occurrence -- what is DUE, as the bills
+   * page prints it. `amount` is the part of it that counts toward the budget
+   * (a split's untracked transfer lines are not spending). `null` when unknown.
+   */
+  amountDue: number | null;
+  /** A schedule left at 0 because the amount is not known until it arrives (issue #1124). */
+  isReminder: boolean;
+  /**
    * The currency `amount` is expressed in -- the occurrence's own, which for an
    * investment schedule is the settlement currency rather than the brokerage
    * account's, and which need not be the budget's.
@@ -86,6 +116,8 @@ export interface UpcomingBill {
 
 /** One budget line's figures for the current period. */
 export interface CategoryActualRow {
+  /** Allocation before rollover, also used by the bucket plan. */
+  planned?: number;
   budgetCategoryId: string;
   categoryId: string | null;
   categoryName: string;
@@ -96,17 +128,179 @@ export interface CategoryActualRow {
   isIncome: boolean;
   /** A transfer line: outgoing savings, or transfer income when `isIncome`. */
   isTransfer: boolean;
+  /**
+   * An income line whose actual is Transfer Funding: a transfer income line
+   * or one on a Transfer category (`isTransferFundingLine`). False on every
+   * outgoing line.
+   */
+  isTransferFunding: boolean;
   percentage: number | null;
+  /**
+   * Provisional transfer legs (an imported estimate) inside `spent`; 0 on a
+   * category line, whose rows are never transfer legs.
+   */
+  provisionalCount: number;
+  /**
+   * `false` when a row of this line had no rate to the budget currency:
+   * `spent` is then the converted part only. It follows the SPENT figure alone;
+   * `remaining` and `percentUsed` also need `budgetedComplete`
+   * (`lineFiguresKnown`) (audit #2365 p).
+   */
+  valuationComplete: boolean;
+  /**
+   * `false` on a percentage line of an income-linked budget whose income had a
+   * row with no rate: `budgeted` is derived from the converted part of that
+   * income. The smaller of the two shapes (a flag beside the known `budgeted`,
+   * not a nullable `budgeted` every reader would have to unwrap). `spent` stays
+   * known; `remaining` and `percentUsed` do not.
+   */
+  budgetedComplete: boolean;
+  /** `"JPY->CAD"` for each pair with no rate behind this line's own `spent`; empty while it is complete. */
+  missingRatePairs: string[];
+  /** The income's pairs while `budgetedComplete` is `false`; empty otherwise. */
+  budgetedMissingRatePairs: string[];
+}
+
+/** Whether a line's `remaining` and `percentUsed` mean anything: spent and budget both known. */
+export function lineFiguresKnown(
+  line: Pick<CategoryActualRow, "valuationComplete" | "budgetedComplete">,
+): boolean {
+  return line.valuationComplete && line.budgetedComplete;
+}
+
+/** Every pair behind a line's withheld figures, spent and budgeted. */
+export function lineUnknownPairs(
+  line: Pick<
+    CategoryActualRow,
+    "missingRatePairs" | "budgetedMissingRatePairs"
+  >,
+): string[] {
+  return [
+    ...new Set([...line.missingRatePairs, ...line.budgetedMissingRatePairs]),
+  ].sort();
 }
 
 /** The current period's line figures and the income no line carries. */
 interface CategoryActuals {
+  paceByLine?: ReadonlyMap<string, BudgetPaceInput>;
   lines: CategoryActualRow[];
   /**
    * `config.transfersInAsIncome`'s income, clamped at zero like a line's
    * (`resolveOutsideTransferIncome`); `0` with the toggle off (issue #2141).
    */
   outsideTransferIncome: number;
+  /**
+   * The distinct provisional transfer legs in any line's `spent` or in
+   * `outsideTransferIncome` (`CategorySpending.provisionalCount`).
+   */
+  provisionalCount: number;
+  /** `false` when a row of `outsideTransferIncome` had no rate. */
+  outsideTransferIncomeComplete: boolean;
+  /** The pairs behind an incomplete `outsideTransferIncome`. */
+  outsideMissingPairs: string[];
+}
+
+/**
+ * Total Budget Funding and its two parts over the income lines. A part with an
+ * unconverted row is unknown (`null`), its converted part beside it under a
+ * `known*` name ("A subtotal is not a total"). Category income depends on the
+ * non-transfer lines; transfer funding on the transfer-funding lines and the
+ * outside transfers in; the total on both.
+ */
+function incomeFundingTotals(
+  incomeCategories: CategoryActualRow[],
+  outsideTransferIncome: number,
+  outsideTransferIncomeComplete: boolean,
+  outsideMissingPairs: string[],
+) {
+  const funding = budgetFunding(
+    incomeCategories.map((c) => ({
+      actual: c.spent,
+      isTransferFunding: c.isTransferFunding,
+    })),
+    outsideTransferIncome,
+  );
+  const categoryComplete = incomeCategories.every(
+    (c) => c.isTransferFunding || c.valuationComplete,
+  );
+  const transferComplete =
+    outsideTransferIncomeComplete &&
+    incomeCategories.every((c) => !c.isTransferFunding || c.valuationComplete);
+  return {
+    totalIncome:
+      categoryComplete && transferComplete ? funding.totalIncome : null,
+    knownTotalIncome: funding.totalIncome,
+    categoryIncome: categoryComplete ? funding.categoryIncome : null,
+    knownCategoryIncome: funding.categoryIncome,
+    transferFunding: transferComplete ? funding.transferFunding : null,
+    knownTransferFunding: funding.transferFunding,
+    incomeValuationComplete: categoryComplete && transferComplete,
+    // Only the income's own causes: an income line's rows, the outside transfers.
+    incomeMissingPairs: [
+      ...new Set([
+        ...incomeCategories.flatMap((c) =>
+          c.valuationComplete ? [] : c.missingRatePairs,
+        ),
+        ...(outsideTransferIncomeComplete ? [] : outsideMissingPairs),
+      ]),
+    ].sort(),
+  };
+}
+
+/**
+ * The budget-level spent figures over the expense lines. A line with an
+ * unconverted row makes the total unknown: `totalSpent`, `remaining` and
+ * `percentUsed` are `null` and the converted part is `knownTotalSpent`
+ * ("A subtotal is not a total").
+ */
+function expenseSpentTotals(
+  expenseCategories: CategoryActualRow[],
+  totalBudgeted: number,
+): {
+  totalSpent: number | null;
+  knownTotalSpent: number;
+  remaining: number | null;
+  percentUsed: number | null;
+  /** The SPENT figure is known (`totalSpent` is set). */
+  valuationComplete: boolean;
+  /** `false` when a percentage line's budget derives from partial income. */
+  budgetedComplete: boolean;
+  /** The expense lines' own pairs behind an unknown `totalSpent`. */
+  missingRatePairs: string[];
+  /** The income's pairs behind an unknown budget; empty while it is known. */
+  budgetedMissingRatePairs: string[];
+} {
+  const knownTotalSpent = sumMoney(expenseCategories.map((c) => c.spent));
+  const valuationComplete = expenseCategories.every((c) => c.valuationComplete);
+  const budgetedComplete = expenseCategories.every((c) => c.budgetedComplete);
+  // What is left and the percent compare spent with the budget: both known.
+  const figuresKnown = valuationComplete && budgetedComplete;
+  return {
+    totalSpent: valuationComplete ? knownTotalSpent : null,
+    knownTotalSpent,
+    remaining: figuresKnown
+      ? roundMoney(totalBudgeted - knownTotalSpent)
+      : null,
+    percentUsed: figuresKnown
+      ? totalBudgeted > 0
+        ? Math.round((knownTotalSpent / totalBudgeted) * 10000) / 100
+        : 0
+      : null,
+    valuationComplete,
+    budgetedComplete,
+    budgetedMissingRatePairs: [
+      ...new Set(expenseCategories.flatMap((c) => c.budgetedMissingRatePairs)),
+    ].sort(),
+    // Only the expense lines' own pairs: an income row's pair is not a reason
+    // spending is unknown.
+    missingRatePairs: [
+      ...new Set(
+        expenseCategories.flatMap((c) =>
+          c.valuationComplete ? [] : c.missingRatePairs,
+        ),
+      ),
+    ].sort(),
+  };
 }
 
 @Injectable()
@@ -250,11 +444,18 @@ export class BudgetsService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    const budget = await this.findOne(userId, id);
-    const beforeData = { ...budget };
-    await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Budget).remove(budget),
-    );
+    // The budget is locked before the snapshot is read, so a line committed
+    // meanwhile is in the snapshot the undo restores from.
+    const beforeData = await withScopedDb(this.dataSource, async (m) => {
+      await m.query(
+        `SELECT id FROM budgets WHERE id = $1 AND user_id = $2 FOR UPDATE`,
+        [id, userId],
+      );
+      const budget = await this.findOne(userId, id);
+      const snapshot = { ...budget };
+      await m.getRepository(Budget).remove(budget);
+      return snapshot;
+    });
 
     this.actionHistoryService.record(userId, {
       entityType: "budget",
@@ -305,7 +506,7 @@ export class BudgetsService {
       );
     }
 
-    return withScopedDb(this.dataSource, async (m) => {
+    const saved = await withScopedDb(this.dataSource, async (m) => {
       // INV-BUDGET-002: the membership check shares the write's transaction.
       await assertBucketAssignable(
         m,
@@ -322,6 +523,9 @@ export class BudgetsService {
         }),
       );
     });
+    // After the commit: the cached actuals were computed from the old lines.
+    this.invalidateCategoryActuals(budget.id);
+    return saved;
   }
 
   /**
@@ -412,7 +616,7 @@ export class BudgetsService {
   ): Promise<BudgetCategory> {
     // The lookups, the refusal and the save share one transaction, so a
     // refused PATCH has written nothing.
-    return withScopedDb(this.dataSource, async (m) => {
+    const saved = await withScopedDb(this.dataSource, async (m) => {
       await this.findOne(userId, budgetId);
 
       const repo = m.getRepository(BudgetCategory);
@@ -456,6 +660,8 @@ export class BudgetsService {
       );
       return repo.save(budgetCategory);
     });
+    this.invalidateCategoryActuals(budgetId);
+    return saved;
   }
 
   private applyCategoryUpdate(
@@ -511,6 +717,7 @@ export class BudgetsService {
     await withScopedDb(this.dataSource, (m) =>
       m.getRepository(BudgetCategory).remove(budgetCategory),
     );
+    this.invalidateCategoryActuals(budgetId);
   }
 
   async bulkUpdateCategories(
@@ -544,20 +751,19 @@ export class BudgetsService {
 
     // Apply all amount changes atomically so a partial failure cannot leave
     // some categories updated and others not.
-    return withScopedDb(this.dataSource, async (m) => {
+    const saved = await withScopedDb(this.dataSource, async (m) => {
       // Membership (truth table D) is checked for every item before the first
       // write, in this same transaction; a refusal leaves nothing written.
-      for (const item of categories) {
-        const line = byId.get(item.id)!;
-        const bucketId =
-          item.bucketId !== undefined ? item.bucketId : line.bucketId;
-        await assertBucketAssignable(
-          m,
-          budgetId,
-          bucketId ?? null,
-          line.isIncome,
-        );
-      }
+      await assertBucketsAssignable(
+        m,
+        budgetId,
+        categories.map((item) => {
+          const line = byId.get(item.id)!;
+          const bucketId =
+            item.bucketId !== undefined ? item.bucketId : line.bucketId;
+          return { bucketId: bucketId ?? null, isIncome: line.isIncome };
+        }),
+      );
       const results: BudgetCategory[] = [];
       for (const item of categories) {
         const budgetCategory = byId.get(item.id)!;
@@ -568,6 +774,8 @@ export class BudgetsService {
       }
       return results;
     });
+    this.invalidateCategoryActuals(budgetId);
+    return saved;
   }
 
   async getSummary(
@@ -579,46 +787,95 @@ export class BudgetsService {
     periodStart: string;
     periodEnd: string;
     totalBudgeted: number;
-    totalSpent: number;
-    totalIncome: number;
-    remaining: number;
-    percentUsed: number;
+    /** `null` while `valuationComplete` is `false`; `knownTotalSpent` is then the converted part. */
+    totalSpent: number | null;
+    knownTotalSpent: number;
+    /**
+     * Total Budget Funding; `null` while an income line or the outside
+     * transfers in had a row with no rate (`knownTotalIncome` is the converted
+     * part). The same holds for `categoryIncome` and `transferFunding`.
+     */
+    totalIncome: number | null;
+    knownTotalIncome: number;
+    remaining: number | null;
+    percentUsed: number | null;
+    /**
+     * `false` when an expense or income line had a row with no rate to the
+     * budget currency; which totals are withheld is each total's own `null`.
+     */
+    valuationComplete: boolean;
+    /** The expense pairs behind an unknown `totalSpent`; income pairs are in `incomeMissingRatePairs`. */
+    missingRatePairs: string[];
+    /** The pairs behind an unknown income total or an unknown budget. */
+    incomeMissingRatePairs: string[];
+    /**
+     * `false` when an income-linked budget's income had a row with no rate:
+     * `totalBudgeted` derives from its converted part, so `remaining` and
+     * `percentUsed` are withheld (`CategoryActualRow.budgetedComplete`).
+     * `totalSpent` is not.
+     */
+    budgetedComplete: boolean;
+    budgetedMissingRatePairs: string[];
     incomeLinked: boolean;
     actualIncome: number | null;
+    /**
+     * Actual Income: the income lines on an Income or Expense category
+     * (docs/specs/transfer-categories.md section 6.2). With `transferFunding`
+     * it makes `totalIncome`, Total Budget Funding.
+     */
+    categoryIncome: number | null;
+    knownCategoryIncome: number;
+    /**
+     * Transfer Funding: transfer income lines, income lines on a Transfer
+     * category and `outsideTransferIncome`.
+     */
+    transferFunding: number | null;
+    knownTransferFunding: number;
     /** Included in `totalIncome`; `0` unless `config.transfersInAsIncome`. */
     outsideTransferIncome: number;
     categoryBreakdown: CategoryActualRow[];
+    /**
+     * Provisional transfer legs (an imported estimate) inside the transfer
+     * lines' actuals and `outsideTransferIncome`, once each; above 0 the page
+     * says its figures include estimated amounts.
+     */
+    provisionalCount: number;
   }> {
     const budget = await this.findOne(userId, budgetId);
 
     const { periodStart, periodEnd } = this.getCurrentPeriodDates(budget);
 
-    const { lines: categoryBreakdown, outsideTransferIncome } =
-      await this.getCachedCategoryActuals(
-        userId,
-        budget,
-        periodStart,
-        periodEnd,
-      );
+    const {
+      lines: categoryBreakdown,
+      outsideTransferIncome,
+      provisionalCount,
+      outsideTransferIncomeComplete,
+      outsideMissingPairs,
+    } = await this.getCachedCategoryActuals(
+      userId,
+      budget,
+      periodStart,
+      periodEnd,
+    );
 
     const expenseCategories = categoryBreakdown.filter((c) => !c.isIncome);
     const incomeCategories = categoryBreakdown.filter((c) => c.isIncome);
 
     const totalBudgeted = sumMoney(expenseCategories.map((c) => c.budgeted));
-    const totalSpent = sumMoney(expenseCategories.map((c) => c.spent));
-    const totalIncome = sumMoney([
-      ...incomeCategories.map((c) => c.spent),
-      outsideTransferIncome,
-    ]);
-    const remaining = roundMoney(totalBudgeted - totalSpent);
-    const percentUsed =
-      totalBudgeted > 0
-        ? Math.round((totalSpent / totalBudgeted) * 10000) / 100
-        : 0;
+    const spentTotals = expenseSpentTotals(expenseCategories, totalBudgeted);
+    const { incomeValuationComplete, incomeMissingPairs, ...income } =
+      incomeFundingTotals(
+        incomeCategories,
+        outsideTransferIncome,
+        outsideTransferIncomeComplete,
+        outsideMissingPairs,
+      );
+    const valuationComplete =
+      spentTotals.valuationComplete && incomeValuationComplete;
 
     let actualIncome: number | null = null;
     if (budget.incomeLinked) {
-      actualIncome = totalIncome;
+      actualIncome = income.totalIncome;
     }
 
     return {
@@ -626,20 +883,25 @@ export class BudgetsService {
       periodStart,
       periodEnd,
       totalBudgeted,
-      totalSpent,
-      totalIncome,
-      remaining,
-      percentUsed,
+      ...spentTotals,
+      valuationComplete,
+      incomeMissingRatePairs: incomeMissingPairs,
+      ...income,
       incomeLinked: budget.incomeLinked,
       actualIncome,
       outsideTransferIncome,
       categoryBreakdown,
+      provisionalCount,
     };
   }
 
   /**
-   * The next occurrence of every outflow schedule due by `periodEnd`, priced at
-   * what it would actually cost today. An occurrence that fell due in the last
+   * The next occurrence of every outflow schedule due by `periodEnd` (and every
+   * zero-amount reminder), priced at what it would actually cost today. Only
+   * what this budget tracks is listed: nothing settling out of an excluded
+   * account, and a transfer only where posting it would add to the budget's
+   * spent (`transferCountsAgainstBudget`). A row's `amountDue` is the whole
+   * occurrence and its `amount` the part that counts. An occurrence that fell due in the last
    * `OVERDUE_CARRY_DAYS` and was neither posted nor skipped is still owed, so it
    * is the schedule's next one, listed on the date it was due: the balance
    * forecasts apply it too (discussion #1784), and safe-to-spend must not count
@@ -654,6 +916,7 @@ export class BudgetsService {
   async getUpcomingBills(
     userId: string,
     periodEnd: string,
+    budget: Pick<Budget, "categories" | "config">,
   ): Promise<UpcomingBill[]> {
     const occurrences = await this.occurrences.findOccurrences(
       userId,
@@ -663,35 +926,78 @@ export class BudgetsService {
         // One row per schedule, which is the shape this list has always had.
         maxOccurrences: 1,
       },
-      { outflowsOnly: true },
+      { outflowsOnly: true, includeZeroAmount: true },
     );
 
-    return occurrences.map((occurrence) => ({
-      id: occurrence.scheduledTransactionId,
-      name: occurrence.schedule.name,
-      amount: occurrence.amount === null ? null : Math.abs(occurrence.amount),
-      currencyCode: occurrence.currencyCode,
-      amountComplete: occurrence.complete,
-      dueDate: occurrence.dueDate,
-      categoryId: occurrence.schedule.categoryId,
-    }));
+    // A bill counts what posting it would add to the budget's spent. An
+    // occurrence settling out of an excluded account adds nothing (the cash
+    // leg's account, which the actuals filter on). A transfer adds only where
+    // the actuals would count it (`transferCountsAgainstBudget`): a plain one
+    // untracked, or a split made only of untracked transfer lines, is not a
+    // bill at all. The bills page and calendar still list every transfer.
+    const excluded = budgetExcludedAccountIds(budget.config);
+    const counts = (
+      transferAccountId: string | null,
+      categoryId: string | null,
+    ) =>
+      transferCountsAgainstBudget(
+        budget.categories ?? [],
+        { transferAccountId, categoryId },
+        excluded,
+      );
+    return occurrences.flatMap((occurrence) => {
+      const { schedule } = occurrence;
+      if (excluded.includes(occurrence.settlementAccountId)) return [];
+      if (
+        schedule.isTransfer &&
+        !counts(schedule.transferAccountId, occurrence.categoryId)
+      ) {
+        return [];
+      }
+      // A split's transfer lines are not spending, unless the budget tracks
+      // where they go: the amount is the part that is.
+      const spending = nonTransferAmount(occurrence, (line) =>
+        counts(line.transferAccountId, line.categoryId ?? null),
+      );
+      if (occurrence.transferLines.length > 0 && spending === 0) return [];
+      return [
+        {
+          id: occurrence.scheduledTransactionId,
+          name: schedule.name,
+          // Spending, so only where that part is an outflow: a refund beside a
+          // larger transfer line adds nothing to the totals.
+          amount: spending === null ? null : spending < 0 ? -spending : 0,
+          // What is due is the whole occurrence, as the bills page and the
+          // reminder email print it.
+          amountDue:
+            occurrence.amount === null ? null : Math.abs(occurrence.amount),
+          currencyCode: occurrence.currencyCode,
+          amountComplete: spending !== null,
+          // A schedule left at 0 until the amount arrives (issue #1124).
+          isReminder: occurrence.amount === 0,
+          dueDate: occurrence.dueDate,
+          categoryId: occurrence.categoryId,
+        },
+      ];
+    });
   }
 
   async getVelocity(
     userId: string,
     budgetId: string,
   ): Promise<{
-    dailyBurnRate: number;
-    projectedTotal: number;
+    projectionMissingRatePairs: string[];
+    dailyBurnRate: number | null;
+    projectedTotal: number | null;
     budgetTotal: number;
-    projectedVariance: number;
+    projectedVariance: number | null;
     /** `null` when `trulyAvailable` is unknown -- it is derived from it. */
     safeDailySpend: number | null;
     daysElapsed: number;
     daysRemaining: number;
     totalDays: number;
     currentSpent: number;
-    paceStatus: "under" | "on_track" | "over";
+    paceStatus: "under" | "on_track" | "over" | null;
     upcomingBills: UpcomingBill[];
     /**
      * `null` when any upcoming bill's current amount is unknown (issue #1247):
@@ -708,44 +1014,60 @@ export class BudgetsService {
      * pair to name.
      */
     upcomingBillsMissingRates: string[];
-    /** `null` when the upcoming-bills total is unknown. */
+    /** `null` when the upcoming-bills total or the period's spending is unknown. */
     trulyAvailable: number | null;
+    /**
+     * `false` when an expense line had a row with no rate to the budget
+     * currency: the period's spending is unknown, so `trulyAvailable` and
+     * `safeDailySpend` are `null` (audit #2365 p).
+     */
+    spendingComplete: boolean;
+    /** The pairs with no rate behind unknown spending; empty while complete. */
+    spendingMissingRatePairs: string[];
+    /**
+     * `false` when an income-linked budget's income had a row with no rate:
+     * `budgetTotal` derives from it, so `trulyAvailable`, `safeDailySpend`,
+     * `projectedVariance` and `paceStatus` are `null`.
+     */
+    budgetedComplete: boolean;
+    /** The income's pairs behind an unknown budget. */
+    budgetedMissingRatePairs: string[];
   }> {
     const budget = await this.findOne(userId, budgetId);
     const { periodStart, periodEnd } = this.getCurrentPeriodDates(budget);
 
-    const today = new Date();
-    const startDate = new Date(periodStart);
-    const endDate = new Date(periodEnd);
-
-    // periodEnd is the inclusive last day, so the period spans one more day.
-    const totalDays =
-      Math.ceil(
-        (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ) + 1;
-    const daysElapsed = Math.max(
-      1,
-      Math.ceil(
-        (today.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ),
-    );
-    const daysRemaining = Math.max(0, totalDays - daysElapsed);
-
-    const { lines: categoryBreakdown } = await this.getCachedCategoryActuals(
-      userId,
-      budget,
+    const todayStr = todayYMD();
+    const { totalDays, daysElapsed, daysRemaining } = budgetPaceWindow(
       periodStart,
       periodEnd,
+      todayStr,
     );
 
+    const { lines: categoryBreakdown, paceByLine } =
+      await this.getCachedCategoryActuals(
+        userId,
+        budget,
+        periodStart,
+        periodEnd,
+        todayStr,
+      );
+
     const expenseCategories = categoryBreakdown.filter((c) => !c.isIncome);
-    const currentSpent = sumMoney(expenseCategories.map((c) => c.spent));
+    const projection = projectBudgetSpending(
+      paceByLine?.values() ?? [],
+      daysElapsed,
+      daysRemaining,
+    );
+    const { currentSpent, dailyBurnRate, projectedTotal } = projection;
     const budgetTotal = sumMoney(expenseCategories.map((c) => c.budgeted));
 
-    const upcomingBills = await this.getUpcomingBills(userId, periodEnd);
+    const upcomingBills = await this.getUpcomingBills(
+      userId,
+      periodEnd,
+      budget,
+    );
     // Today on the caller's own clock, so the rate is the one the bills list is
     // showing rather than one from the container's timezone.
-    const todayStr = todayYMD();
     // Every bill converted into the budget's own currency before it joins the
     // total, because that is the currency `remaining` is in.
     //
@@ -760,6 +1082,7 @@ export class BudgetsService {
     // owns the memoized per-pair lookup, the rejecting rate resolver, and both
     // ways a component goes missing. This block used to be written out here and
     // again in the AI/MCP rollup, comments included.
+    // shortcut: budget figures are read at 4 places on every budget surface; coin-precise budgets need getSummary, dashboard-summary and projectBudgetSpending together.
     const billsTotal = await convertingTotal(
       upcomingBills.map((bill) => ({
         amount: bill.amount,
@@ -773,12 +1096,23 @@ export class BudgetsService {
     const totalUpcomingBills = billsTotal.total;
     const upcomingBillsMissingRates = billsTotal.missingPairs;
 
-    const dailyBurnRate = currentSpent / daysElapsed;
-    const projectedTotal = dailyBurnRate * totalDays;
-    const projectedVariance = projectedTotal - budgetTotal;
-    const remaining = roundMoney(budgetTotal - currentSpent);
+    // Available funds still include transactions booked for the whole period.
+    // A line with an unconverted row makes the spending unknown, not small.
+    const {
+      remaining,
+      valuationComplete,
+      missingRatePairs,
+      budgetedComplete,
+      budgetedMissingRatePairs,
+    } = expenseSpentTotals(expenseCategories, budgetTotal);
+
+    // A budget derived from partial income is no yardstick for the projection.
+    const projectedVariance =
+      projectedTotal === null || !budgetedComplete
+        ? null
+        : roundMoney(projectedTotal - budgetTotal);
     const trulyAvailable =
-      totalUpcomingBills === null
+      totalUpcomingBills === null || remaining === null
         ? null
         : roundMoney(remaining - totalUpcomingBills);
     const safeDailySpend =
@@ -788,9 +1122,16 @@ export class BudgetsService {
           ? Math.max(0, trulyAvailable / daysRemaining)
           : 0;
 
-    let paceStatus: "under" | "on_track" | "over";
-    const paceRatio = budgetTotal > 0 ? projectedTotal / budgetTotal : 0;
-    if (budgetTotal === 0 || paceRatio <= 0.95) {
+    let paceStatus: "under" | "on_track" | "over" | null;
+    const paceRatio =
+      projectedTotal === null || !budgetedComplete
+        ? null
+        : budgetTotal > 0
+          ? projectedTotal / budgetTotal
+          : 0;
+    if (paceRatio === null) {
+      paceStatus = null;
+    } else if (budgetTotal === 0 || paceRatio <= 0.95) {
       paceStatus = "under";
     } else if (paceRatio <= 1.05) {
       paceStatus = "on_track";
@@ -799,10 +1140,11 @@ export class BudgetsService {
     }
 
     return {
-      dailyBurnRate: roundMoney(dailyBurnRate),
-      projectedTotal: roundMoney(projectedTotal),
+      projectionMissingRatePairs: projection.missingRatePairs,
+      dailyBurnRate,
+      projectedTotal,
       budgetTotal,
-      projectedVariance: roundMoney(projectedVariance),
+      projectedVariance,
       safeDailySpend:
         safeDailySpend === null ? null : roundMoney(safeDailySpend),
       daysElapsed,
@@ -816,6 +1158,10 @@ export class BudgetsService {
       upcomingBillsComplete,
       upcomingBillsMissingRates,
       trulyAvailable,
+      spendingComplete: valuationComplete,
+      spendingMissingRatePairs: missingRatePairs,
+      budgetedComplete,
+      budgetedMissingRatePairs,
     };
   }
 
@@ -1011,11 +1357,20 @@ export class BudgetsService {
     budgetId: string;
     budgetName: string;
     totalBudgeted: number;
-    totalSpent: number;
-    remaining: number;
-    percentUsed: number;
-    safeDailySpend: number;
+    /** `null` while `valuationComplete` is `false`; `knownTotalSpent` is then the converted part. */
+    totalSpent: number | null;
+    knownTotalSpent: number;
+    remaining: number | null;
+    percentUsed: number | null;
+    valuationComplete: boolean;
+    missingRatePairs: string[];
+    /** `false`: `totalBudgeted` derives from income with no rate; `remaining` and `percentUsed` are `null`. */
+    budgetedComplete: boolean;
+    budgetedMissingRatePairs: string[];
+    /** `null` when `remaining` is unknown. */
+    safeDailySpend: number | null;
     daysRemaining: number;
+    /** Complete lines only; an incomplete line cannot be ranked. */
     topCategories: Array<{
       categoryName: string;
       budgeted: number;
@@ -1023,25 +1378,20 @@ export class BudgetsService {
       remaining: number;
       percentUsed: number;
     }>;
+    /** Lines whose figures are unknown; `knownSpent` is their converted part. */
+    incompleteCategories: Array<{
+      budgetCategoryId: string;
+      categoryName: string;
+      budgeted: number;
+      knownSpent: number;
+      missingRatePairs: string[];
+    }>;
   } | null> {
-    const budgets = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Budget).find({
-        where: { userId, isActive: true },
-        relations: [
-          "categories",
-          "categories.category",
-          "categories.category.parent",
-          "categories.transferAccount",
-        ],
-        order: { createdAt: "DESC" },
-      }),
-    );
+    // Read once, as getBudgetSummary does, so the pace window has one day.
+    const todayStr = todayYMD();
+    const budget = await this.findNewestActiveBudget(userId);
+    if (!budget) return null;
 
-    if (budgets.length === 0) {
-      return null;
-    }
-
-    const budget = budgets[0];
     const { periodStart, periodEnd } = this.getCurrentPeriodDates(budget);
 
     const { lines: categoryBreakdown } = await this.getCachedCategoryActuals(
@@ -1054,32 +1404,23 @@ export class BudgetsService {
     const expenseCategories = categoryBreakdown.filter((c) => !c.isIncome);
 
     const totalBudgeted = sumMoney(expenseCategories.map((c) => c.budgeted));
-    const totalSpent = sumMoney(expenseCategories.map((c) => c.spent));
-    const remaining = roundMoney(totalBudgeted - totalSpent);
-    const percentUsed =
-      totalBudgeted > 0
-        ? Math.round((totalSpent / totalBudgeted) * 10000) / 100
-        : 0;
+    const spentTotals = expenseSpentTotals(expenseCategories, totalBudgeted);
+    const { remaining } = spentTotals;
 
-    const today = new Date();
-    const startDate = new Date(periodStart);
-    const endDate = new Date(periodEnd);
-    // periodEnd is the inclusive last day, so the period spans one more day.
-    const totalDays =
-      Math.ceil(
-        (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ) + 1;
-    const daysElapsed = Math.max(
-      1,
-      Math.ceil(
-        (today.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
-      ),
+    const { daysRemaining } = budgetPaceWindow(
+      periodStart,
+      periodEnd,
+      todayStr,
     );
-    const daysRemaining = Math.max(0, totalDays - daysElapsed);
     const safeDailySpend =
-      daysRemaining > 0 ? Math.max(0, remaining / daysRemaining) : 0;
+      remaining === null
+        ? null
+        : daysRemaining > 0
+          ? Math.max(0, remaining / daysRemaining)
+          : 0;
 
-    const topCategories = [...expenseCategories]
+    const topCategories = expenseCategories
+      .filter(lineFiguresKnown)
       .sort((a, b) => b.percentUsed - a.percentUsed)
       .slice(0, 3)
       .map((c) => ({
@@ -1089,17 +1430,26 @@ export class BudgetsService {
         remaining: c.remaining,
         percentUsed: c.percentUsed,
       }));
+    const incompleteCategories = expenseCategories
+      .filter((c) => !lineFiguresKnown(c))
+      .map((c) => ({
+        budgetCategoryId: c.budgetCategoryId,
+        categoryName: c.categoryName,
+        budgeted: c.budgeted,
+        knownSpent: c.spent,
+        missingRatePairs: lineUnknownPairs(c),
+      }));
 
     return {
       budgetId: budget.id,
       budgetName: budget.name,
       totalBudgeted,
-      totalSpent,
-      remaining,
-      percentUsed,
-      safeDailySpend: roundMoney(safeDailySpend),
+      ...spentTotals,
+      safeDailySpend:
+        safeDailySpend === null ? null : roundMoney(safeDailySpend),
       daysRemaining,
       topCategories,
+      incompleteCategories,
     };
   }
 
@@ -1114,22 +1464,15 @@ export class BudgetsService {
         spent: number;
         remaining: number;
         percentUsed: number;
+        /** `false`: `spent` is the converted part (a row had no rate). */
+        valuationComplete: boolean;
+        /** `false`: `budgeted` derives from income with no rate. */
+        budgetedComplete: boolean;
+        missingRatePairs: string[];
+        budgetedMissingRatePairs: string[];
       }
     >
   > {
-    const budgets = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(Budget).find({
-        where: { userId, isActive: true },
-        relations: [
-          "categories",
-          "categories.category",
-          "categories.category.parent",
-          "categories.transferAccount",
-        ],
-        order: { createdAt: "DESC" },
-      }),
-    );
-
     const result = new Map<
       string,
       {
@@ -1137,12 +1480,17 @@ export class BudgetsService {
         spent: number;
         remaining: number;
         percentUsed: number;
+        valuationComplete: boolean;
+        budgetedComplete: boolean;
+        missingRatePairs: string[];
+        budgetedMissingRatePairs: string[];
       }
     >();
 
-    if (budgets.length === 0 || categoryIds.length === 0) return result;
+    if (categoryIds.length === 0) return result;
+    const budget = await this.findNewestActiveBudget(userId);
+    if (!budget) return result;
 
-    const budget = budgets[0];
     const { periodStart, periodEnd } = this.getCurrentPeriodDates(budget);
 
     const { lines: categoryBreakdown } = await this.getCachedCategoryActuals(
@@ -1163,6 +1511,10 @@ export class BudgetsService {
           spent: breakdown.spent,
           remaining: breakdown.remaining,
           percentUsed: breakdown.percentUsed,
+          valuationComplete: breakdown.valuationComplete,
+          budgetedComplete: breakdown.budgetedComplete,
+          missingRatePairs: breakdown.missingRatePairs,
+          budgetedMissingRatePairs: breakdown.budgetedMissingRatePairs,
         });
       }
     }
@@ -1170,12 +1522,32 @@ export class BudgetsService {
     return result;
   }
 
+  /**
+   * The budget the dashboard widget and the category status read: the newest
+   * active one, with the relations its actuals need. One budget is loaded,
+   * not every active budget with its lines.
+   */
+  private findNewestActiveBudget(userId: string): Promise<Budget | null> {
+    return withScopedDb(this.dataSource, (m) =>
+      m.getRepository(Budget).findOne({
+        where: { userId, isActive: true },
+        relations: [
+          "categories",
+          "categories.category",
+          "categories.category.parent",
+          "categories.transferAccount",
+        ],
+        order: { createdAt: "DESC" },
+      }),
+    );
+  }
+
   private getCurrentPeriodDates(_budget: Budget): PeriodDateRange {
     return getCurrentMonthPeriodDates();
   }
 
-  /** Drops a budget's cached actuals once its lines or config changed. */
-  private invalidateCategoryActuals(budgetId: string): void {
+  /** Drops cached figures after a budget edit or a period close commits. */
+  invalidateCategoryActuals(budgetId: string): void {
     for (const key of this.categoryActualsCache.keys()) {
       if (key.startsWith(`${budgetId}:`)) this.categoryActualsCache.delete(key);
     }
@@ -1186,8 +1558,9 @@ export class BudgetsService {
     budget: Budget,
     periodStart: string,
     periodEnd: string,
+    paceThrough?: string,
   ) {
-    const key = `${budget.id}:${periodStart}:${periodEnd}`;
+    const key = `${budget.id}:${periodStart}:${periodEnd}:${paceThrough ?? ""}`;
     const cached = this.categoryActualsCache.get(key);
     const now = Date.now();
 
@@ -1201,6 +1574,7 @@ export class BudgetsService {
       budget,
       periodStart,
       periodEnd,
+      paceThrough,
     );
     this.categoryActualsCache.set(key, { data: promise, timestamp: now });
 
@@ -1219,6 +1593,7 @@ export class BudgetsService {
     budget: Budget,
     periodStart: string,
     periodEnd: string,
+    paceThrough?: string,
   ): Promise<CategoryActuals> {
     const budgetCategories = budget.categories || [];
 
@@ -1228,21 +1603,33 @@ export class BudgetsService {
       budgetCategories.length === 0 &&
       !budgetTransfersInAsIncome(budget.config)
     ) {
-      return { lines: [], outsideTransferIncome: 0 };
+      return {
+        lines: [],
+        outsideTransferIncome: 0,
+        provisionalCount: 0,
+        outsideTransferIncomeComplete: true,
+        outsideMissingPairs: [],
+      };
     }
 
     // The two spending queries share one scoped transaction so the direct and
     // split halves of a category's total come from the same snapshot.
-    const spending = await withScopedDb(this.dataSource, (m) =>
-      queryCategorySpending(
-        m.getRepository(Transaction),
-        m.getRepository(TransactionSplit),
-        userId,
-        budgetCategories,
-        periodStart,
-        periodEnd,
-        budget.id,
-      ),
+    const { spending, rolloverIn } = await withScopedDb(
+      this.dataSource,
+      async (m) => {
+        const spending = await queryCategorySpending(
+          m.getRepository(Transaction),
+          m.getRepository(TransactionSplit),
+          userId,
+          budgetCategories,
+          periodStart,
+          periodEnd,
+          budget.id,
+          paceThrough,
+        );
+        const rolloverIn = await loadExpenseRolloverIn(m, budget, periodStart);
+        return { spending, rolloverIn };
+      },
     );
 
     // An income-linked budget derives its lines from the income the same
@@ -1251,15 +1638,20 @@ export class BudgetsService {
     const actualIncome = budget.incomeLinked
       ? resolveBudgetIncome(budgetCategories, spending)
       : 0;
+    // Its percentage lines are only as known as that income is.
+    const incomeCompleteness = budget.incomeLinked
+      ? resolveBudgetIncomeCompleteness(budgetCategories, spending)
+      : { complete: true, missingRatePairs: [] as string[] };
 
     const lines = budgetCategories.map((bc) => {
       const percentage =
         budget.incomeLinked && !bc.isIncome ? Number(bc.amount) : null;
-      const budgeted = resolveBudgetLineBudgeted(
+      const planned = resolveBudgetLineBudgeted(
         bc,
         budget.incomeLinked,
         actualIncome,
       );
+      const budgeted = effectiveLineBudget(planned, rolloverIn.get(bc.id));
 
       const spent = resolveCategorySpent(
         bc,
@@ -1268,6 +1660,9 @@ export class BudgetsService {
         spending.transferIncomeMap,
       );
       const categoryName = resolveCategoryName(bc);
+      const spentComplete = resolveCategorySpentOrNull(bc, spending) !== null;
+      const budgetedComplete =
+        bc.isIncome || !budget.incomeLinked || incomeCompleteness.complete;
       const remaining = roundMoney(budgeted - spent);
       const percentUsed =
         budgeted > 0 ? Math.round((spent / budgeted) * 10000) / 100 : 0;
@@ -1276,19 +1671,34 @@ export class BudgetsService {
         budgetCategoryId: bc.id,
         categoryId: bc.categoryId,
         categoryName,
+        planned,
         budgeted,
         spent,
         remaining,
         percentUsed,
         isIncome: bc.isIncome,
         isTransfer: bc.isTransfer,
+        isTransferFunding: isTransferFundingLine(bc),
         percentage,
+        provisionalCount: resolveCategoryProvisionalCount(bc, spending),
+        valuationComplete: spentComplete,
+        budgetedComplete,
+        missingRatePairs: spentComplete
+          ? []
+          : resolveCategoryMissingPairs(bc, spending),
+        budgetedMissingRatePairs: budgetedComplete
+          ? []
+          : incomeCompleteness.missingRatePairs,
       };
     });
 
     return {
       lines,
+      paceByLine: spending.paceByLine,
       outsideTransferIncome: resolveOutsideTransferIncome(spending),
+      provisionalCount: spending.provisionalCount,
+      outsideTransferIncomeComplete: spending.outsideTransferIncomeComplete,
+      outsideMissingPairs: spending.outsideMissingPairs,
     };
   }
 }

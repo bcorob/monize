@@ -2,16 +2,23 @@ import { Injectable } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { SpendingReportsService } from "./spending-reports.service";
-import { IncomeReportsService } from "./income-reports.service";
+import {
+  IncomeExpensePeriodAggregates,
+  IncomeReportsService,
+} from "./income-reports.service";
 import { ReportCurrencyService } from "./report-currency.service";
-import { roundMoney, sumMoney } from "../common/round.util";
+import { reportFigureOrNull } from "../common/report-figure";
+import { FxAggregate } from "../common/fx-aggregate";
 import { UserPreference } from "../users/entities/user-preference.entity";
 import {
   NumberT,
   defaultNumberT,
   numberFormatterFor,
 } from "../common/number-locale.util";
-import { NetWorthService } from "../net-worth/net-worth.service";
+import {
+  MonthlyNetWorthWithAggregate,
+  NetWorthService,
+} from "../net-worth/net-worth.service";
 import { PortfolioService, TopMover } from "../securities/portfolio.service";
 import { PortfolioPeriodResultService } from "../net-worth/portfolio-period-result.service";
 import { todayYMD } from "../common/date-utils";
@@ -25,14 +32,26 @@ import {
   MonthlyComparisonIncomeExpenses,
   MonthlyComparisonNotes,
   MonthlyComparisonExpenses,
-  CategorySpendingSnapshot,
   CategorySpendingComparisonItem,
   TopCategoriesComparison,
   MonthlyComparisonNetWorth,
   MonthlyComparisonInvestments,
   InvestmentAccountPerformance,
   InvestmentTopMover,
+  SpendingByCategoryResponse,
 } from "./dto";
+
+/** One window's Spending by Category, with each listed category's aggregate. */
+interface SpendingWithAggregates {
+  response: SpendingByCategoryResponse;
+  categories: ReadonlyMap<string | null, FxAggregate>;
+}
+
+/** A month with no rows earned and spent nothing: a known zero. */
+const emptyMonth = (): IncomeExpensePeriodAggregates => ({
+  income: new FxAggregate(),
+  expenses: new FxAggregate(),
+});
 
 @Injectable()
 export class MonthlyComparisonService {
@@ -68,6 +87,10 @@ export class MonthlyComparisonService {
 
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
+    // Every figure leaves rounded once at the reporting currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6), as the
+    // reports this one reads round theirs.
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     // Fetch all data in parallel
     const [
@@ -78,25 +101,33 @@ export class MonthlyComparisonService {
       netWorthHistory,
       topMovers,
     ] = await Promise.all([
-      this.incomeReports.getIncomeVsExpenses(userId, currentStart, currentEnd),
-      this.incomeReports.getIncomeVsExpenses(
+      this.incomeReports.getIncomeVsExpensesWithAggregates(
+        userId,
+        currentStart,
+        currentEnd,
+      ),
+      this.incomeReports.getIncomeVsExpensesWithAggregates(
         userId,
         previousStart,
         previousEnd,
       ),
-      this.spendingReports.getSpendingByCategory(
+      this.spendingReports.getSpendingByCategoryWithAggregates(
         userId,
         currentStart,
         currentEnd,
         { rollupToParent: false },
       ),
-      this.spendingReports.getSpendingByCategory(
+      this.spendingReports.getSpendingByCategoryWithAggregates(
         userId,
         previousStart,
         previousEnd,
         { rollupToParent: false },
       ),
-      this.netWorthService.getMonthlyNetWorth(userId, historyStart, currentEnd),
+      this.netWorthService.getMonthlyNetWorthWithAggregates(
+        userId,
+        historyStart,
+        currentEnd,
+      ),
       this.portfolioService.getMonthOverMonthMovers(
         userId,
         currentEnd,
@@ -104,39 +135,84 @@ export class MonthlyComparisonService {
       ),
     ]);
 
-    // Extract single-month income/expenses from the responses. The bucket key
-    // for a month IS `YYYY-MM`, which is what this comparison asks for.
-    const curData = currentIncExp.data.find((d) => d.period === month);
-    const prevData = previousIncExp.data.find(
-      (d) => d.period === previousMonthStr,
+    // Each month's income and expenses as aggregates. The bucket key for a
+    // month IS `YYYY-MM`, which is what this comparison asks for.
+    const cur = currentIncExp.periods.get(month) ?? emptyMonth();
+    const prev = previousIncExp.periods.get(previousMonthStr) ?? emptyMonth();
+    // A month's savings is its own net, income less expenses before either is
+    // rounded (docs/specs/report-rounding-and-aggregation.md rule 2).
+    const currentSavings = FxAggregate.difference(cur.income, cur.expenses);
+    const previousSavings = FxAggregate.difference(prev.income, prev.expenses);
+
+    // Build income/expenses section. Each figure is its aggregate read once,
+    // and each change the difference of the two months' aggregates read once:
+    // the difference of the two readings could sit a unit off the exact
+    // change (rule 4).
+    // The source excludes unpriced rows before building the period aggregates.
+    // Read completeness from each requested window, including an all-unpriced one.
+    const partialFlows = (
+      missingCurrencies: string[] | undefined,
+      monthFlows: IncomeExpensePeriodAggregates,
+      savings: FxAggregate,
+    ) =>
+      missingCurrencies?.length
+        ? {
+            missingCurrencies,
+            knownIncome: monthFlows.income.knownSubtotalAt(places),
+            knownExpenses: monthFlows.expenses.knownSubtotalAt(places),
+            knownSavings: savings.knownSubtotalAt(places),
+          }
+        : undefined;
+    const currentPartial = partialFlows(
+      currentIncExp.response.missingCurrencies,
+      cur,
+      currentSavings,
     );
-
-    const currentIncome = curData?.income ?? 0;
-    const previousIncome = prevData?.income ?? 0;
-    const currentExpenses = curData?.expenses ?? 0;
-    const previousExpenses = prevData?.expenses ?? 0;
-    const currentSavings = currentIncome - currentExpenses;
-    const previousSavings = previousIncome - previousExpenses;
-
-    // Build income/expenses section
+    const previousPartial = partialFlows(
+      previousIncExp.response.missingCurrencies,
+      prev,
+      previousSavings,
+    );
+    const comparable = !currentPartial && !previousPartial;
     const incomeExpenses: MonthlyComparisonIncomeExpenses = {
+      currentPartial,
+      previousPartial,
       currentMonth: month,
       previousMonth: previousMonthStr,
-      currentIncome,
-      previousIncome,
-      incomeChange: currentIncome - previousIncome,
-      incomeChangePercent: this.percentChange(previousIncome, currentIncome),
-      currentExpenses,
-      previousExpenses,
-      expensesChange: currentExpenses - previousExpenses,
-      expensesChangePercent: this.percentChange(
-        previousExpenses,
-        currentExpenses,
-      ),
-      currentSavings,
-      previousSavings,
-      savingsChange: currentSavings - previousSavings,
-      savingsChangePercent: this.percentChange(previousSavings, currentSavings),
+      currentIncome: currentPartial ? null : cur.income.knownSubtotalAt(places),
+      previousIncome: previousPartial
+        ? null
+        : prev.income.knownSubtotalAt(places),
+      incomeChange: !comparable
+        ? null
+        : this.change(cur.income, prev.income, places),
+      incomeChangePercent: !comparable
+        ? null
+        : this.percentChange(prev.income, cur.income, places),
+      currentExpenses: currentPartial
+        ? null
+        : cur.expenses.knownSubtotalAt(places),
+      previousExpenses: previousPartial
+        ? null
+        : prev.expenses.knownSubtotalAt(places),
+      expensesChange: !comparable
+        ? null
+        : this.change(cur.expenses, prev.expenses, places),
+      expensesChangePercent: !comparable
+        ? null
+        : this.spendingPercent(prev.expenses, cur.expenses, places),
+      currentSavings: currentPartial
+        ? null
+        : currentSavings.knownSubtotalAt(places),
+      previousSavings: previousPartial
+        ? null
+        : previousSavings.knownSubtotalAt(places),
+      savingsChange: !comparable
+        ? null
+        : this.change(currentSavings, previousSavings, places),
+      savingsChangePercent: !comparable
+        ? null
+        : this.percentChange(previousSavings, currentSavings, places),
     };
 
     // Build month labels
@@ -150,8 +226,14 @@ export class MonthlyComparisonService {
     const prefs = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(UserPreference).findOne({ where: { userId } }),
     );
+    // Each note's "more" or "less" reads the change's sign before it is
+    // rounded (rule 5): a fall of 0.004 is less, though it reads 0.00.
     const notes = this.buildNotes(
       incomeExpenses,
+      {
+        savings: FxAggregate.difference(currentSavings, previousSavings).sign,
+        income: FxAggregate.difference(cur.income, prev.income).sign,
+      },
       currentMonthLabel,
       previousMonthLabel,
       defaultCurrency,
@@ -160,19 +242,20 @@ export class MonthlyComparisonService {
 
     // Build expense comparison
     const expenses = this.buildExpenseComparison(
-      currentSpending.data,
-      previousSpending.data,
+      currentSpending,
+      previousSpending,
+      places,
     );
 
     // Build top 5 categories
     const topCategories: TopCategoriesComparison = {
-      currentMonth: currentSpending.data.slice(0, 5).map((c) => ({
+      currentMonth: currentSpending.response.data.slice(0, 5).map((c) => ({
         categoryId: c.categoryId,
         categoryName: c.categoryName,
         color: c.color,
         total: c.total,
       })),
-      previousMonth: previousSpending.data.slice(0, 5).map((c) => ({
+      previousMonth: previousSpending.response.data.slice(0, 5).map((c) => ({
         categoryId: c.categoryId,
         categoryName: c.categoryName,
         color: c.color,
@@ -185,6 +268,7 @@ export class MonthlyComparisonService {
       netWorthHistory,
       month,
       previousMonthStr,
+      places,
     );
 
     // Build investment performance
@@ -192,6 +276,7 @@ export class MonthlyComparisonService {
       userId,
       currentEnd,
       defaultCurrency,
+      places,
       topMovers,
     );
 
@@ -212,6 +297,7 @@ export class MonthlyComparisonService {
 
   private buildNotes(
     ie: MonthlyComparisonIncomeExpenses,
+    direction: { savings: number; income: number },
     currentLabel: string,
     previousLabel: string,
     currency: string,
@@ -219,14 +305,23 @@ export class MonthlyComparisonService {
   ): MonthlyComparisonNotes {
     const fmt = (amount: number) => n.formatCurrency(amount, currency);
 
+    if (
+      ie.savingsChangePercent === null ||
+      ie.currentSavings === null ||
+      ie.currentIncome === null ||
+      ie.incomeChange === null
+    ) {
+      return { savingsNote: null, incomeNote: null };
+    }
+
     const savingsDirection =
-      ie.savingsChange >= 0
+      direction.savings >= 0
         ? `${n.formatPercent(Math.abs(ie.savingsChangePercent), 1)} more`
         : `${n.formatPercent(Math.abs(ie.savingsChangePercent), 1)} less`;
     const savingsNote = `In ${currentLabel}, you saved ${savingsDirection} than ${previousLabel} for a total of ${fmt(ie.currentSavings)}`;
 
     const incomeDirection =
-      ie.incomeChange >= 0
+      direction.income >= 0
         ? `${fmt(Math.abs(ie.incomeChange))} more`
         : `${fmt(Math.abs(ie.incomeChange))} less`;
     const incomeNote = `Your total income in ${currentLabel} was ${fmt(ie.currentIncome)} which is ${incomeDirection} than ${previousLabel}`;
@@ -235,32 +330,12 @@ export class MonthlyComparisonService {
   }
 
   private buildExpenseComparison(
-    currentData: {
-      categoryId: string | null;
-      categoryName: string;
-      color: string | null;
-      total: number;
-    }[],
-    previousData: {
-      categoryId: string | null;
-      categoryName: string;
-      color: string | null;
-      total: number;
-    }[],
+    current: SpendingWithAggregates,
+    previous: SpendingWithAggregates,
+    places: number,
   ): MonthlyComparisonExpenses {
-    const currentMonth: CategorySpendingSnapshot[] = currentData.map((c) => ({
-      categoryId: c.categoryId,
-      categoryName: c.categoryName,
-      color: c.color,
-      total: c.total,
-    }));
-    const previousMonth: CategorySpendingSnapshot[] = previousData.map((c) => ({
-      categoryId: c.categoryId,
-      categoryName: c.categoryName,
-      color: c.color,
-      total: c.total,
-    }));
-
+    const currentData = current.response.data;
+    const previousData = previous.response.data;
     // Merge into comparison table
     const allCategories = new Map<
       string,
@@ -268,10 +343,16 @@ export class MonthlyComparisonService {
         categoryId: string | null;
         categoryName: string;
         color: string | null;
-        currentTotal: number;
-        previousTotal: number;
+        current: FxAggregate;
+        previous: FxAggregate;
       }
     >();
+
+    // A category a month did not list spent nothing in it: a known zero.
+    const aggregateOf = (
+      window: SpendingWithAggregates,
+      categoryId: string | null,
+    ): FxAggregate => window.categories.get(categoryId) ?? new FxAggregate();
 
     for (const c of currentData) {
       const key = c.categoryId || c.categoryName;
@@ -279,25 +360,36 @@ export class MonthlyComparisonService {
         categoryId: c.categoryId,
         categoryName: c.categoryName,
         color: c.color,
-        currentTotal: c.total,
-        previousTotal: 0,
+        current: aggregateOf(current, c.categoryId),
+        previous: new FxAggregate(),
       });
     }
     for (const c of previousData) {
       const key = c.categoryId || c.categoryName;
       const existing = allCategories.get(key);
       if (existing) {
-        existing.previousTotal = c.total;
+        existing.previous = aggregateOf(previous, c.categoryId);
       } else {
         allCategories.set(key, {
           categoryId: c.categoryId,
           categoryName: c.categoryName,
           color: c.color,
-          currentTotal: 0,
-          previousTotal: c.total,
+          current: new FxAggregate(),
+          previous: aggregateOf(previous, c.categoryId),
         });
       }
     }
+
+    const partial = ({ response }: SpendingWithAggregates) =>
+      response.totalSpending === null
+        ? {
+            knownSpending: response.knownSpending,
+            missingCurrencies: response.missingCurrencies,
+          }
+        : undefined;
+    const currentPartial = partial(current);
+    const previousPartial = partial(previous);
+    const comparable = !currentPartial && !previousPartial;
 
     const comparison: CategorySpendingComparisonItem[] = Array.from(
       allCategories.values(),
@@ -306,36 +398,42 @@ export class MonthlyComparisonService {
         categoryId: c.categoryId,
         categoryName: c.categoryName,
         color: c.color,
-        currentTotal: c.currentTotal,
-        previousTotal: c.previousTotal,
-        change: roundMoney(c.currentTotal - c.previousTotal),
-        changePercent: this.percentChange(c.previousTotal, c.currentTotal),
+        currentTotal: c.current.knownSubtotalAt(places),
+        previousTotal: c.previous.knownSubtotalAt(places),
+        change: comparable ? this.change(c.current, c.previous, places) : null,
+        changePercent: comparable
+          ? this.spendingPercent(c.previous, c.current, places)
+          : null,
       }))
       .sort((a, b) => b.currentTotal - a.currentTotal);
 
-    const currentTotal = sumMoney(currentData.map((c) => c.total));
-    const previousTotal = sumMoney(previousData.map((c) => c.total));
-
+    // Each month's total as Spending by Category rounds it, once from its
+    // categories' aggregates, never re-summed from their rounded rows.
     return {
-      currentMonth,
-      previousMonth,
+      netSpending:
+        current.response.netSpending && previous.response.netSpending,
+      currentMonth: currentData,
+      previousMonth: previousData,
       comparison,
-      currentTotal: roundMoney(currentTotal),
-      previousTotal: roundMoney(previousTotal),
+      currentTotal: current.response.totalSpending,
+      previousTotal: previous.response.totalSpending,
+      currentPartial,
+      previousPartial,
     };
   }
 
   private buildNetWorth(
-    history: {
-      month: string;
-      assets: number;
-      liabilities: number;
-      netWorth: number;
-      fxComplete: boolean;
-      missingRatePairs: string[];
-    }[],
+    history: Pick<
+      MonthlyNetWorthWithAggregate,
+      | "month"
+      | "netWorth"
+      | "netWorthAggregate"
+      | "fxComplete"
+      | "missingRatePairs"
+    >[],
     currentMonth: string,
     previousMonth: string,
+    places: number,
   ): MonthlyComparisonNetWorth {
     const monthlyHistory = history.map((h) => ({
       month: h.month,
@@ -355,14 +453,25 @@ export class MonthlyComparisonService {
     // way the series treats an empty month, not an unknown one.
     const resolve = (
       month: typeof current,
-    ): { known: number; complete: boolean; pairs: string[] } =>
+    ): {
+      known: number;
+      aggregate: FxAggregate;
+      complete: boolean;
+      pairs: string[];
+    } =>
       month
         ? {
             known: month.netWorth,
+            aggregate: month.netWorthAggregate,
             complete: month.fxComplete,
             pairs: month.missingRatePairs,
           }
-        : { known: 0, complete: true, pairs: [] };
+        : {
+            known: 0,
+            aggregate: new FxAggregate(),
+            complete: true,
+            pairs: [],
+          };
     const cur = resolve(current);
     const prev = resolve(previous);
 
@@ -378,9 +487,13 @@ export class MonthlyComparisonService {
       previousNetWorth,
       knownCurrentNetWorth: cur.known,
       knownPreviousNetWorth: prev.known,
-      netWorthChange: bothComplete ? cur.known - prev.known : null,
+      // The change is the difference of the two months' aggregates, read once
+      // (rule 4).
+      netWorthChange: bothComplete
+        ? this.change(cur.aggregate, prev.aggregate, places)
+        : null,
       netWorthChangePercent: bothComplete
-        ? this.percentChange(prev.known, cur.known)
+        ? this.percentChange(prev.aggregate, cur.aggregate, places)
         : null,
       fxComplete: bothComplete,
       missingRatePairs: [...new Set([...cur.pairs, ...prev.pairs])].sort(),
@@ -391,6 +504,7 @@ export class MonthlyComparisonService {
     userId: string,
     currentEnd: string,
     currency: string,
+    places: number,
     topMovers: TopMover[],
   ): Promise<MonthlyComparisonInvestments> {
     // Get investment accounts
@@ -445,18 +559,9 @@ export class MonthlyComparisonService {
       accountPerformance.push({
         accountId: account.id,
         accountName: (account.name || "").replace(" - Brokerage", ""),
-        currentValue:
-          result.investedValueEnd === null
-            ? null
-            : roundMoney(result.investedValueEnd),
-        startValue:
-          result.investedValueStart === null
-            ? null
-            : roundMoney(result.investedValueStart),
-        investmentPnl:
-          result.investmentPnl === null
-            ? null
-            : roundMoney(result.investmentPnl),
+        currentValue: reportFigureOrNull(result.investedValueEnd, places),
+        startValue: reportFigureOrNull(result.investedValueStart, places),
+        investmentPnl: reportFigureOrNull(result.investmentPnl, places),
         returnPercent:
           result.investmentReturnPercent === null
             ? null
@@ -491,11 +596,54 @@ export class MonthlyComparisonService {
     };
   }
 
-  private percentChange(previous: number, current: number): number {
-    if (previous === 0) return current === 0 ? 0 : 100;
+  /**
+   * `current` less `previous`, rounded once from the two aggregates at
+   * `places`: the difference of their readings can sit a unit off the exact
+   * change (docs/specs/report-rounding-and-aggregation.md rule 4).
+   */
+  private change(
+    current: FxAggregate,
+    previous: FxAggregate,
+    places: number,
+  ): number {
+    return FxAggregate.difference(current, previous).knownSubtotalAt(places);
+  }
+
+  /**
+   * The change as a percentage of `previous`, worked out from the unrounded
+   * values and rounded once (rule 8), over a `previous` that reads as money at
+   * `places`, as `compare_periods` takes its base: 0.004 USD reads 0.00 and is
+   * no base, where a cent over it read as a 2,499,900% change. Without a base
+   * the change is 100, or 0 when `current` reads as nothing too.
+   */
+  private percentChange(
+    previous: FxAggregate,
+    current: FxAggregate,
+    places: number,
+  ): number {
+    if (previous.knownSubtotalAt(places) === 0) {
+      return current.knownSubtotalAt(places) === 0 ? 0 : 100;
+    }
+    const change = FxAggregate.difference(current, previous);
     return (
-      Math.round(((current - previous) / Math.abs(previous)) * 10000) / 100
+      Math.round(
+        (change.unroundedSubtotal / Math.abs(previous.unroundedSubtotal)) *
+          10000,
+      ) / 100
     );
+  }
+
+  private spendingPercent(
+    previous: FxAggregate,
+    current: FxAggregate,
+    places: number,
+  ): number | null {
+    if (
+      previous.sign < 0 ||
+      (previous.knownSubtotalAt(places) === 0 && current.sign < 0)
+    )
+      return null;
+    return this.percentChange(previous, current, places);
   }
 
   private formatMonthLabel(year: number, month: number): string {

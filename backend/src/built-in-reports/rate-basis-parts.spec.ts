@@ -1,6 +1,7 @@
 import { SelectQueryBuilder } from "typeorm";
 import {
   compareGroupKeys,
+  convertRatePartAggregates,
   convertRateParts,
   foldRateParts,
   partRateBasis,
@@ -158,7 +159,7 @@ describe("rate-basis-parts", () => {
       ).toBe(0.75);
     });
 
-    it("reads a part's own rate into the reporting currency, and none for a stored 1", () => {
+    it("reads a part's own rate into the reporting currency, a recorded 1 included", () => {
       expect(
         partRateBasis(
           { fx_original_currency: "CAD", fx_exchange_rate: "0.8" },
@@ -170,6 +171,14 @@ describe("rate-basis-parts", () => {
       expect(
         partRateBasis(
           { fx_original_currency: "CAD", fx_exchange_rate: "1" },
+          "USD",
+          "2026-01-12",
+          "CAD",
+        ).own_rate,
+      ).toBe(1);
+      expect(
+        partRateBasis(
+          { fx_original_currency: null, fx_exchange_rate: "1" },
           "USD",
           "2026-01-12",
           "CAD",
@@ -224,6 +233,23 @@ describe("rate-basis-parts", () => {
   });
 
   describe("foldRateParts", () => {
+    it("counts a split once per group however many parts its lines sit in", () => {
+      const folded = foldRateParts(
+        [
+          { k: "a", total: "-60", count: "1", splitIds: ["s1"] },
+          { k: "a", total: "-100", count: "0", splitIds: ["s1", "s2"] },
+          { k: "b", total: "-5", count: "2", splitIds: null },
+        ],
+        (row) => row.k,
+        { sums: ["total"], count: "count", splitIds: "splitIds" },
+      );
+
+      expect(folded.map((g) => [g.key, g.sums.total, g.count])).toEqual([
+        ["a", -160, 3],
+        ["b", -5, 2],
+      ]);
+    });
+
     it("sums each figure exactly, adds the counts and keeps the latest date", () => {
       const folded = foldRateParts(
         [
@@ -290,6 +316,7 @@ describe("rate-basis-parts", () => {
         "CAD",
         (row) => `${row.key}|${row.currencyCode}`,
         { sums: ["total"], currency: "currencyCode" },
+        2,
       );
 
       // 100 USD at 1.25 plus 100 USD at its own 1.30; the CAD part is not
@@ -317,10 +344,92 @@ describe("rate-basis-parts", () => {
         "EUR",
         (row) => String(row.key),
         { sums: ["total"], currency: "currencyCode" },
+        2,
       );
 
       expect([...converted.entries()]).toEqual([["a", { total: -90 }]]);
       expect(query).not.toHaveBeenCalled();
+    });
+
+    describe("rounded once, after the parts are folded (issue #2384)", () => {
+      // Two days of 100.01 EUR at 1.2474 are 124.752474 USD each: 124.7525
+      // alone, 249.504948 together, which reads 249.5049. Summing the days'
+      // four-place readings came to 249.5050.
+      const twoDays = () =>
+        ["2026-01-12", "2026-01-13"].map((day) => ({
+          key: "a",
+          currencyCode: "EUR",
+          fx_day: day,
+          fx_original_currency: null,
+          fx_exchange_rate: "1",
+          total: "100.01",
+        }));
+      const query = () =>
+        jest.fn().mockResolvedValue([
+          {
+            from_currency: "EUR",
+            to_currency: "USD",
+            rate: "1.2474",
+            rate_date: "2026-01-10",
+          },
+        ]);
+
+      it("reads a figure once, from its days' parts", async () => {
+        const converted = await convertRateParts(
+          query(),
+          twoDays(),
+          "USD",
+          (row) => String(row.key),
+          { sums: ["total"], currency: "currencyCode" },
+          4,
+        );
+
+        expect(converted.get("a")).toEqual({ total: 249.5049 });
+      });
+
+      it("reads it at the places it is asked for, once (issue #2410)", async () => {
+        // 1.00 EUR at 2.50498 is 2.50498 USD: 2.50 at two places, where its
+        // four-place reading 2.5050, rounded again on the screen, read 2.51.
+        const rate = () =>
+          jest.fn().mockResolvedValue([
+            {
+              from_currency: "EUR",
+              to_currency: "USD",
+              rate: "2.50498",
+              rate_date: "2026-01-10",
+            },
+          ]);
+        const oneDay = twoDays()
+          .slice(0, 1)
+          .map((row) => ({ ...row, total: "1" }));
+        const [atTwo, atFour] = await Promise.all(
+          [2, 4].map((places) =>
+            convertRateParts(
+              rate(),
+              oneDay,
+              "USD",
+              (row) => String(row.key),
+              { sums: ["total"], currency: "currencyCode" },
+              places,
+            ),
+          ),
+        );
+
+        expect(atTwo.get("a")).toEqual({ total: 2.5 });
+        expect(atFour.get("a")).toEqual({ total: 2.505 });
+      });
+
+      it("hands a caller the figure unrounded, to fold into a total of its own", async () => {
+        const converted = await convertRatePartAggregates(
+          query(),
+          twoDays(),
+          "USD",
+          (row) => String(row.key),
+          { sums: ["total"], currency: "currencyCode" },
+        );
+
+        expect(converted.get("a")?.total?.unroundedSubtotal).toBe(249.504948);
+      });
     });
   });
 });

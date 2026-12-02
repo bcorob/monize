@@ -32,7 +32,7 @@
       "spending-by-category": "Uitgaven per categorie",
       "spending-by-payee": "Uitgaven per begunstigde",
       "monthly-spending-trend": "Maandelijkse uitgaventrend",
-      "monthly-category-breakdown": "Maandelijks overzicht",
+      "monthly-category-breakdown": "Maandelijks en jaarlijks overzicht",
       "income-vs-expenses": "Inkomsten vs. uitgaven",
       "income-by-source": "Inkomsten per bron",
       "net-worth": "Nettowaarde in de tijd",
@@ -82,7 +82,7 @@
       "spending-by-category": "Bekijk waar jouw geld naartoe gaat met een overzicht van uitgaven per categorie in de tijd.",
       "spending-by-payee": "Volg hoeveel je uitgeeft bij elke handelaar of leverancier in de tijd.",
       "monthly-spending-trend": "Bekijk jouw uitgavenpatronen van maand tot maand om trends te herkennen.",
-      "monthly-category-breakdown": "Bekijk uitgaven en inkomsten per categorie, maand voor maand uitgesplitst, met subtotalen, gemiddelden en markering van afwijkingen.",
+      "monthly-category-breakdown": "Bekijk uitgaven en inkomsten per categorie, maand voor maand of jaar voor jaar uitgesplitst, met subtotalen, gemiddelden en markering van afwijkingen.",
       "income-vs-expenses": "Vergelijk jouw inkomsten met uitgaven en volg jouw spaarquote in de tijd.",
       "income-by-source": "Analyseer jouw inkomstenstromen om te begrijpen waar jouw geld vandaan komt.",
       "net-worth": "Volg jouw totale nettowaarde inclusief alle rekeningen, activa en passiva.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Rekeningsaldi",
     "colAccount": "Rekening",
     "colBalance": "Saldo",
+    "colCurrency": "Valuta",
     "scopeLabel": "Tonen",
     "scopeAll": "Activa en passiva",
     "scopeAssets": "Alleen activa",
@@ -250,6 +251,7 @@
     "finalScore": "Eindscore",
     "categoryImpact": "Categorieimpact",
     "noCategories": "Geen categorieën om te evalueren.",
+    "nothingBudgeted": "In deze periode was niets gebudgetteerd, dus er is geen score.",
     "colCategory": "Categorie",
     "colGroup": "Groep",
     "colPercentUsed": "% Gebruikt",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om dit rapport te zien.",
     "noData": "Nog geen trendgegevens beschikbaar voor dit budget.",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "avgBudgeted": "Gem. gebudgetteerd",
     "avgActual": "Gem. werkelijk",
     "avgVariance": "Gem. afwijking",
@@ -324,7 +323,7 @@
     "notAvailable": "N/B",
     "monthlyCashFlow": "Maandelijkse kasstroom",
     "inflowsByCategory": "Instroom per categorie",
-    "outflowsByCategory": "Uitstroom per categorie",
+    "outflowsByCategory": "Uitgaven per categorie na terugbetalingen",
     "noIncome": "Geen inkomsten in deze periode",
     "noExpenses": "Geen uitgaven in deze periode",
     "seriesInflows": "Instroom",
@@ -354,6 +353,7 @@
     "notIncome": "Geen inkomen",
     "noNetTagged": "Geen netto gelabelde instroom voor deze waarde in deze periode.",
     "monthlySummaryTitle": "Saldo per maand, inclusief getagde overboekingen: {value}",
+    "yearlySummaryTitle": "Saldo per jaar, inclusief getagde overboekingen: {value}",
     "fundsExpenses": "Uitgaven",
     "fundsPartialNote": "Sommige bedragen konden niet worden omgerekend (geen wisselkoers voor {currencies}), dus het saldo is een subtotaal en Saldo % wordt niet getoond.",
     "fundsPartialNoteGeneric": "Sommige bedragen konden niet worden meegenomen, dus het saldo is een subtotaal en Saldo % wordt niet getoond.",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om categorieprestaties te zien.",
     "noData": "Nog geen categoriegegevens beschikbaar.",
-    "months3": "3 maanden",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
     "colCategory": "Categorie",
     "colAvgBudget": "Gem. budget",
     "colAvgActual": "Gem. werkelijk",
@@ -445,6 +442,9 @@
     "labelEndDate": "Einddatum",
     "labelMetric": "Metriek",
     "labelDirection": "Richting",
+    "labelCategoryType": "Categorietype",
+    "labelTransferMeasure": "Overboekingsmaat",
+    "transferMeasureBudgetVariance": "Een overboekingsmaat kan niet worden gecombineerd met een budgetafwijking",
     "checkboxTransfers": "Overboekingen opnemen",
     "checkboxFavourites": "Toevoegen aan favorieten",
     "sortByPlaceholder": "Standaard",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "Korte omschrijving van wat dit rapport toont"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "De grootte van de segmenten is gebaseerd op de absolute bedragen. Het totaal houdt rekening met het teken van elk bedrag.",
     "notFound": "Rapport niet gevonden",
     "labelTimeframe": "Tijdsbestek",
     "useSavedTimeframe": "Opgeslagen tijdsbestek gebruiken",
@@ -468,8 +469,13 @@
       "netAmount": "Nettobedrag",
       "netCashMovement": "Netto kasbeweging",
       "unsignedTotal": "Totaal van categoriebedragen zonder teken",
-      "unsignedAverage": "Gemiddelde van categoriebedragen zonder teken"
+      "unsignedAverage": "Gemiddelde van categoriebedragen zonder teken",
+      "transfersOutgoing": "Uitgaande overboekingen",
+      "transfersIncoming": "Inkomende overboekingen",
+      "transfersNet": "Netto overboekingen"
     },
+    "unknownKnownPart": "Onbekend ({amount} bekend)",
+    "partialRow": "(gedeeltelijk: een wisselkoers ontbreekt)",
     "truncatedNotice": "Dit rapport heeft de rijlimiet bereikt en toont alleen de oudste rijen, dus de cijfers zijn onvolledig. Beperk de periode of de filters om alles te zien.",
     "toasts": {
       "loadFailed": "Rapport kon niet worden geladen",
@@ -704,10 +710,8 @@
     "pdfTitle": "Geschiedenis gezondheidsscore",
     "noBudgets": "Geen budgetten gevonden. Maak een budget aan om de geschiedenis van jouw gezondheidsscore te zien.",
     "noHistory": "Nog geen geschiedenis van gezondheidsscore beschikbaar.",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "currentScore": "Huidige score",
+    "latestScore": "Laatste score in periode",
     "average": "Gemiddelde",
     "best": "Beste",
     "worst": "Slechtste",
@@ -1203,6 +1207,7 @@
     "category": "Categorie",
     "total": "Totaal",
     "avgPerMonth": "Gem./maand",
+    "avgPerYear": "Gem./jaar",
     "otherExpenses": "Overige uitgaven",
     "otherIncome": "Overige inkomsten",
     "income": "Inkomsten",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "Totaal overboekingen",
     "transferFrom": "Van",
     "transferTo": "Naar",
+    "transferCategoryOut": "{name}, uitgaand",
+    "transferCategoryIn": "{name}, inkomend",
     "overallTotal": "Totaal-generaal",
     "includeCurrentMonth": "Huidige maand opnemen",
+    "includeCurrentYear": "Huidig jaar opnemen",
+    "periodLabel": "Kolommen",
+    "periodMonthly": "Maandelijks",
+    "periodYearly": "Jaarlijks",
+    "rangeAll": "Alles",
     "summaryOnly": "Alleen samenvatting",
     "csvParentColumn": "Hoofdcategorie"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "Wat uw beleggingen hebben opgeleverd: de waardeverandering van de waardepapieren, zonder aan- en verkopen, stortingen, opnames en niet-belegd geld, maar met dividenden en rente meegeteld.",
     "investmentReturnTooltip": "Een tijdgewogen rendement uitsluitend over de waardepapieren. Geld dat op een dag wordt gestort of opgenomen beïnvloedt het niet, en niet-belegd geld maakt geen deel uit van het resultaat noch van waaraan het wordt afgemeten.",
     "incompleteTooltip": "Voor sommige dagen in deze periode ontbreekt een koers, een wisselkoers of een liquide saldo, waardoor de cijfers die van elke dag afhangen niet worden weergegeven.",
+    "pointIncomplete": "Voor dit punt ontbreekt een koers of een wisselkoers, waardoor dit cijfer niet kan worden berekend. Onvolledige gegevens in de geselecteerde periode, onder de grafiek, noemt wat er ontbreekt.",
     "measuredFromClose": "Sinds de slotkoers van {date}",
     "notAvailable": "N/B",
     "intradayUnavailableTitle": "Intraday-weergave niet beschikbaar voor deze rekeningcombinatie",
@@ -1447,12 +1460,10 @@
     "targetLabel": "Doel:",
     "targetPrefix": "Doel {rate}%",
     "currentRate": "Huidige quote",
+    "latestRate": "Laatste percentage in periode",
     "averageRate": "Gemiddelde quote",
     "targetRate": "Doelquote",
     "totalSaved": "Totaal gespaard",
-    "months6": "6 maanden",
-    "months12": "12 maanden",
-    "months24": "24 maanden",
     "monthlyBreakdown": "Maandelijkse uitsplitsing",
     "tooltipIncome": "Inkomsten: {amount}",
     "tooltipExpenses": "Uitgaven: {amount}",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "Gem. weekdagtrans."
   },
   "yearOverYear": {
-    "compareLabel": "Vergelijken:",
-    "years2": "2 jaar",
-    "years3": "3 jaar",
-    "years4": "4 jaar",
-    "years5": "5 jaar",
     "income": "Inkomsten",
     "expenses": "Uitgaven",
     "savings": "Spaargeld",
@@ -1960,10 +1966,24 @@
       "AVERAGE": "Gemiddeld bedrag",
       "BUDGET_VARIANCE": "Budgetafwijking"
     },
+    "transferMeasure": {
+      "NONE": "Geen (inkomsten en uitgaven)",
+      "OUTGOING": "Uitgaande overboekingen",
+      "INCOMING": "Inkomende overboekingen",
+      "NET": "Netto overboekingen"
+    },
+    "categoryType": {
+      "ALL": "Alle",
+      "INCOME": "Inkomsten",
+      "EXPENSE": "Uitgaven",
+      "UNCATEGORIZED": "Zonder categorie"
+    },
     "direction": {
       "INCOME_ONLY": "Alleen inkomsten",
       "EXPENSES_ONLY": "Alleen uitgaven",
-      "BOTH": "Beide"
+      "BOTH": "Beide",
+      "INCOMING": "Binnenkomend",
+      "OUTGOING": "Uitgaand"
     },
     "sortDirection": {
       "ASC": "Oplopend",
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "Geen koers voor {symbols}: ververs of voeg een koers toe op de pagina van het effect.",
     "weightingNoRate": "Geen wisselkoers voor {pairs}: voeg er een toe op de pagina Valuta's."
   },
+  "provisionalData": {
+    "notice": "Bevat geschatte bedragen: {count, plural, one {# bedrag in deze cijfers is een schatting} other {# bedragen in deze cijfers zijn schattingen}} die Monize tegen de historische wisselkoers maakte voor de andere kant van een overboeking tussen valuta, tot het eigen bestand van die rekening is geïmporteerd of het bedrag is bevestigd. Zoek in de transacties op is:provisional om ze te tonen."
+  },
   "sankey": {
     "help": "Binnengekomen geld stroomt door het midden naar waaraan het is uitgegeven, wat is gespaard of belegd en wat schulden heeft afgelost. Standaard omvat het rapport uw open betaal-, spaar-, contant-, creditcard- en kredietlijnrekeningen, en een overboeking tussen twee daarvan wordt niet getoond. Laat een spaarrekening weg uit het rekeningfilter om te zien wat u ernaar hebt overgemaakt. Een creditcardbetaling is nooit een aflossing: de aankopen die ze vereffent, zijn al als uitgaven geteld.",
     "depthLabel": "Detail",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "Uitgaande overboekingen",
     "unknown": "Onbekend",
     "knownPartOnly": "Alleen het deel dat kon worden omgerekend, wordt getekend.",
+    "roundingNote": "Het totaal van elke kant wordt één keer afgerond en over de stromen verdeeld, zodat het diagram precies klopt. Een categorie kan hier daarom een cent, of de kleinste eenheid van uw valuta, afwijken van dezelfde categorie in Uitgaven per categorie of Inkomsten per bron, die elke categorie apart afronden.",
+    "expenseRefund": "{category} (terugbetaling van uitgaven)",
     "netRefund": "Netto terugbetaling: deze subcategorie ontving meer dan er werd uitgegeven.",
     "excludedCount": "{count, plural, one {# bedrag kon niet worden omgerekend en ontbreekt in de cijfers hierboven.} other {# bedragen konden niet worden omgerekend en ontbreken in de cijfers hierboven.}}",
     "noData": "Geen inkomsten, uitgaven of overboekingen in deze periode",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "Gemaakt: {timestamp}"
+  },
+  "statement": {
+    "item": "Post",
+    "amount": "Bedrag",
+    "share": "Aandeel"
   }
 }

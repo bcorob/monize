@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "Assistente AI",
-    "subtitle": "Fai domande sulle tue finanze in linguaggio naturale"
+    "subtitle": "Fai domande sulle tue finanze in linguaggio naturale",
+    "eyebrow": "Assistente"
   },
   "bubble": {
     "launcherAriaLabel": "Apri l'assistente AI",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "Saltata",
     "reconciledBadge": "Riconciliata",
     "reconciledWarning": "Questa transazione è riconciliata. Modificarla influirà su una riconciliazione completata.",
+    "splitLineDeleteNote": "Questo rimuove solo questa riga di trasferimento dalla transazione suddivisa con {payee} del {date} e ricalcola il totale della suddivisione. La suddivisione e le sue altre righe restano.",
+    "splitLineDeleteNoteNoPayee": "Questo rimuove solo questa riga di trasferimento dalla transazione suddivisa del {date} e ricalcola il totale della suddivisione. La suddivisione e le sue altre righe restano.",
     "investmentActions": {
       "BUY": "Acquisto",
       "SELL": "Vendita",
@@ -232,7 +235,7 @@
     "tagColor": "Colore",
     "tagIcon": "Icona",
     "tagRemovedFrom": "Rimosso da",
-    "tagCarriedCount": "{count, plural, =0 {nessuna transazione} one {# transazione o riga di suddivisione} other {# transazioni e righe di suddivisione}}",
+    "tagCarriedCount": "{count, plural, =0 {nessun elemento} one {# elemento (transazione, riga di suddivisione, transazione pianificata o titolo)} other {# elementi (transazioni, righe di suddivisione, transazioni pianificate e titoli)}}",
     "createRuleTitle": "Creare questa regola?",
     "updateRuleTitle": "Applicare questa modifica alla regola?",
     "deleteRuleTitle": "Eliminare questa regola?",

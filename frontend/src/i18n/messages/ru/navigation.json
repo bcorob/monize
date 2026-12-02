@@ -35,12 +35,6 @@
   "more": "Ещё",
   "loggedOut": "Выход выполнен успешно",
   "logoutNotConfirmed": "Выход выполнен только на этом устройстве — сервер его не подтвердил. См. уведомление на экране входа.",
-  "search": {
-    "placeholder": "Поиск проводок...",
-    "label": "Поиск проводок",
-    "open": "Открыть поиск",
-    "submit": "Найти"
-  },
   "backups": "Резервные копии",
   "sharedExpenses": "Общие расходы",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Все проводки для {name}",
     "searchTransactions": "Искать проводки по запросу «{query}»",
     "searchHelp": "Поиск по справке",
-    "keyboardShortcuts": "Сочетания клавиш"
-  }
+    "keyboardShortcuts": "Сочетания клавиш",
+    "quickAdd": {
+      "amount": "Быстрое добавление: {amount}",
+      "payee": "Быстрое добавление: {amount} {payee}",
+      "category": "Быстрое добавление: {amount} {category}",
+      "payeeCategory": "Быстрое добавление: {amount} {payee}, {category}",
+      "transfer": "Быстрое добавление: {amount} со счёта {from} на счёт {to}"
+    },
+    "trigger": "Поиск или переход"
+  },
+  "quickAdd": "Быстрое добавление",
+  "accountButton": "{name}, настройки"
 }

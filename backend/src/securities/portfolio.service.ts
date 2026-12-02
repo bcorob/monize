@@ -3,6 +3,7 @@ import { DataSource, In } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { returnedRows } from "../common/db/query-result";
 import { FxAggregate } from "../common/fx-aggregate";
+import { reportPlacesOf } from "../common/report-figure";
 import {
   FALLBACK_DEFAULT_CURRENCY,
   preferredCurrency,
@@ -22,6 +23,7 @@ import {
   PortfolioCalculationService,
   DailyRateIndex,
   FxRateCache,
+  netInvestedParts,
 } from "./portfolio-calculation.service";
 import {
   SectorWeightingService,
@@ -34,8 +36,16 @@ import {
 import type { IncompleteDataRanges } from "../net-worth/incomplete-data-ranges.util";
 import { YahooFinanceService } from "./yahoo-finance.service";
 import { QuoteProviderRegistry } from "./providers/quote-provider.registry";
-import { isPricedByQuoteProvider } from "./provider-priced.util";
-import { roundMoney } from "../common/round.util";
+import {
+  isPricedByQuoteProvider,
+  isRefreshEligible,
+} from "./provider-priced.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  moneyUnits,
+  roundMoney,
+  sumMoney,
+} from "../common/round.util";
 import { collectTagKeys } from "../tags/tag-key-value.util";
 import {
   buildPortfolioSummaryMemoKey,
@@ -225,20 +235,51 @@ export interface AccountHoldings {
   valuationComplete: boolean;
 }
 
+/**
+ * Each `total*` figure of the summary is `null` unless every component of it is
+ * known (`AGENTS.md`, "A subtotal is not a total"); the sum of what did
+ * convert and was priced is in the `known*Subtotal` beside it. An empty portfolio
+ * holds zero and is complete, so its totals are 0, never null.
+ */
 export interface PortfolioSummary {
-  totalCashValue: number;
-  totalHoldingsValue: number;
-  totalCostBasis: number;
-  totalNetInvested: number;
-  totalPortfolioValue: number;
+  /** null when a cash balance could not be converted into the reporting currency. */
+  totalCashValue: number | null;
+  knownCashValueSubtotal: number;
+  /** null when a holding is unpriced or has no rate into the reporting currency. */
+  totalHoldingsValue: number | null;
+  knownHoldingsValueSubtotal: number;
+  /** null when a holding's cost has no rate into the reporting currency. */
+  totalCostBasis: number | null;
+  knownCostBasisSubtotal: number;
+  /** null when an account's cash or flows could not be converted. */
+  totalNetInvested: number | null;
+  knownNetInvestedSubtotal: number;
+  /** null unless `totalCashValue` and `totalHoldingsValue` are both known. */
+  totalPortfolioValue: number | null;
+  knownPortfolioValueSubtotal: number;
+  /**
+   * `totalPortfolioValue` less `totalNetInvested`, the Investments page's
+   * Total Gain: the difference of the two aggregates read once at the
+   * reporting currency's places, never the difference of the two readings,
+   * which can sit a unit off it (docs/specs/report-rounding-and-aggregation.md
+   * rule 4). null unless the portfolio value and the net invested are both known.
+   */
+  totalGainOverNetInvested: number | null;
+  knownGainOverNetInvestedSubtotal: number;
   /**
    * The gain over the holdings that joined `totalHoldingsValue` and whose cost
    * converted: their value less THEIR cost, never less every holding's cost
-   * (A26-M38). A partial figure whenever `valuationComplete` is false.
+   * (A26-M38). null when a holding is unpriced or unconverted: the gain of the
+   * holdings that did value is `knownGainLossSubtotal`.
    */
-  totalGainLoss: number;
-  /** Over `gainCostBasis`; 0 when that is 0. */
-  totalGainLossPercent: number;
+  totalGainLoss: number | null;
+  knownGainLossSubtotal: number;
+  /**
+   * Over `gainCostBasis`; 0 when that is 0. null whenever `totalGainLoss` is: a
+   * percentage of a partial gain is `knownGainLossPercentSubtotal`.
+   */
+  totalGainLossPercent: number | null;
+  knownGainLossPercentSubtotal: number;
   /** Cost of the holdings `totalGainLoss` is over. */
   gainCostBasis: number;
   /**
@@ -296,8 +337,24 @@ export interface PortfolioSummary {
   /** `"EUR->USD"` for each pair with no available rate; empty when complete. */
   missingRatePairs: string[];
   /**
-   * False when a held position has no current price, which also makes every
-   * `total*` field above a subtotal.
+   * The pairs behind `totalPortfolioValue` alone (cash and holdings value, not
+   * a cost or a net-invested flow): what the allocation is missing.
+   */
+  portfolioValueMissingRatePairs: string[];
+  /**
+   * The pairs behind each other total alone, so a surface names the cause of
+   * the figure it marks partial and not the summary's whole list: a CHF cash
+   * balance with no rate does not make the cost basis or an unpriced holding's
+   * value a CHF problem.
+   */
+  cashMissingRatePairs: string[];
+  holdingsValueMissingRatePairs: string[];
+  costBasisMissingRatePairs: string[];
+  netInvestedMissingRatePairs: string[];
+  /**
+   * False when a held position has no current price, which makes the totals that
+   * value it (`totalHoldingsValue`, `totalPortfolioValue`, the gain and its
+   * percent) null. Each other total reads its own aggregate and stays known.
    *
    * Separate from `fxComplete` because the two have different causes and different
    * fixes -- a missing rate is a currencies problem, a missing price is a quotes
@@ -342,6 +399,11 @@ interface PortfolioValuationWork {
   holdingsAccountIds: string[];
   /** Whether every input of the CAGR ratio converted and was priced. */
   cagrInputsComplete: boolean;
+  /**
+   * The CAGR ratio's two inputs before they are rounded: a ratio divides the
+   * unrounded figures (docs/specs/report-rounding-and-aggregation.md rule 8).
+   */
+  cagrInputs: { netInvested: number; portfolioValue: number };
 }
 
 export interface AllocationItem {
@@ -354,9 +416,56 @@ export interface AllocationItem {
   currencyCode?: string;
 }
 
+/**
+ * The allocation's completeness, copied from the summary it is built from. A
+ * holding that cannot be valued (no price, no rate) is left out of
+ * `allocation`, so the percentages are over the known value only, and
+ * `valuationComplete: false` says so.
+ */
 export interface AssetAllocation {
   allocation: AllocationItem[];
-  totalValue: number;
+  /** null unless every holding and cash balance is valued; see `knownSubtotal`. */
+  totalValue: number | null;
+  /** The value the percentages are measured against: what could be valued. */
+  knownSubtotal: number;
+  fxComplete: boolean;
+  /** `"EUR->USD"` for each pair with no rate; empty when complete. */
+  missingRatePairs: string[];
+  pricesComplete: boolean;
+  /** Securities held in a non-zero quantity with no current price. */
+  unpricedSecurityIds: string[];
+  /** The symbols of `unpricedSecurityIds`, for a message: an id means nothing to a reader. */
+  unpricedSymbols: string[];
+  /** `fxComplete && pricesComplete`; read as `=== false`. */
+  valuationComplete: boolean;
+}
+
+function allocationOf(
+  summary: PortfolioSummary,
+  allocation: AllocationItem[],
+): AssetAllocation {
+  return {
+    allocation,
+    totalValue: summary.totalPortfolioValue,
+    knownSubtotal: summary.knownPortfolioValueSubtotal,
+    // Only the value aggregates feed an allocation: a missing dated cost rate
+    // or net-invested flow leaves every slice valued.
+    fxComplete: summary.portfolioValueMissingRatePairs.length === 0,
+    missingRatePairs: summary.portfolioValueMissingRatePairs,
+    pricesComplete: summary.pricesComplete,
+    unpricedSecurityIds: summary.unpricedSecurityIds,
+    // A held position is always among the summary's holdings; one that is not
+    // is left out rather than named by its id.
+    unpricedSymbols: summary.unpricedSecurityIds
+      .flatMap((id) => {
+        const symbol = summary.holdings.find(
+          (h) => h.securityId === id,
+        )?.symbol;
+        return symbol ? [symbol] : [];
+      })
+      .sort(),
+    valuationComplete: summary.totalPortfolioValue !== null,
+  };
 }
 
 /**
@@ -425,6 +534,8 @@ export interface LlmAccountHoldings {
 
 export interface LlmPortfolioSummary {
   holdingCount: number;
+  /** The reporting currency every total and the allocation are in. */
+  currency: string;
   /**
    * Same meaning as `PortfolioSummary.fxComplete`, and present for the same
    * reason: this shape is what the AI Assistant and the MCP server quote back to
@@ -440,15 +551,37 @@ export interface LlmPortfolioSummary {
   pricesComplete: boolean;
   /** Symbols held in a non-zero quantity with no current price. */
   unpricedSymbols: string[];
-  /** `fxComplete && pricesComplete` -- gate a total on this one. */
+  /**
+   * `fxComplete && pricesComplete`: true only when no figure is withheld. Read a
+   * figure's own `total*` for null; this flag is summary-wide and a gap in one
+   * aggregate (a cost rate) makes it false while the others stay known.
+   */
   valuationComplete: boolean;
-  totalCashValue: number;
-  totalHoldingsValue: number;
-  totalCostBasis: number;
-  totalPortfolioValue: number;
-  /** Over the holdings that have a value (`gainCostBasis`); partial when `valuationComplete` is false. */
-  totalGainLoss: number;
-  totalGainLossPercent: number;
+  /**
+   * The pairs behind the gain alone: the holdings value and the cost basis. The
+   * gain is withheld for a cost rate with no unpriced holding, and says so.
+   */
+  holdingsValueMissingRatePairs: string[];
+  costBasisMissingRatePairs: string[];
+  /**
+   * Each `total*` is null unless every component of it is known; the sum of
+   * what is known is in the `known*Subtotal` beside it. Never quote a subtotal
+   * as a total.
+   */
+  totalCashValue: number | null;
+  knownCashValueSubtotal: number;
+  totalHoldingsValue: number | null;
+  knownHoldingsValueSubtotal: number;
+  totalCostBasis: number | null;
+  knownCostBasisSubtotal: number;
+  totalPortfolioValue: number | null;
+  knownPortfolioValueSubtotal: number;
+  /** Over the holdings that have a value (`gainCostBasis`); null when a holding has no value. */
+  totalGainLoss: number | null;
+  knownGainLossSubtotal: number;
+  /** null whenever `totalGainLoss` is; the percent over the known holdings is `knownGainLossPercentSubtotal`. */
+  totalGainLossPercent: number | null;
+  knownGainLossPercentSubtotal: number;
   gainCostBasis: number;
   /** Cost the gain leaves out: holdings with no value. */
   unpricedCostBasis: number;
@@ -972,8 +1105,13 @@ export class PortfolioService {
     defaultCurrency: string,
     accountIds?: string[],
   ): Promise<PortfolioSummary> {
-    const { valuation, accounts, holdingsAccountIds, cagrInputsComplete } =
-      await this.memoizedValuation(userId, defaultCurrency, accountIds);
+    const {
+      valuation,
+      accounts,
+      holdingsAccountIds,
+      cagrInputsComplete,
+      cagrInputs,
+    } = await this.memoizedValuation(userId, defaultCurrency, accountIds);
 
     // The time-weighted return, over the same measure "Portfolio performance"
     // reports and by the same code path: the invested part's TWR since the
@@ -1037,8 +1175,8 @@ export class PortfolioService {
       ? await this.calculationService.calculateCAGR(
           userId,
           holdingsAccountIds,
-          valuation.totalNetInvested,
-          valuation.totalPortfolioValue,
+          cagrInputs.netInvested,
+          cagrInputs.portfolioValue,
         )
       : null;
 
@@ -1092,12 +1230,18 @@ export class PortfolioService {
         cashAndStandaloneIds,
       );
 
+    // Every reporting-currency figure below is read once at the reporting
+    // currency's places (docs/specs/report-rounding-and-aggregation.md
+    // section 6), and every ratio divides the unrounded figures (rule 8).
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
+
     // Calculate total cash value (converted to default currency)
     const cashResult = await this.calculationService.computeTotalCashValue(
       [...categorised.cashAccounts, ...categorised.standaloneAccounts],
       effectiveBalances,
       defaultCurrency,
       rateCache,
+      places,
     );
     const totalCashValue = cashResult.total;
 
@@ -1116,6 +1260,7 @@ export class PortfolioService {
         defaultCurrency,
         rateCache,
         (ids) => this.getLatestPrices(ids),
+        places,
       );
 
     // Group holdings by account
@@ -1128,15 +1273,29 @@ export class PortfolioService {
         rateCache,
       );
 
-    const totalPortfolioValue =
-      totalCashValue + holdingsResult.totalHoldingsValue;
+    const holdingsAggregates = holdingsResult.aggregates;
+    // Cash and holdings folded before either is rounded, so the portfolio's
+    // value is one rounding; adding the two readings could sit a cent off
+    // (rule 2).
+    const portfolioValue = FxAggregate.sum([
+      cashResult.aggregate,
+      holdingsAggregates.holdingsValue,
+    ]);
+    const totalPortfolioValue = portfolioValue.knownSubtotalAt(places);
     // Value less cost of the SAME holdings (A26-M38): `totalCostBasis` carries
-    // every holding's cost, `totalHoldingsValue` only the priced ones.
-    const totalGainLoss =
-      holdingsResult.gainMarketValue - holdingsResult.gainCostBasis;
+    // every holding's cost, `totalHoldingsValue` only the priced ones. The
+    // difference is taken before either side is rounded (`gainLoss`), as each
+    // account's gain is, and its percentage divides the unrounded figures over
+    // a cost that reads as money.
+    const totalGainLoss = holdingsResult.gainLoss;
     const totalGainLossPercent =
       holdingsResult.gainCostBasis > 0
-        ? (totalGainLoss / holdingsResult.gainCostBasis) * 100
+        ? (FxAggregate.difference(
+            holdingsAggregates.gainValue,
+            holdingsAggregates.gainCost,
+          ).unroundedSubtotal /
+            holdingsAggregates.gainCost.unroundedSubtotal) *
+          100
         : 0;
 
     // Total net invested in the default currency. The cash is today's balance,
@@ -1156,7 +1315,13 @@ export class PortfolioService {
     const netInvestedAgg = new FxAggregate();
     for (const acct of holdingsByAccount) {
       if (acct.currencyCode === defaultCurrency) {
-        netInvestedAgg.addConverted(acct.netInvested);
+        // Its parts, never the account's own rounded net invested (rule 2).
+        for (const part of netInvestedParts(
+          acct.cashBalance,
+          investmentFlows.get(acct.accountId),
+        )) {
+          netInvestedAgg.addConverted(part);
+        }
         continue;
       }
       const cash = await this.calculationService.convertToDefault(
@@ -1177,7 +1342,7 @@ export class PortfolioService {
         `Net invested omits accounts with no exchange rate (${netInvestedAgg.missingPairs.join(", ")})`,
       );
     }
-    const totalNetInvested = netInvestedAgg.knownSubtotal;
+    const totalNetInvested = netInvestedAgg.knownSubtotalAt(places);
 
     // Sort holdings by market value
     const sortedHoldings = [...holdingsResult.holdingsWithValues].sort(
@@ -1193,9 +1358,10 @@ export class PortfolioService {
     const allocation = await this.calculationService.buildAllocation(
       sortedHoldings,
       holdingsResult.holdings,
-      totalCashValue,
+      cashResult.aggregate.unroundedSubtotal,
       defaultCurrency,
       rateCache,
+      places,
     );
 
     // Whether every component of these totals could be converted into the
@@ -1217,19 +1383,69 @@ export class PortfolioService {
       ]),
     ].sort();
 
+    // A total is known only when every component of it is. Cash, holdings and
+    // net invested are three different questions, so each total reads its own.
+    // The holdings value and the cost basis are separate aggregates with
+    // separate rates (a dated cost rate can be missing while today's value
+    // converts), so each total reads its own.
+    const holdingsValueComplete =
+      holdingsAggregates.holdingsValue.isComplete &&
+      holdingsResult.pricesComplete;
+    const costBasisComplete = holdingsAggregates.costBasis.isComplete;
+    const portfolioComplete = cashResult.fxComplete && holdingsValueComplete;
+    // The gain pairs each value with its own cost, so it needs both sides.
+    const gainComplete = holdingsValueComplete && costBasisComplete;
+    const sortedPairs = (pairs: readonly string[]) =>
+      [...new Set(pairs)].sort();
+    const portfolioValueMissingRatePairs = [
+      ...new Set([
+        ...cashResult.missingRatePairs,
+        ...holdingsAggregates.holdingsValue.missingPairs,
+      ]),
+    ].sort();
+    const gainOverNetInvested = FxAggregate.difference(
+      portfolioValue,
+      netInvestedAgg,
+    ).knownSubtotalAt(places);
+
     return {
       valuation: {
-        totalCashValue,
-        totalHoldingsValue: holdingsResult.totalHoldingsValue,
-        totalCostBasis: holdingsResult.totalCostBasis,
-        totalNetInvested,
-        totalPortfolioValue,
-        totalGainLoss,
-        totalGainLossPercent,
+        totalCashValue: cashResult.fxComplete ? totalCashValue : null,
+        knownCashValueSubtotal: totalCashValue,
+        totalHoldingsValue: holdingsValueComplete
+          ? holdingsResult.totalHoldingsValue
+          : null,
+        knownHoldingsValueSubtotal: holdingsResult.totalHoldingsValue,
+        totalCostBasis: costBasisComplete
+          ? holdingsResult.totalCostBasis
+          : null,
+        knownCostBasisSubtotal: holdingsResult.totalCostBasis,
+        totalNetInvested: netInvestedAgg.isComplete ? totalNetInvested : null,
+        knownNetInvestedSubtotal: totalNetInvested,
+        totalPortfolioValue: portfolioComplete ? totalPortfolioValue : null,
+        knownPortfolioValueSubtotal: totalPortfolioValue,
+        totalGainOverNetInvested:
+          portfolioComplete && netInvestedAgg.isComplete
+            ? gainOverNetInvested
+            : null,
+        knownGainOverNetInvestedSubtotal: gainOverNetInvested,
+        totalGainLoss: gainComplete ? totalGainLoss : null,
+        knownGainLossSubtotal: totalGainLoss,
+        totalGainLossPercent: gainComplete ? totalGainLossPercent : null,
+        knownGainLossPercentSubtotal: totalGainLossPercent,
         gainCostBasis: holdingsResult.gainCostBasis,
         unpricedCostBasis: holdingsResult.unpricedCostBasis,
         fxComplete: missingRatePairs.length === 0,
         missingRatePairs,
+        portfolioValueMissingRatePairs,
+        cashMissingRatePairs: sortedPairs(cashResult.missingRatePairs),
+        holdingsValueMissingRatePairs: sortedPairs(
+          holdingsAggregates.holdingsValue.missingPairs,
+        ),
+        costBasisMissingRatePairs: sortedPairs(
+          holdingsAggregates.costBasis.missingPairs,
+        ),
+        netInvestedMissingRatePairs: sortedPairs(netInvestedAgg.missingPairs),
         pricesComplete: holdingsResult.pricesComplete,
         unpricedSecurityIds: holdingsResult.unpricedSecurityIds,
         valuationComplete:
@@ -1245,6 +1461,10 @@ export class PortfolioService {
         holdingsResult.fxComplete &&
         holdingsResult.pricesComplete &&
         cashResult.fxComplete,
+      cagrInputs: {
+        netInvested: netInvestedAgg.unroundedSubtotal,
+        portfolioValue: portfolioValue.unroundedSubtotal,
+      },
     };
   }
 
@@ -1309,8 +1529,12 @@ export class PortfolioService {
   /**
    * Compact portfolio summary for LLM / AI consumers. Called by both the AI
    * Assistant's tool executor and the MCP server's `get_portfolio_summary`
-   * tool so the two surfaces return the same shape. Monetary values are
-   * rounded to 4 decimal places; percentages to 2.
+   * tool so the two surfaces return the same shape. The totals and the
+   * allocation arrive from the summary rounded once at the reporting
+   * currency's places (docs/specs/report-rounding-and-aggregation.md section
+   * 6), so the model reads the figures the screen shows, and an account's
+   * totals once at its own currency's money precision (`asShown` keeps both);
+   * a holding's own figures are rounded to 4 decimal places. Percentages to 2.
    *
    * `includeLookThrough` adds the country and asset-class breakdowns for
    * exposure questions ("how much am I in the US?", "what's my equity/bond
@@ -1332,6 +1556,16 @@ export class PortfolioService {
       v === null || v === undefined ? null : roundMoney(Number(v));
     const roundPct = (v: number | null | undefined): number | null =>
       v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100;
+    // A figure the summary already read once: the totals and the allocation
+    // at the reporting currency's places, an account's at its own currency's
+    // money precision (a coin's eight). Rounding it again at four would cut a
+    // coin's and could move a total off the one the screen shows.
+    const asShown = (v: number | null | undefined): number =>
+      v === null || v === undefined ? 0 : Number(v);
+
+    // A withheld total stays withheld: null is "not known", never 0.
+    const shownOrNull = (v: number | null | undefined): number | null =>
+      v === null || v === undefined ? null : Number(v);
 
     const toLlmHolding = (h: HoldingWithMarketValue): LlmPortfolioHolding => ({
       securityId: h.securityId,
@@ -1354,12 +1588,12 @@ export class PortfolioService {
         accountName: acct.accountName,
         currency: acct.currencyCode,
         cashBalance: roundMoneyValue(acct.cashBalance),
-        totalCostBasis: roundMoneyValue(acct.totalCostBasis),
-        totalMarketValue: roundMoneyValue(acct.totalMarketValue),
-        totalGainLoss: roundMoneyValue(acct.totalGainLoss),
+        totalCostBasis: asShown(acct.totalCostBasis),
+        totalMarketValue: asShown(acct.totalMarketValue),
+        totalGainLoss: asShown(acct.totalGainLoss),
         totalGainLossPercent: roundPct(acct.totalGainLossPercent) ?? 0,
-        gainCostBasis: roundMoneyValue(acct.gainCostBasis),
-        unpricedCostBasis: roundMoneyValue(acct.unpricedCostBasis),
+        gainCostBasis: asShown(acct.gainCostBasis),
+        unpricedCostBasis: asShown(acct.unpricedCostBasis),
         fxComplete: acct.fxComplete,
         missingRatePairs: acct.missingRatePairs,
         pricesComplete: acct.pricesComplete,
@@ -1372,21 +1606,29 @@ export class PortfolioService {
         name: a.name,
         symbol: a.symbol,
         type: a.type,
-        value: roundMoneyValue(a.value),
+        value: asShown(a.value),
         percentage: roundPct(a.percentage) ?? 0,
       }),
     );
 
     return {
       holdingCount: holdings.length,
-      totalCashValue: roundMoneyValue(summary.totalCashValue),
-      totalHoldingsValue: roundMoneyValue(summary.totalHoldingsValue),
-      totalCostBasis: roundMoneyValue(summary.totalCostBasis),
-      totalPortfolioValue: roundMoneyValue(summary.totalPortfolioValue),
-      totalGainLoss: roundMoneyValue(summary.totalGainLoss),
-      totalGainLossPercent: roundPct(summary.totalGainLossPercent) ?? 0,
-      gainCostBasis: roundMoneyValue(summary.gainCostBasis),
-      unpricedCostBasis: roundMoneyValue(summary.unpricedCostBasis),
+      currency: await this.resolveDefaultCurrency(userId),
+      totalCashValue: shownOrNull(summary.totalCashValue),
+      knownCashValueSubtotal: asShown(summary.knownCashValueSubtotal),
+      totalHoldingsValue: shownOrNull(summary.totalHoldingsValue),
+      knownHoldingsValueSubtotal: asShown(summary.knownHoldingsValueSubtotal),
+      totalCostBasis: shownOrNull(summary.totalCostBasis),
+      knownCostBasisSubtotal: asShown(summary.knownCostBasisSubtotal),
+      totalPortfolioValue: shownOrNull(summary.totalPortfolioValue),
+      knownPortfolioValueSubtotal: asShown(summary.knownPortfolioValueSubtotal),
+      totalGainLoss: shownOrNull(summary.totalGainLoss),
+      knownGainLossSubtotal: asShown(summary.knownGainLossSubtotal),
+      totalGainLossPercent: roundPct(summary.totalGainLossPercent),
+      knownGainLossPercentSubtotal:
+        roundPct(summary.knownGainLossPercentSubtotal) ?? 0,
+      gainCostBasis: asShown(summary.gainCostBasis),
+      unpricedCostBasis: asShown(summary.unpricedCostBasis),
       timeWeightedReturn: roundPct(summary.timeWeightedReturn),
       timeWeightedReturnReasons: summary.timeWeightedReturnReasons,
       timeWeightedReturnSince: summary.timeWeightedReturnSince,
@@ -1397,6 +1639,8 @@ export class PortfolioService {
       fxComplete: summary.fxComplete,
       missingRatePairs: summary.missingRatePairs,
       pricesComplete: summary.pricesComplete,
+      holdingsValueMissingRatePairs: summary.holdingsValueMissingRatePairs,
+      costBasisMissingRatePairs: summary.costBasisMissingRatePairs,
       // Symbols rather than ids: an id means nothing to a model or a reader.
       unpricedSymbols: summary.unpricedSecurityIds
         .map(
@@ -1789,10 +2033,7 @@ export class PortfolioService {
     accountIds?: string[],
   ): Promise<AssetAllocation> {
     const summary = await this.getPortfolioSummary(userId, accountIds);
-    return {
-      allocation: summary.allocation,
-      totalValue: summary.totalPortfolioValue,
-    };
+    return allocationOf(summary, summary.allocation);
   }
 
   /**
@@ -1813,7 +2054,7 @@ export class PortfolioService {
       inputs.totalCashValue,
       inputs.defaultCurrency,
     );
-    return { allocation, totalValue: inputs.totalValue };
+    return allocationOf(inputs.summary, allocation);
   }
 
   /**
@@ -1835,7 +2076,7 @@ export class PortfolioService {
       inputs.defaultCurrency,
       key,
     );
-    return { allocation, totalValue: inputs.totalValue };
+    return allocationOf(inputs.summary, allocation);
   }
 
   /**
@@ -1923,7 +2164,7 @@ export class PortfolioService {
       string,
       Array<{ id: string; name: string; color: string | null }>
     >;
-    totalValue: number;
+    summary: PortfolioSummary;
   }> {
     const summary = await this.getPortfolioSummary(userId, accountIds);
     const securityItems = summary.allocation.filter(
@@ -1946,7 +2187,7 @@ export class PortfolioService {
       totalCashValue,
       defaultCurrency,
       tagsBySymbol,
-      totalValue: summary.totalPortfolioValue,
+      summary,
     };
   }
 
@@ -2453,7 +2694,7 @@ export class PortfolioService {
         barUnrated?.add(currency);
         return 0;
       }
-      return Math.round(amount * rate * 10000);
+      return moneyUnits(amount * rate, FIAT_MONEY_DECIMALS);
     };
   }
 
@@ -2575,30 +2816,31 @@ export class PortfolioService {
     if (hasCash)
       series.push({ key: "cash", type: "cash", symbol: null, name: "" });
 
-    const round4 = (v: number) => Math.round(v * 10000) / 10000;
+    const round4 = (v: number) => roundMoney(v, FIAT_MONEY_DECIMALS);
     const points: IntradayBreakdownPoint[] = timestamps.map((ts, ti) => {
       const values: Record<string, number> = {};
-      let total = 0;
+      const parts: number[] = [];
       for (const id of topIds) {
         const v = round4(secValues.get(id)![ti]);
         values[id] = v;
-        total += v;
+        parts.push(v);
       }
       if (hasOther) {
-        let sum = 0;
-        for (const id of otherIds) sum += secValues.get(id)![ti];
-        const v = round4(sum);
+        const v = sumMoney(
+          otherIds.map((id) => secValues.get(id)![ti]),
+          FIAT_MONEY_DECIMALS,
+        );
         values.other = v;
-        total += v;
+        parts.push(v);
       }
       if (hasCash) {
         const v = round4(cash[ti]);
         values.cash = v;
-        total += v;
+        parts.push(v);
       }
       return {
         timestamp: new Date(ts).toISOString(),
-        total: round4(total),
+        total: sumMoney(parts, FIAT_MONEY_DECIMALS),
         values,
         ...barFlags[ti],
         ...(sessionCloses.has(ts) ? { sessionClose: true as const } : {}),
@@ -2666,8 +2908,11 @@ export class PortfolioService {
         userDefaultProvider,
       );
       // A bond-linked security has no quote feed: it is valued at its stored
-      // closes (the bond engine's), like an inactive one (INV-BOND-005).
-      const providerPriced = isPricedByQuoteProvider(security);
+      // closes (the bond engine's), like an inactive one (INV-BOND-005). A
+      // security with automatic updates disabled gets the same treatment: the
+      // user's own switch, not only the bond link, decides whether a provider
+      // is ever asked (#2302).
+      const providerEligible = isRefreshEligible(security);
       return {
         securityId: security.id,
         symbol: security.symbol,
@@ -2676,7 +2921,7 @@ export class PortfolioService {
         currencyCode: security.currencyCode,
         quantity,
         hasIntraday: typeof primaryProvider.fetchIntradaySeries === "function",
-        fetchIntraday: fetchIntraday && providerPriced,
+        fetchIntraday: fetchIntraday && providerEligible,
       };
     };
 
@@ -3067,6 +3312,8 @@ export class PortfolioService {
             fxCurrencies,
             displayCurrency,
             indexStart,
+            indexEnd,
+            // The bars are dated by their UTC day, so the index is too.
             indexEnd,
           )
         : (new Map() as DailyRateIndex);

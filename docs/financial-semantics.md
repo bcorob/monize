@@ -90,6 +90,32 @@ strength of a status, must apply to both legs in the same transaction, or to
 neither.
 ```
 
+### A transfer's category: one per transfer, of any type
+
+A category has a type, Income, Expense or Transfer (`categories.category_type`,
+its only statement since the `is_income` flag was dropped, #2478). A Transfer
+category goes only on a transfer: a transfer leg, a split's transfer line and
+the row it links, and their scheduled forms. An ordinary row, a split's
+category line and a scheduled category row take only Income or Expense
+(INV-CATEGORY-001). A transfer may also keep an Income or Expense category, as
+it could before the type existed; nothing is migrated.
+
+A category write on a transfer sets both of its legs, and a split's transfer
+line together with the row it links; across two owners it sets the writer's
+leg only (INV-CATEGORY-002). A split's transfer line may carry a category: a
+line that has one is not thereby a category line, so a reader that treats "has a
+category" as "is interest" also asks whether the line is a transfer.
+
+Where the category shows: the Monthly Category Breakdown lists a transfer under
+its Transfer category (outgoing and incoming rows) and every other transfer in
+its per-account row; a custom report can filter and group by Transfer category
+and measures transfers as Outgoing, Incoming or Net (INV-REPORT-003,
+INV-REPORT-004); a budget line may name a Transfer category, and then wins over
+a per-account transfer line, with budget income split into Actual Income,
+Transfer Funding and Total Budget Funding
+(`docs/specs/transfer-categories.md` sections 6 to 8). A transfer is still
+never income, expenses or net.
+
 ### Cash flow Sankey: a transfer leg is a flow by scope and class
 
 The Cash Flow Sankey report (`backend/src/built-in-reports/cash-flow-sankey.service.ts`,
@@ -116,7 +142,8 @@ transfer leg as a flow. Its rules, from `docs/specs/sankey-cash-flow.md`:
 6. **Investment-generated cash legs are not flows.** `investmentExclusionSql` is
    on every branch, the transfer branches included (SANKEY-003).
 7. **The diagram closes:** `income + inflows + deficit = expenses + outflows +
-   unspent` in integer ten-thousandths, with at most one of `deficit` /
+   unspent` in integer units of the reporting currency's minor unit (cents for
+   USD, whole yen for JPY), with at most one of `deficit` /
    `unspent` non-zero. Both are the arithmetic residual, never a transaction; a
    response where the identity fails is a 500, never a drawing (SANKEY-001).
 8. **Uncategorized is a node.** Uncategorized income and uncategorized spending
@@ -185,8 +212,21 @@ surface converts it at that rate -- the register, the realized-gains report and
 the transaction-history KPIs alike. The market rate on the row's own date is
 the fallback for a row carrying none (`resolveFxRate`, INV-FX-001), and the
 surface says which of the two it used rather than leaving the reader with two
-figures for one sale. A stored `1` between two different currencies is the
-column's default, not a rate: it falls back like an absent one. INV-FX-002.
+figures for one sale. On a transaction, a foreign entry's stored `1` is a rate
+like any other: `normalizeFxEntry` admits no foreign entry without a positive
+rate, and an update that first adds one to a plain row must name it rather than
+inherit the plain row's default `1`, so EUR 100 charged as USD 100 reads EUR 100
+(issue #2344); a scheduled transaction's update refuses the same edit, and an
+undo or redo of a transaction edit restores the original amount and currency
+with the rate (issue #2358). Rows the old update path had already left at the inherited `1` beside
+amounts it contradicts were healed by migration
+`20261123221734_heal_foreign_entry_default_rate.sql`, which rewrote the rate to
+the one the row's two amounts imply with the account's fee backed out, the
+rate `resolveForeignEntry` derives from two amounts; a `1` the amounts agree
+with was kept. The column's default `1` sits only on rows with no original
+currency, which take the market rate. An investment row's stored `1` between two
+different currencies is still the column's default, not a rate: it falls back
+like an absent one. INV-FX-002.
 
 **Validation.** `normalizeFxEntry(input, accountCurrencyCode)` is shared by
 transactions and scheduled transactions so both accept and reject exactly the
@@ -222,7 +262,9 @@ account was charged, and only a new rate with no amount sent computes a new
 amount; an amount sent beside a new rate is held to it like a create's (moved or
 not, it is never rewritten from the rate), and a figure resent as the row holds
 it is no change. A moved amount on a
-foreign row derives the rate again rather than leaving it stale, a different currency
+foreign row derives the rate again rather than leaving it stale (the row's own
+rate resent beside it included, unless the original amount is sent too: all
+three figures sent are held to each other exactly as on a create), a different currency
 needs its own `originalAmount` (the row's is in the old one), and the account's
 own currency as `originalCurrencyCode` clears the entry (refusing a rate, or an
 original amount that differs from the amount). A derived rate the
@@ -289,11 +331,13 @@ referencing it stay `VARCHAR(3)`.
   (`errors.transactions.amountPrecisionExceeded`), never rounded
   (INV-MONEY-001, section 4). The rate itself is an ordinary
   `NUMERIC(20,10)` rate (section 4).
-- **A coin is never the reporting currency.** Every converted figure is
-  `roundMoney` in the reporting currency, which stays at four places, and
-  four places of a coin are too coarse for a total (0.0001 BTC is about 14 CAD); the preferences update
-  refuses one (`errors.preferences.defaultCurrencyCrypto`, decision 11 of the
-  spec).
+- **A coin is never the reporting currency.** A converted figure outside a
+  report (an account list's total, the budget page) is `roundMoney` in the
+  reporting currency at four places, and four places of a coin are too coarse
+  for a total (0.0001 BTC is about 14 CAD); the preferences update refuses one
+  (`errors.preferences.defaultCurrencyCrypto`, decision 11 of the spec). A
+  report figure is read at its currency's own places (section 4), so a coin's
+  reaches its eight.
 - **A coin's re-pointed ticker is a kind-sized change.** On a code data
   references, a new fiat leg in `quote_symbol` is allowed and a new coin
   ticker is refused (`quoteSymbolInUse`), because `currencies` is shared.
@@ -311,6 +355,20 @@ four for every fiat currency and the coin's own places, up to eight, for a
 cryptocurrency (INV-MONEY-001). Everything below is a deliberate exception; a
 value whose column is wider must not be rounded to money precision on the way in.
 
+A **report figure** -- a reporting-only conversion, or a sum, difference or
+mean of them, that a built-in report, the custom report, the Cash Flow Sankey,
+a budget report, the monthly net worth, the portfolio summary, the Portfolio
+Value report's series or an assistant or MCP report tool hands out -- is not
+stored and is not rounded at money precision. It is rounded once,
+on the server, at its currency's own places: `reportPlacesFor` (the ISO minor
+unit, else the currency row's `decimal_places`: 2 for USD, 0 for JPY, 8 for a
+coin), read through `FxAggregate.knownSubtotalAt(places)` / `totalAt(places)`
+or `reportFigure(value, places)` (`backend/src/common/report-figure.ts`). The
+screen formats it at the same places, so its rounding changes nothing, and the
+CSV, the PDF and the assistant read the figure the screen shows
+(`docs/specs/report-rounding-and-aggregation.md` section 6). A posted amount, a
+price, a quantity, a rate and a percentage keep their own precision.
+
 | Field | Precision | Note |
 | --- | --- | --- |
 | `transactions.amount`, `transaction_splits.amount`, `accounts.opening_balance`, `accounts.current_balance`, budget amounts, `investment_transactions.total_amount`, `investment_transactions.commission` | `NUMERIC(24,8)` | money; rounded at `moneyDecimalsFor(currency.decimalPlaces)` (4 for fiat, up to 8 for a coin); `applyFxConversion(amount, rate, fxFeePercent, { toDecimals })` rounds a conversion at the target currency's precision |
@@ -324,6 +382,25 @@ value whose column is wider must not be rounded to money precision on the way in
 The MS Money importer narrows investment values to 6dp price / 8dp quantity
 before writing. That is an importer choice about source fidelity, not the
 storage precision, and it is the one place the two legitimately differ.
+
+### Integer units are shifted, never multiplied
+
+A sum or a comparison in integer units (ten-thousandths for fiat, 1e-8 for a
+share count or a coin) converts each value on its decimal digits:
+`moneyUnits(x, decimals)` for units a caller does arithmetic with,
+`sumMoney(values, decimals)` for a total, `toScaledUnits` / `fromScaledUnits`
+for a `BigInt` running total (`backend/src/common/round.util.ts`; on the client
+`toMoneyUnits` / `fromMoneyUnits` in `frontend/src/lib/format.ts`). Never
+`Math.round(x * 10000)`: for a large amount the float product is not the
+integer it denotes (`300000000000.03 * 10000` is `3000000000000300.5`), so the
+amount scales to `...301` and its negation to `...300`, a pair that should
+cancel leaves `0.0001`, and one amount reads back as `300000000000.0301`
+(Discussion #2343). A `number` of units is exact only while it is a safe
+integer (about 900 billion at four places, 90 million at eight); a running
+total that can pass that is a `BigInt`. `backend/src/common/money-units.guard.spec.ts`
+and `frontend/src/test/money-units.guard.test.ts` fail the float form; a
+percentage built as `Math.round(r * 10000) / 100` is a ratio and passes.
+INV-MONEY-001.
 
 ### The executed total is the fact; the per-share price is derived
 
@@ -564,6 +641,82 @@ and leave out every investment distribution, cash or reinvested
 (INV-REPORT-001). A legacy reinvest with neither a total nor a price is in no
 cost basis (`acquisitionCost` returns `null`) and in no income.
 
+### Charge lines and income categories
+
+**Built in phases.** `docs/specs/investment-charges.md` is canonical. The
+schema, the amount rules and the native write paths are built (phase 2 of
+`docs/future-plans/investment-charges.md`): INV-CHARGE-001 is `enforced` and
+INV-CHARGE-002 to INV-CHARGE-004 are `partial`, each entry naming the paths
+still to come. The category postings and their disclosures (INV-CHARGE-005,
+INV-CHARGE-006) are `unenforced` until phase 3. This is what the figures
+mean.
+
+An investment transaction owns a list of charge lines. Each is a `FEE` or a
+`TAX` with an amount in the security's currency, an optional expense category
+and an optional memo. The kind is a label and never changes the arithmetic.
+`commission` stays and is the sum of the lines, so every basis, proceeds and
+gain formula in this section reads the same figure it reads today:
+
+```text
+Buy:  10 shares at 500.00, fees 4.95 and 0.35, tax 15.00
+      commission 20.30   total and basis 5,020.30
+Sell: 10 shares at 520.00, fee 4.95
+      commission 4.95    proceeds 5,195.05   realized gain 174.75
+```
+
+A cash distribution (DIVIDEND, INTEREST, CAPITAL_GAIN and its refinements,
+RETURN_OF_CAPITAL) is the one arithmetic that changed: its `total_amount` and
+its cash row are the gross less the charges, where the commission used to be
+ignored.
+
+```text
+Dividend: gross 10.00, taxes 1.50, 0.94 and 0.06
+          commission 2.50   total and deposit 7.50
+          reported income 10.00   counted in a return 7.50
+```
+
+- **The gross is `total_amount + commission`**, a sum of two stored money
+  figures, and is stored nowhere. It is never `quantity * price`, which is a
+  quotient of the total (INV-TRADE-001).
+- **Income is the gross; a return is on the net.** A surface that reports
+  income reads the gross. A figure that measures a gain or a return (a gain
+  read as `value + income - cost`, period returns, Net Invested, the portfolio
+  period result) reads the net, because a distribution's charge is in no cost
+  basis and the money never arrived. INV-CHARGE-002.
+- **A return of capital reduces the basis by the net that arrived**, so its
+  charge stays in the basis, as a SELL's reduces the proceeds.
+- **A REINVEST is unchanged.** Its charges are in its basis and in its income:
+  both are `quantity * price + commission`.
+- **When only the charges of a stored row change, the principal is held**:
+  the new total is the stored total with the old charges taken out and the new
+  ones put in, and the price is not touched. The total is not re-derived from
+  the stored price, which is a quotient and on an imported distribution may be
+  a per-share figure or absent.
+- **The server never creates or resizes a line to make a total agree.** A
+  remainder between a supplied total and `quantity * price` with the stated
+  charges goes into the price, as it does today.
+
+An income action (`incomeKind` is non-null) may hold one income category. A
+charge line takes a category of type expense and the income category one of
+type income (INV-CHARGE-004). The linked cash row holds no category and stays
+out of every category figure by linkage (INV-REPORT-001). A categorized charge
+posts as a negative amount and a categorized distribution as its positive
+gross, through one shared query that every category report and budget unions
+with its ledger rows; each posting is converted at its row's own rate
+(INV-FX-002). An uncategorized charge or distribution counts in no category
+figure. INV-CHARGE-005.
+
+A categorized charge on a BUY, a SELL, a REINVEST or a RETURN_OF_CAPITAL is
+therefore seen twice, in two kinds of figure: as an expense of its category,
+and inside the cost basis or the realized gain. No figure adds the two, giving
+a line a category moves no investment figure, and each side discloses the
+other. INV-CHARGE-006.
+
+The cash impact of a distribution is therefore no longer independent of its
+commission. One sentence above changes when phase 3 is built: "The built-in
+income and tax reports ... leave out every investment distribution" becomes
+true only of a distribution with no income category.
+
 ### A daily change needs two adjacent closes AND a current one
 
 Every surface that shows a security's day-over-day move reads the two most
@@ -798,7 +951,7 @@ alone left every consumer free to pick the wrong occurrence and be confidently
 wrong about a number that was itself correct. INV-OCCURRENCE-003 in
 `docs/system-invariants.md` records the enforcement.
 
-An occurrence that fell due and was neither posted nor skipped is still owed. Posting and skipping both advance `next_due_date` past the slot, and every expansion walks from there, so an occurrence that comes back dated before a projection's first day is one the user still has to pay or collect. Both balance projections apply it on their first day rather than dropping it: the cash-flow forecast on today, the account balance forecast on tomorrow, because its today is the posted balance. Each projection says how many it carried. Dropping it showed a balance that only held if the bill was never paid. That is the opposite of a forecast, and the gap grew with every day the bill stayed unposted (discussion #1784). Only the last 31 days are carried (`OVERDUE_CARRY_DAYS`, the same number in `common/scheduled-occurrences.ts` and `lib/forecast.ts`): an occurrence older than that is read as a schedule the user forgot rather than a bill still owed, so a forgotten schedule moves a projection by at most one window of occurrences instead of every slot since it was last posted. `BudgetsService.getUpcomingBills`, which safe-to-spend subtracts, counts from the same day, so a bill the forecast calls owed is not also reported as money available to spend. The occurrence keeps every other rule: its effective amount and date, its share of `occurrences_remaining`, the schedule's `end_date`, and the withholding when it cannot be priced. The projection knows an occurrence is settled only through `next_due_date`: a bill paid by entering a plain transaction, with its occurrence left unposted, is counted a second time on the first day until that occurrence is posted or skipped. The projected half of the calendar's daily totals (`GET /accounts/daily-balance-totals`) carries the same occurrences on the same day but does not say so: its response has no `overdue` field (`docs/backend/transactions-and-money.md`).
+An occurrence that fell due and was neither posted nor skipped is still owed. Posting and skipping both advance `next_due_date` past the slot, and every expansion walks from there, so an occurrence that comes back dated before a projection's first day is one the user still has to pay or collect. Both balance projections apply it on their first day rather than dropping it: the cash-flow forecast on today, the account balance forecast on tomorrow, because its today is the posted balance. Each projection says how many it carried. Dropping it showed a balance that only held if the bill was never paid. That is the opposite of a forecast, and the gap grew with every day the bill stayed unposted (discussion #1784). Only the last 31 days are carried (`OVERDUE_CARRY_DAYS`, the same number in `common/scheduled-occurrences.ts` and `lib/forecast.ts`): an occurrence older than that is read as a schedule the user forgot rather than a bill still owed, so a forgotten schedule moves a projection by at most one window of occurrences instead of every slot since it was last posted. `BudgetsService.getUpcomingBills`, which safe-to-spend subtracts, counts from the same day, so a bill the forecast calls owed is not also reported as money available to spend. It lists only what the budget tracks: an occurrence out of an account the budget excludes is left out, and a scheduled transfer, plain or a split's transfer line, counts only as the budget's actuals would count it once posted (`transferCountsAgainstBudget`: an outgoing per-account line for its destination, or an outgoing line on its category where the destination is outside the budget, a Transfer category's own line taking the leg from the per-account ones, `docs/specs/transfer-categories.md` sections 6.1 and 6.3), so a transfer to savings or a card with no such line does not lower safe-to-spend; a row carries the whole occurrence as `amountDue` and the part that counts as `amount`, and a zero-amount reminder is a row that adds nothing; the bills page and calendar still list every transfer as amount due. The occurrence keeps every other rule: its effective amount and date, its share of `occurrences_remaining`, the schedule's `end_date`, and the withholding when it cannot be priced. The projection knows an occurrence is settled only through `next_due_date`: a bill paid by entering a plain transaction, with its occurrence left unposted, is counted a second time on the first day until that occurrence is posted or skipped. The projected half of the calendar's daily totals (`GET /accounts/daily-balance-totals`) carries the same occurrences on the same day but does not say so: its response has no `overdue` field (`docs/backend/transactions-and-money.md`).
 
 ```text
 FIN-OCC-PIN

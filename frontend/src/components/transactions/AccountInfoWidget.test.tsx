@@ -77,6 +77,17 @@ describe('AccountInfoWidget', () => {
     expect(screen.getByText('Chequing')).toBeInTheDocument();
   });
 
+  it('marks a balance that includes an estimated amount, and not one that does not', () => {
+    const { rerender } = render(
+      <AccountInfoWidget account={makeAccount({ provisionalCount: 1 })} onEdit={vi.fn()} onCollapse={vi.fn()} />,
+    );
+    expect(screen.getByTestId('provisional-mark')).toBeInTheDocument();
+    rerender(<AccountInfoWidget account={makeAccount({ provisionalCount: 0 })} onEdit={vi.fn()} onCollapse={vi.fn()} />);
+    expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+    rerender(<AccountInfoWidget account={makeAccount()} onEdit={vi.fn()} onCollapse={vi.fn()} />);
+    expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+  });
+
   it('prefers the live chart-derived balance over the stale account balance', () => {
     render(
       <AccountInfoWidget
@@ -189,6 +200,16 @@ describe('AccountInfoWidget', () => {
     render(<AccountInfoWidget account={makeAccount()} onEdit={vi.fn()} onCollapse={onCollapse} />);
     fireEvent.click(screen.getByLabelText('Hide account info'));
     expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('points the fold chevron up on a phone and left beside the chart on a desktop', () => {
+    render(<AccountInfoWidget account={makeAccount()} onEdit={vi.fn()} onCollapse={vi.fn()} />);
+    const icons = screen.getByLabelText('Hide account info').querySelectorAll('svg');
+    expect(icons).toHaveLength(2);
+    // Heroicons draws each chevron as one path; the two must differ.
+    expect(icons[0]).toHaveClass('lg:hidden');
+    expect(icons[1]).toHaveClass('hidden', 'lg:block');
+    expect(icons[0].innerHTML).not.toBe(icons[1].innerHTML);
   });
 
   it('links to the account detail page from the details icon', async () => {

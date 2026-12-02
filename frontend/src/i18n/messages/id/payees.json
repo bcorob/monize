@@ -37,7 +37,8 @@
       "withoutCategory": "Tanpa Kategori"
     },
     "applyDefaultCategories": "Terapkan Kategori Default",
-    "lookupSettings": "Pengaturan pencarian penerima"
+    "lookupSettings": "Pengaturan pencarian penerima",
+    "eyebrow": "Indeks penerima"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "Penerima berhasil dihapus",
       "deleteFailed": "Gagal menghapus penerima"
+    },
+    "inUse": {
+      "mergeHint": "Untuk mempertahankan item ini, gabungkan penerima pembayaran ini ke penerima lain. Penggabungan memindahkan semua item ke penerima yang Anda pilih.",
+      "mergeInstead": "Gabungkan saja"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "Tambahkan \"{name}\" sebagai alias pada penerima target",
     "willLabel": "Ini akan:",
     "willMoveTransactions": "Memindahkan semua transaksi dari \"{source}\" ke \"{target}\"",
+    "willRepointRules": "{count, plural, one {Ubah # aturan yang memakai \"{source}\" agar memakai \"{target}\"} other {Ubah # aturan yang memakai \"{source}\" agar memakai \"{target}\"}}",
+    "willRepointReports": "{count, plural, one {Ubah # laporan kustom yang memfilter \"{source}\" agar memfilter \"{target}\"} other {Ubah # laporan kustom yang memfilter \"{source}\" agar memfilter \"{target}\"}}",
     "willAddAlias": "Menambahkan \"{source}\" sebagai alias agar impor di masa depan cocok otomatis",
     "willDelete": "Menghapus penerima \"{source}\"",
     "merging": "Menggabungkan...",

@@ -1,3 +1,4 @@
+import { cloneElement, type ReactElement } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@/test/render";
 import { YearOverYearReport, monthClickRange } from "./YearOverYearReport";
@@ -41,9 +42,15 @@ vi.mock("recharts", () => ({
   XAxis: () => null,
   YAxis: () => null,
   CartesianGrid: () => null,
-  Tooltip: () => null,
+  Tooltip: ({ content }: any) => {
+    lastTooltip = content;
+    return null;
+  },
   Legend: () => null,
 }));
+
+// The tooltip element the chart was last given, so a case can render it.
+let lastTooltip: ReactElement | null = null;
 
 const mockGetYearOverYear = vi.fn();
 
@@ -63,10 +70,11 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 vi.mock("@/components/ui/ExportDropdown", () => ({
-  ExportDropdown: ({ onExportCsv, onExportPdf }: any) => (
+  ExportDropdown: ({ onExportCsv, onExportPdf, disabled }: any) => (
     <div data-testid="export-dropdown">
       {onExportCsv && (
-        <button data-testid="export-csv" onClick={onExportCsv}>CSV</button>
+        // Disabled as the real one is, so a test can wait for the data.
+        <button data-testid="export-csv" onClick={onExportCsv} disabled={disabled === true}>CSV</button>
       )}
       <button data-testid="export-pdf" onClick={onExportPdf}>PDF</button>
     </div>
@@ -80,6 +88,11 @@ vi.mock("@/components/ui/ChartViewToggle", () => ({
       <button data-testid="toggle-table" onClick={() => onChange("table")}>Table</button>
     </div>
   ),
+}));
+
+const mockExportToCsv = vi.fn();
+vi.mock("@/lib/csv-export", () => ({
+  exportToCsv: (...args: any[]) => mockExportToCsv(...args),
 }));
 
 const mockExportToPdf = vi.fn().mockResolvedValue(undefined);
@@ -312,18 +325,78 @@ describe("YearOverYearReport", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it("changes years-to-compare select and reloads data", async () => {
-    mockGetYearOverYear.mockResolvedValue({ data: [] });
-    render(<YearOverYearReport />);
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Expenses" })).toBeInTheDocument();
+  describe("the year window", () => {
+    const thisYear = new Date().getFullYear();
+    const renderLoaded = async () => {
+      mockGetYearOverYear.mockResolvedValue({ data: [] });
+      render(<YearOverYearReport />);
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Expenses" })).toBeInTheDocument();
+      });
+    };
+
+    it("opens on the last two calendar years", async () => {
+      await renderLoaded();
+      expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ yearsToCompare: 2, endYear: thisYear });
     });
-    const select = screen.getByDisplayValue("2 Years");
-    await act(async () => {
-      fireEvent.change(select, { target: { value: "3" } });
+
+    it("asks for the preset's years when one is chosen", async () => {
+      await renderLoaded();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "3Y" }));
+      });
+      await waitFor(() => {
+        expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ yearsToCompare: 3, endYear: thisYear });
+      });
     });
-    await waitFor(() => {
-      expect(mockGetYearOverYear).toHaveBeenCalledWith(3);
+
+    it("steps the window back one year with the chevron, and forward again", async () => {
+      await renderLoaded();
+      expect(screen.getByRole("button", { name: "Next period" })).toBeDisabled();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Previous period" }));
+      });
+      await waitFor(() => {
+        expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ yearsToCompare: 2, endYear: thisYear - 1 });
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Next period" }));
+      });
+      await waitFor(() => {
+        expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ yearsToCompare: 2, endYear: thisYear });
+      });
+    });
+
+    it("asks for every year with transactions under All Time", async () => {
+      await renderLoaded();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "All Time" }));
+      });
+      await waitFor(() => {
+        expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ allTime: true, endYear: thisYear });
+      });
+      expect(screen.queryByRole("button", { name: "Previous period" })).not.toBeInTheDocument();
+    });
+
+    it("asks for the picked years under Custom, and nothing while they are reversed", async () => {
+      await renderLoaded();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText("Start Year"), { target: { value: "2010" } });
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText("End Year"), { target: { value: "2012" } });
+      });
+      await waitFor(() => {
+        expect(mockGetYearOverYear).toHaveBeenLastCalledWith({ startYear: 2010, endYear: 2012 });
+      });
+      const calls = mockGetYearOverYear.mock.calls.length;
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText("Start Year"), { target: { value: "2015" } });
+      });
+      expect(mockGetYearOverYear).toHaveBeenCalledTimes(calls);
     });
   });
 
@@ -344,12 +417,12 @@ describe("YearOverYearReport", () => {
     expect(screen.queryByText("Year-over-Year Change")).not.toBeInTheDocument();
   });
 
-  it("computes chart data with zero for missing months", async () => {
+  it("renders the chart when a year carries only some of its months", async () => {
     mockGetYearOverYear.mockResolvedValue({
       data: [
         {
           year: 2024,
-          // Only one month provided; others will default to 0
+          // Only one month provided; the others are unknown, not zero.
           months: [{ month: 6, expenses: 1500, income: 3000, savings: 1500 }],
           totals: { income: 36000, expenses: 18000, savings: 18000 },
         },
@@ -361,6 +434,58 @@ describe("YearOverYearReport", () => {
     });
     // Chart renders without error even though most months have no data
     expect(screen.getByTestId("bar-chart")).toBeInTheDocument();
+  });
+
+  describe("monthly cells from the server, and a missing month unknown (issue #2412)", () => {
+    // January's 10.60 rounded to a whole unit read 11; February is not in
+    // the response, which wrote it as 0.
+    const response = {
+      data: [
+        {
+          year: 2024,
+          months: [{ month: 1, expenses: 10.6, income: 20, savings: 9.4 }],
+          totals: { income: 20, expenses: 10.6, savings: 9.4, knownIncome: 20, knownExpenses: 10.6, knownSavings: 9.4 },
+        },
+      ],
+      currency: "USD",
+      missingCurrencies: [],
+      excludedCount: 0,
+    };
+
+    it("writes the server's monthly figure and leaves a missing month empty in the CSV", async () => {
+      mockGetYearOverYear.mockResolvedValue(response);
+      render(<YearOverYearReport />);
+      // The toolbar renders while the report loads; wait for a usable export.
+      await waitFor(() => expect(screen.getByTestId("export-csv")).toBeEnabled());
+      await act(async () => { fireEvent.click(screen.getByTestId("export-csv")); });
+      const rows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+      expect(rows[0][1]).toBe(10.6);
+      expect(rows[1][1]).toBeNull();
+    });
+
+    it("marks a missing month in the tooltip rather than printing 0", async () => {
+      mockGetYearOverYear.mockResolvedValue(response);
+      render(<YearOverYearReport />);
+      await waitFor(() => expect(screen.getByTestId("bar-chart")).toBeInTheDocument());
+      render(
+        cloneElement(lastTooltip as ReactElement<any>, {
+          active: true,
+          label: "Feb",
+          payload: [{ name: "2024", value: null, color: "#000" }],
+        }),
+      );
+      expect(screen.getByText("2024: \u2014")).toBeInTheDocument();
+    });
+
+    it("marks a missing month in the table rather than printing 0", async () => {
+      mockGetYearOverYear.mockResolvedValue(response);
+      const { container } = render(<YearOverYearReport />);
+      await waitFor(() => expect(screen.getByTestId("toggle-table")).toBeInTheDocument());
+      await act(async () => { fireEvent.click(screen.getByTestId("toggle-table")); });
+      const rows = Array.from(container.querySelectorAll("tbody tr"));
+      expect(rows[0].querySelectorAll("td")[1].textContent).toBe("$11");
+      expect(rows[1].querySelectorAll("td")[1].textContent).toBe("\u2014");
+    });
   });
 
   it("renders year-over-year change with zero prevValue (avoids divide by zero)", async () => {

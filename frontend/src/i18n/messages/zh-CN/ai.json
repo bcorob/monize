@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "AI 助手",
-    "subtitle": "用自然语言提问您的财务状况"
+    "subtitle": "用自然语言提问您的财务状况",
+    "eyebrow": "助手"
   },
   "bubble": {
     "launcherAriaLabel": "打开 AI 助手",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "已跳过",
     "reconciledBadge": "已对账",
     "reconciledWarning": "此交易已对账。更改它会影响已完成的对账。",
+    "splitLineDeleteNote": "这只会从 {date} 与 {payee} 的拆分交易中移除这一转账行，并重新计算拆分合计。拆分及其其他行会保留。",
+    "splitLineDeleteNoteNoPayee": "这只会从 {date} 的拆分交易中移除这一转账行，并重新计算拆分合计。拆分及其其他行会保留。",
     "investmentActions": {
       "BUY": "买入",
       "SELL": "卖出",
@@ -232,7 +235,7 @@
     "tagColor": "颜色",
     "tagIcon": "图标",
     "tagRemovedFrom": "将从以下项移除",
-    "tagCarriedCount": "{count, plural, =0 {无交易} other {# 笔交易和拆分行}}",
+    "tagCarriedCount": "{count, plural, =0 {无记录} other {# 条记录（交易、拆分行、计划交易和证券）}}",
     "createRuleTitle": "创建此规则？",
     "updateRuleTitle": "应用此规则的修改？",
     "deleteRuleTitle": "删除此规则？",

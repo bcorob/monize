@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import apiClient from './api';
-import { payeesApi } from './payees';
+import { payeesApi, payeeInUseHref } from './payees';
 import { invalidateCache, setCache, getCached, clearAllCache } from './apiCache';
 
 vi.mock('./api', () => ({
@@ -35,10 +35,32 @@ describe('payeesApi', () => {
     expect(result).toHaveLength(1);
   });
 
+  it('getAll with usage is fetched fresh every time, never cached', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: [] });
+    await payeesApi.getAll('all', { withUsage: true });
+    await payeesApi.getAll('all', { withUsage: true });
+    const usageCalls = vi.mocked(apiClient.get).mock.calls.filter(
+      ([, config]) => (config as { params?: { usage?: boolean } } | undefined)?.params?.usage,
+    );
+    expect(usageCalls).toHaveLength(2);
+  });
+
+  it('getAll asks for usage counts only with withUsage', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: [] });
+    await payeesApi.getAll('all', { withUsage: true });
+    expect(apiClient.get).toHaveBeenCalledWith('/payees', { params: { status: 'all', usage: true } });
+  });
+
   it('getById fetches /payees/:id', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ data: { id: 'p-1' } });
     await payeesApi.getById('p-1');
     expect(apiClient.get).toHaveBeenCalledWith('/payees/p-1');
+  });
+
+  it('getLastUsedCategory fetches /payees/:id/last-used-category', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue({ data: { categoryId: 'cat-1' } });
+    await expect(payeesApi.getLastUsedCategory('p-1')).resolves.toEqual({ categoryId: 'cat-1' });
+    expect(apiClient.get).toHaveBeenCalledWith('/payees/p-1/last-used-category');
   });
 
   it('update patches /payees/:id', async () => {
@@ -291,5 +313,23 @@ describe('payeesApi recategorising writes drop budget caches (INV-CACHE-001)', (
     vi.mocked(apiClient.patch).mockResolvedValue({ data: { id: 'p-1' } });
     await payeesApi.update('p-1', { name: 'X' } as any);
     expect(getCached('budgets:dashboard')).toEqual({ id: 'b' });
+  });
+});
+
+describe('payeeInUseHref', () => {
+  it.each([
+    [{ kind: 'transactions', count: 1 }, '/transactions?payeeId=p1'],
+    [{ kind: 'scheduledTransactions', count: 1 }, '/bills'],
+    [{ kind: 'warranties', count: 1 }, '/warranties'],
+    [{ kind: 'emailReceiptParsers', count: 1 }, '/settings/email-receipts'],
+    [{ kind: 'loanOverpaymentPayee', count: 1, ids: ['a1'] }, '/accounts/a1'],
+    [{ kind: 'loanOverpaymentPayee', count: 2, ids: ['a1', 'a2'] }, '/accounts'],
+    [{ kind: 'sharedPeople', count: 1 }, '/shared-expenses'],
+    [{ kind: 'sharedPostings', count: 1 }, '/shared-expenses'],
+    [{ kind: 'rules', count: 1 }, '/rules'],
+    [{ kind: 'customReports', count: 1 }, '/reports'],
+    [{ kind: 'unknown', count: 1 }, undefined],
+  ])('links %o to %s', (entry, href) => {
+    expect(payeeInUseHref('p1', entry)).toBe(href);
   });
 });

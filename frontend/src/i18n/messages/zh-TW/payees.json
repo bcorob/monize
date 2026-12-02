@@ -37,7 +37,8 @@
       "withoutCategory": "無類別"
     },
     "applyDefaultCategories": "套用預設類別",
-    "lookupSettings": "收款人查詢設定"
+    "lookupSettings": "收款人查詢設定",
+    "eyebrow": "收款人索引"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "收款人刪除成功",
       "deleteFailed": "刪除收款人失敗"
+    },
+    "inUse": {
+      "mergeHint": "若要保留這些項目，請將此收款方合併到另一個收款方。合併會把所有項目移到您選擇的收款方。",
+      "mergeInstead": "改為合併"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "將「{name}」新增為目標收款人的別名",
     "willLabel": "此操作將：",
     "willMoveTransactions": "將所有交易從「{source}」移至「{target}」",
+    "willRepointRules": "{count, plural, one {將使用\"{source}\"的 # 條規則改為使用\"{target}\"} other {將使用\"{source}\"的 # 條規則改為使用\"{target}\"}}",
+    "willRepointReports": "{count, plural, one {將依\"{source}\"篩選的 # 份自訂報表改為依\"{target}\"篩選} other {將依\"{source}\"篩選的 # 份自訂報表改為依\"{target}\"篩選}}",
     "willAddAlias": "將「{source}」新增為別名，以便未來匯入時自動比對",
     "willDelete": "刪除「{source}」收款人",
     "merging": "合併中...",

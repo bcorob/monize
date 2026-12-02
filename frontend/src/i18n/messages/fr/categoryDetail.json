@@ -16,7 +16,8 @@
     "switchCategory": "Passer à une autre catégorie",
     "switchPlaceholder": "Filtrer les catégories...",
     "switchNoMatches": "Aucune catégorie ne correspond",
-    "since": "Catégorie depuis {date}"
+    "since": "Catégorie depuis {date}",
+    "transferPill": "Virement"
   },
   "summary": {
     "spentThisYear": "Dépensé cette année",
@@ -29,7 +30,10 @@
     "sinceYear": "Depuis {year}",
     "lastTransaction": "Dernière transaction",
     "convertedNote": "Converti en {currency}",
-    "partialRatesNote": "Certains mois n'ont pas de taux de change"
+    "partialRatesNote": "Certains mois n'ont pas de taux de change",
+    "outgoingThisYear": "Sortants cette année",
+    "incomingThisYear": "Entrants cette année",
+    "netThisYear": "Net cette année"
   },
   "topPayees": {
     "title": "Principaux bénéficiaires",
@@ -56,6 +60,8 @@
     "title": "Prochaines transactions planifiées",
     "subtitle": "Factures et dépôts dans cette catégorie",
     "empty": "Rien de planifié dans cette catégorie",
+    "loadFailed": "Impossible de charger les factures planifiées.",
+    "categoriesLoadFailed": "Impossible de charger la liste des catégories, donc les factures planifiées de ses sous-catégories sont introuvables.",
     "noPayee": "Aucun bénéficiaire"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} le {date}",
     "defaultFor": "Catégorie par défaut pour",
     "defaultForMore": "+{count} autres",
-    "description": "Description"
+    "description": "Description",
+    "transfer": "Virement"
   },
   "tabs": {
     "ariaLabel": "Sections de la catégorie",
@@ -93,6 +100,7 @@
     "openInRegister": "Ouvrir dans le registre"
   },
   "subcategoriesTab": {
+    "loadFailed": "Impossible de charger la liste des catégories, donc les sous-catégories ne peuvent pas être affichées.",
     "empty": "Cette catégorie n’a pas de sous-catégories",
     "name": "Nom",
     "total": "Total",

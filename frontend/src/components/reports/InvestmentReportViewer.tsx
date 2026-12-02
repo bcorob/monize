@@ -25,6 +25,7 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useSortableTable, compareValues } from '@/hooks/useSortableTable';
 import { exportToCsv } from '@/lib/csv-export';
+import { roundToCurrencyPlaces } from '@/lib/format';
 import { createLogger } from '@/lib/logger';
 import { getErrorMessage } from '@/lib/errors';
 import { useTranslations } from 'next-intl';
@@ -32,6 +33,8 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { PartialTotal } from '@/components/ui/PartialTotal';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { useAccountPickerIcon } from '@/components/accounts/shared/AccountPickerIcon';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('InvestmentReportViewer');
 
@@ -53,6 +56,7 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
   const router = useRouter();
   const { formatNumber, formatPercent, formatCurrency, formatQuantity } = useNumberFormat();
   const { formatDate } = useDateFormat();
+  const accountIcon = useAccountPickerIcon();
   const [report, setReport] = useState<InvestmentReport | null>(null);
   const [result, setResult] = useState<InvestmentReportResult | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -241,14 +245,16 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
           const v = row.values[key];
           if (v === null || v === undefined) return '';
           // Mirror the on-screen currency mode in the exported numbers,
-          // including the unknown marker for a row with no rate to base.
+          // including the unknown marker for a row with no rate to base. The
+          // product is a figure the client works out, so it is rounded once at
+          // the base currency's places, the figure the cell shows.
           if (
             currencyMode === 'base' &&
             INVESTMENT_COLUMN_MAP[key]?.type === 'currency'
           ) {
             return row.baseExchangeRate === null
               ? ''
-              : Number(v) * row.baseExchangeRate;
+              : roundToCurrencyPlaces(Number(v) * row.baseExchangeRate, result.baseCurrency);
           }
           return v;
         }),
@@ -316,7 +322,7 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
       />
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 sm:p-6">
+      <div className={`${CARD_CLASS} p-4 sm:p-6`}>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-wrap items-end gap-4">
             <div className="w-56">
@@ -324,9 +330,10 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
                 {t('investmentReportViewer.accountsLabel')}
               </span>
               <MultiSelect
+                menuFitsOptions
                 ariaLabel={t('investmentReportViewer.accountsLabel')}
                 placeholder={t('investmentReportViewer.accountsPlaceholder')}
-                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
+                options={accounts.map((a) => ({ value: a.id, label: a.name, icon: accountIcon(a) }))}
                 value={selectedAccountIds}
                 onChange={setSelectedAccountIds}
               />
@@ -419,14 +426,14 @@ export function InvestmentReportViewer({ reportId }: InvestmentReportViewerProps
 
       {/* Results */}
       {isExecuting && !result ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-12">
+        <div className={`${CARD_CLASS} p-12`}>
           <div className="flex flex-col items-center justify-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
             <p className="text-gray-500 dark:text-gray-400">{t('investmentReportViewer.generating')}</p>
           </div>
         </div>
       ) : result ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 sm:p-6">
+        <div className={`${CARD_CLASS} p-4 sm:p-6`}>
           <div className="flex items-center justify-between mb-4">
             <span className="text-sm text-gray-500 dark:text-gray-400">
               {t('investmentReportViewer.asOf', { date: formatDate(result.asOfDate) })} · {t('investmentReportViewer.holdingCount', { count: result.rowCount })}

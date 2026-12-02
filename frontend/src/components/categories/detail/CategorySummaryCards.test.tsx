@@ -26,7 +26,7 @@ function category(overrides: Partial<Category> = {}): Category {
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-15T00:00:00.000Z',
     ...overrides,
@@ -89,7 +89,7 @@ describe('CategorySummaryCards', () => {
   it('headlines an income category as money received, in green', () => {
     const income = { income: 5000, expenses: 0, net: 5000 };
     renderCards({
-      detail: detailFixture({ category: category({ isIncome: true }) }),
+      detail: detailFixture({ category: category({ categoryType: 'income' }) }),
       lifetime: income,
       thisYear: income,
     });
@@ -100,6 +100,25 @@ describe('CategorySummaryCards', () => {
 
   // Issue #1125: a refund filed against an expense category was dropped from
   // the headline, which then disagreed with the register's own balance.
+  // docs/specs/transfer-categories.md section 9: a Transfer category shows
+  // what left, what arrived and their net, never spent or received.
+  it('shows a Transfer category as outgoing, incoming and net', () => {
+    const flows = { income: 200, expenses: 700, net: -500 };
+    renderCards({
+      detail: detailFixture({ category: category({ categoryType: 'transfer' }) }),
+      lifetime: flows,
+      thisYear: flows,
+    });
+    expect(screen.getByText('Outgoing This Year')).toBeInTheDocument();
+    expect(screen.getByText('Incoming This Year')).toBeInTheDocument();
+    expect(screen.getByText('Net This Year')).toBeInTheDocument();
+    expect(screen.queryByText('Spent This Year')).toBeNull();
+    expect(screen.queryByText('Received This Year')).toBeNull();
+    expect(screen.getByText(/700\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/200\.00/)).toBeInTheDocument();
+    expect(screen.getByText(/-.*500\.00/)).toBeInTheDocument();
+  });
+
   it('nets a credit filed against an expense category out of the headline', () => {
     const netted = { income: 6.18, expenses: 23212.25, net: -23206.07 };
     renderCards({ lifetime: netted, thisYear: netted });
@@ -110,7 +129,7 @@ describe('CategorySummaryCards', () => {
   it('nets a debit filed against an income category out of the headline', () => {
     const netted = { income: 5000, expenses: 250, net: 4750 };
     renderCards({
-      detail: detailFixture({ category: category({ isIncome: true }) }),
+      detail: detailFixture({ category: category({ categoryType: 'income' }) }),
       lifetime: netted,
       thisYear: netted,
     });

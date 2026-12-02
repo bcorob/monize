@@ -6,14 +6,14 @@
       "WANT": "Wants",
       "SAVING": "Savings"
     },
-    "target": "Target: {percent}%",
-    "budgeted": "Budgeted: {percent}% ({amount})"
+    "target": "Target: {percent}",
+    "budgeted": "Budgeted: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Edit: {name}",
     "budgetAmount": "Budget Amount",
     "rolloverType": "Rollover Type",
-    "rolloverTypeTooltip": "Unused budget for this category carries forward into the next period rather than resetting. Overspending is never carried forward as a debt, and a Rollover Cap limits how much can accumulate.",
+    "rolloverTypeTooltip": "A surplus in an expense category increases the next period’s budget. Overspending reduces it. The rollover cap applies only to a surplus.",
     "rolloverCap": "Rollover Cap (optional)",
     "rolloverCapPlaceholder": "No cap",
     "flexGroup": "Flex Group (optional)",
@@ -62,7 +62,9 @@
     "onPace": "On pace",
     "rollover": "Rollover: {type}",
     "remaining": "{amount} left",
-    "over": "{amount} over"
+    "over": "{amount} over",
+    "leftWord": "left",
+    "overWord": "over"
   },
   "categoryTrend": {
     "title": "Category Trends",
@@ -132,11 +134,12 @@
       "carriedIn": "Carried in:",
       "carriedOut": "Carried out:"
     },
+    "noPositiveFunding": "Usage requires positive funding.",
     "overallUsage": "Overall Budget Usage",
     "expenseCategories": "Expense Categories",
     "incomeCategories": "Income Categories",
     "categorySublabel": "{count} categories",
-    "rolloverBadge": "+{amount} rollover",
+    "rolloverBadge": "{amount} rollover",
     "underBudgetLabel": "{amount} under budget",
     "overBudgetLabel": "{amount} over budget",
     "carriedForward": "{amount} carried forward",
@@ -149,8 +152,8 @@
     "projected": "{label} (Projected)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% used",
-    "paceMarkerTitle": "Expected pace: {percent}%"
+    "ariaLabel": "{percent} used",
+    "paceMarkerTitle": "Expected pace: {percent}"
   },
   "scenarioPlanner": {
     "title": "What-If Scenario Planner",
@@ -163,7 +166,12 @@
     "savingsChange": "Savings Change",
     "original": "Original: {amount}"
   },
+  "partialSpent": {
+    "reason": "No exchange rate is available for {pairs}, so spending in those currencies is not counted. Add the rate on the Currencies page.",
+    "known": "Spending that could be converted so far: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Budget totals",
     "totalBudget": "Total Budget",
     "spent": "Spent",
     "remaining": "Remaining",
@@ -290,6 +298,7 @@
       "income": "Income",
       "expenses": "Expenses",
       "transfers": "Transfers / Savings",
+      "transferCategories": "Transfer Categories",
       "transfersIn": "Transfers In (Income)",
       "trendMedian": "Trend / Median",
       "amount": "Amount"
@@ -340,7 +349,7 @@
     "estimatedFromAnalysis": "Estimated from analysis: {amount}/mo",
     "defaultRolloverType": "Default Rollover Type",
     "rolloverHint": "This sets the default for all categories. You can customize individual categories after creating the budget.",
-    "rolloverTooltip": "Unused budget for a category carries forward into the next period rather than resetting. Overspending is never carried forward as a debt, and a Rollover Cap limits how much a category can accumulate.",
+    "rolloverTooltip": "A surplus in an expense category increases the next period’s budget. Overspending reduces it. The rollover cap applies only to a surplus.",
     "rolloverOptions": {
       "NONE": "None -- Resets each period",
       "MONTHLY": "Monthly -- Rolls forward every month",
@@ -529,6 +538,7 @@
   },
   "pages": {
     "list": {
+      "eyebrow": "Budget book",
       "title": "Budgets",
       "subtitle": "Manage your budgets and track spending",
       "newBudget": "+ New Budget",
@@ -668,8 +678,8 @@
       "targetTypeTooltip": "A percent target is a share of the budget's income: the income received this period for an income-linked budget, otherwise the base income, otherwise the income categories' amounts. A fixed amount is the same every period.",
       "targetPercent": "Percent of Income",
       "targetAmount": "Amount per Period",
-      "carryOver": "Carry Over What Is Left",
-      "carryOverTooltip": "What is left in the bucket when a period closes is added to the next period. An overspent bucket carries nothing.",
+      "carryOver": "Carry Over Balance",
+      "carryOverTooltip": "A positive balance increases the bucket’s next allocation. A negative balance reduces it. The carry cap applies only to a positive balance.",
       "carryCap": "Carry Cap (optional)",
       "carryCapPlaceholder": "No cap",
       "save": "Save",
@@ -753,5 +763,13 @@
     "carriedOut": "Carried out",
     "targetPercent": "{percent} of income",
     "targetAmount": "{amount} per period"
+  },
+  "funding": {
+    "actualIncome": "Actual Income",
+    "transferFunding": "Transfer Funding",
+    "totalFunding": "Total Budget Funding",
+    "hint": "Transfer Funding is money moved in from your own accounts. It funds the budget but is not income in your reports.",
+    "thisPeriod": "This period",
+    "parts": "Actual Income {income}, Transfer Funding {transfers}"
   }
 }

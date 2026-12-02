@@ -49,7 +49,9 @@
     "editAria": "Edit kategori",
     "collapseAria": "Sembunyikan info kategori",
     "show": "Tampilkan info kategori",
-    "amountUnavailable": "Tidak ada kurs"
+    "amountUnavailable": "Tidak ada kurs",
+    "transfer": "Transfer",
+    "totalTransferred": "Total ditransfer"
   },
   "accountWidget": {
     "currentBalance": "Saldo Saat Ini",
@@ -125,7 +127,9 @@
       "attachments": "Lampiran",
       "status": "Status",
       "statusHelp": "Belum Direkonsiliasi, Kliring, atau Rekonsiliasi adalah langkah menuju pencocokan dengan laporan bank. Batal membatalkan transaksi tetapi menyimpan catatannya; transaksi tidak lagi memengaruhi saldo akun.",
-      "actions": "Aksi"
+      "actions": "Aksi",
+      "payment": "Pembayaran",
+      "deposit": "Setoran"
     },
     "sort": {
       "balanceHiddenHint": "Urutkan berdasarkan tanggal untuk melihat saldo berjalan",
@@ -150,7 +154,11 @@
       "transferTitle": "Hapus Transfer",
       "transactionTitle": "Hapus Transaksi",
       "transferMessage": "Apakah Anda yakin ingin menghapus transfer ini? Kedua transaksi yang terkait akan dihapus.",
+      "splitLegTitle": "Hapus Transfer dari Pemisahan",
+      "splitLegMessage": "Transfer ini adalah satu baris dari transaksi terpisah {hasPayee, select, true {dengan {payee} } other {}}tanggal {date}. Menghapusnya hanya menghapus baris ini dan menghitung ulang total pemisahan. Pemisahan dan baris lainnya tetap ada.",
       "transactionMessage": "Apakah Anda yakin ingin menghapus transaksi ini? Tindakan ini tidak dapat dibatalkan.",
+      "investmentTitle": "Hapus Transaksi Investasi",
+      "investmentMessage": "Ini adalah sisi kas dari sebuah transaksi investasi. Menghapusnya juga menghapus transaksi investasi tersebut, beserta pengaruhnya pada kepemilikan Anda. Tindakan ini tidak dapat dibatalkan.",
       "success": "Transaksi dihapus",
       "transferSuccess": "Transfer dihapus",
       "error": "Gagal menghapus transaksi",
@@ -191,7 +199,26 @@
       "editButton": "Edit",
       "deleteButton": "Hapus"
     },
-    "itemNamePlural": "transaksi"
+    "itemNamePlural": "transaksi",
+    "folio": {
+      "entriesShown": "{count, plural, other {# entri ditampilkan}}",
+      "legendCleared": "kliring",
+      "legendReconciled": "rekonsiliasi",
+      "legendRule": "Garis di bawah setiap saldo membandingkan saldo itu dengan yang tertinggi di halaman ini.",
+      "markCleared": "k",
+      "markReconciled": "R"
+    },
+    "pebble": {
+      "inspectorLabel": "Transaksi yang dipilih",
+      "balanceAfter": "Saldo setelahnya",
+      "splits": "Pembagian",
+      "yesterday": "Kemarin"
+    },
+    "dayHeading": {
+      "closingBalance": "Saldo di akhir hari",
+      "continuedPrevious": "Berlanjut di halaman sebelumnya",
+      "continuedNext": "Berlanjut di halaman berikutnya"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Duplikat",
     "scheduleRecurring": "Jadwalkan sebagai Berulang",
     "delete": "Hapus"
+  },
+  "provisional": {
+    "label": "Jumlah perkiraan",
+    "tooltip": "Monize memperkirakan jumlah ini dengan kurs historis saat mengimpor sisi transfer ini dari akun lain. Jumlah ini tetap perkiraan sampai file milik akun ini sendiri diimpor atau Anda mengonfirmasi jumlahnya.",
+    "confirmAction": "Konfirmasi jumlah",
+    "confirmActionTitle": "Pertahankan jumlah ini sebagai jumlah yang benar-benar diterima atau dibayar",
+    "confirmed": "Jumlah dikonfirmasi",
+    "confirmFailed": "Gagal mengonfirmasi jumlah"
   },
   "filter": {
     "favourites": "Favorit:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Berlaku untuk seluruh transaksi, termasuk baris tersembunyi: {fields}.",
+      "category": "Kategori hanya berubah pada baris yang cocok.",
+      "match": "Dalam laporan ini",
+      "hidden": "Tersembunyi dalam laporan ini",
+      "exclude": "Keluarkan transaksi dari pilihan"
+    },
     "banner": {
       "selected": "{count, plural, one {# transaksi dipilih} other {# transaksi dipilih}}",
       "selectAllMatching": "Pilih semua {count} transaksi yang cocok",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "Sisi lain dari transfer ini berada di akun yang tidak lagi dibagikan dengan Anda. Jumlah, tanggal, dan akunnya terkunci, tetapi Anda masih dapat mengedit detail transaksi ini.",
-    "transferCategoryNote": "Opsional. Transfer tetap tidak dihitung sebagai pemasukan atau pengeluaran, tetapi kategori ini membuatnya muncul dalam rincian kategori bulanan (mis. kontribusi investasi bulanan).",
+    "transferCategoryNote": "Opsional. Transfer tetap tidak dihitung sebagai pemasukan atau pengeluaran. Kategori transfer mencantumkannya di bawah kategori tersebut dalam rincian kategori bulanan (mis. kontribusi investasi bulanan); kategori pemasukan atau pengeluaran tetap dihitung seperti sebelumnya.",
     "amountReceivedNote": "Jumlah diterima setelah konversi mata uang",
     "splitTransaction": "Transaksi Terbagi",
     "splitDisabledDuringTour": "Tidak tersedia selama tur berpandu",
@@ -482,9 +524,32 @@
       "expires": "Berakhir {date}",
       "loading": "Memuat garansi",
       "loadError": "Garansi untuk transaksi ini tidak dapat dimuat.",
-      "empty": "Belum ada garansi"
+      "empty": "Belum ada garansi",
+      "linkExisting": "Tautkan yang Ada",
+      "link": {
+        "title": "Tautkan Garansi",
+        "help": "Pilih garansi yang sudah Anda miliki untuk ditautkan ke transaksi ini. Satu garansi tertaut ke satu pembelian, jadi garansi yang tertaut di tempat lain akan dipindahkan ke sini.",
+        "searchPlaceholder": "Cari garansi",
+        "loadFailed": "Garansi tidak dapat dimuat.",
+        "retry": "Coba Lagi",
+        "empty": "Tidak ada garansi lain untuk ditautkan. Tambahkan garansi sebagai gantinya.",
+        "emptySearch": "Tidak ada garansi yang cocok dengan pencarian.",
+        "bought": "Dibeli {date}",
+        "boughtFrom": "Dibeli {date} dari {vendor}",
+        "linkedElsewhere": "Tertaut ke pembelian lain; menautkannya akan memindahkannya ke sini.",
+        "linkRow": "Tautkan {name}",
+        "linkButton": "Tautkan",
+        "hasMore": "Menampilkan {count} pertama. Cari untuk menemukan yang Anda inginkan.",
+        "failed": "Garansi tidak dapat ditautkan.",
+        "linked": "Garansi ditautkan",
+        "moveTitle": "Pindahkan Garansi",
+        "moveMessage": "\"{name}\" tertaut ke pembelian lain. Tautkan ke transaksi ini saja? Pembelian lain tidak lagi mencantumkannya.",
+        "moveConfirm": "Pindahkan ke Sini"
+      }
     },
-    "conversionLockedNote": "Transfer ini milik transaksi terpisah atau akun pemilik lain, sehingga di sini hanya dapat tetap menjadi transfer. Ubah dari pemisahan atau hapus dan buat entri yang Anda inginkan."
+    "conversionLockedNote": "Transfer ini milik transaksi terpisah atau akun pemilik lain, sehingga di sini hanya dapat tetap menjadi transfer. Ubah dari pemisahan atau hapus dan buat entri yang Anda inginkan.",
+    "modeGroupLabel": "Jenis transaksi",
+    "entryHint": "Tab berpindah antar kolom. Esc menutup."
   },
   "splitEditor": {
     "header": "Detail Pembagian",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Tampilkan dan edit jumlah pembagian dalam {code}"
     },
     "splitLabel": "Pembagian {number}",
+    "accountForSplit": "Akun untuk pembagian {number}",
+    "transferCategoryForSplit": "Kategori untuk pemisahan {number}",
+    "transferCategoryPlaceholder": "Kategori (opsional)",
     "columns": {
       "type": "Tipe",
       "categoryAccount": "Kategori / Akun",
@@ -570,7 +638,9 @@
       "message": "Semua akun yang dipilih memiliki saldo nol, sehingga tidak ada grafik saldo untuk ditampilkan."
     },
     "monthlyTotals": {
-      "title": "Total Bulanan",
+      "titleMonthly": "Total Bulanan",
+      "titleQuarterly": "Total Kuartalan",
+      "titleYearly": "Total Tahunan",
       "noData": "Tidak ada data transaksi yang tersedia",
       "monthlyAvg": "Rata-rata Bulanan",
       "quarterlyAvg": "Rata-rata Kuartalan",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Transfer",
         "split": "Transaksi terpisah",
-        "uncategorized": "Tanpa kategori"
+        "uncategorized": "Tanpa kategori",
+        "provisional": "Jumlah perkiraan"
       },
       "has": {
         "attachment": "Memiliki lampiran",
@@ -696,5 +767,145 @@
         "tag": "Memiliki tag"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Tambah Cepat",
+    "title": "Tambah Cepat",
+    "description": "Ketik apa yang Anda belanjakan, terima, atau pindahkan, misalnya 84.37 Loblaws belanja. Pilih bagian mana pun dari hasil bacaan untuk mengubahnya.",
+    "inputLabel": "Entri",
+    "placeholder": "mis. 84.37 Loblaws belanja",
+    "readAs": "Dibaca Sebagai",
+    "memoLabel": "Keterangan:",
+    "reading": "Membaca entri...",
+    "readFailed": "Gagal membaca entri",
+    "tooLong": "Baris ini terlalu panjang untuk dibaca. Persingkat untuk melanjutkan.",
+    "tryAgain": "Coba Lagi",
+    "pinRefused": {
+      "title": "Sesuatu yang Anda pilih sudah tidak tersedia",
+      "description": "Akun, penerima, atau kategori yang dipilih pada chip telah ditutup atau dihapus. Hapus perubahan Anda untuk membaca entri lagi.",
+      "clearChanges": "Hapus Perubahan"
+    },
+    "fullForm": "Formulir Lengkap",
+    "save": "Simpan",
+    "saveAndNew": "Simpan & Baru",
+    "saveAndNewDescription": "Simpan lalu kosongkan baris untuk entri berikutnya.",
+    "cannotSave": "Entri ini tidak dapat disimpan apa adanya. Gunakan Formulir Lengkap untuk menyelesaikannya.",
+    "kinds": {
+      "payment": "Pembayaran",
+      "deposit": "Setoran",
+      "transfer": "Transfer"
+    },
+    "fields": {
+      "kind": "Tipe"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, ditebak",
+      "assumed": "{field}: {value}, tidak diketik",
+      "missing": "{field}: kosong",
+      "matches": "{field}: {value}, {count, plural, other {# kecocokan}}",
+      "new": "{field}: {value}, penerima baru"
+    },
+    "need": {
+      "missing": "Kosong",
+      "matches": "{count, plural, other {# kecocokan}}",
+      "new": "Baru"
+    },
+    "cleared": {
+      "payee": "Tanpa penerima",
+      "category": "Tanpa kategori"
+    },
+    "editor": {
+      "alternatives": "Kecocokan Lain",
+      "done": "Selesai",
+      "categoryPlaceholder": "Pilih kategori..."
+    },
+    "balance": {
+      "after": "{account}: saat ini {current}, setelah disimpan {after}",
+      "movesOn": "{account}: saat ini {current}. Saldo berubah pada {date}.",
+      "current": "{account}: saat ini {current}",
+      "nowLabel": "Saat ini",
+      "afterLabel": "Setelah disimpan",
+      "movesOnNote": "Berubah pada {date}"
+    },
+    "blockers": {
+      "missingAmount": "Ketik jumlah.",
+      "zeroAmount": "Jumlah tidak boleh nol.",
+      "amountPrecision": "Jumlah memiliki lebih banyak desimal daripada yang diizinkan mata uang akun.",
+      "missingAccount": "Pilih akun.",
+      "ambiguousAccount": "Lebih dari satu akun cocok. Pilih salah satu.",
+      "missingToAccount": "Pilih akun tujuan uang.",
+      "sameAccount": "Transfer memerlukan dua akun yang berbeda.",
+      "amountTooLarge": "Jumlah lebih besar dari yang dapat ditampung satu transaksi.",
+      "foreignCurrency": "Jumlah dalam mata uang selain mata uang akun. Gunakan Formulir Lengkap untuk memasukkannya.",
+      "crossCurrencyTransfer": "Kedua akun memiliki mata uang berbeda. Gunakan Formulir Lengkap untuk transfer ini.",
+      "unknown": "Entri ini tidak dapat disimpan di sini. Gunakan Formulir Lengkap untuk menyelesaikannya."
+    },
+    "assumedNote": "Kolom bergaris putus-putus tidak Anda ketik. Kolom itu diisi otomatis, jadi periksa kembali.",
+    "hints": {
+      "enter": "Enter menyimpan",
+      "shiftEnter": "Shift Enter menyimpan dan memulai yang baru",
+      "tab": "Tab berpindah antar kolom",
+      "esc": "Esc menutup"
+    }
+  },
+  "deleted": {
+    "title": "Transaksi yang Dihapus",
+    "subtitle": "Catatan transaksi yang Anda hapus. Catatan ini hanya dapat dibaca.",
+    "columns": {
+      "date": "Tanggal",
+      "account": "Akun",
+      "payee": "Penerima",
+      "category": "Kategori",
+      "amount": "Jumlah",
+      "deletedAt": "Dihapus",
+      "deletedBy": "Dihapus oleh",
+      "via": "Melalui",
+      "status": "Status"
+    },
+    "filters": {
+      "searchPlaceholder": "Cari berdasarkan penerima, kategori, atau deskripsi...",
+      "account": "Akun",
+      "allAccounts": "Semua akun",
+      "from": "Dihapus dari",
+      "to": "Dihapus sampai",
+      "showReplaced": "Tampilkan baris yang diganti oleh pengeditan"
+    },
+    "by": {
+      "self": "Saya",
+      "delegate": "Seorang delegasi",
+      "other": "Pengguna lain"
+    },
+    "via": {
+      "app": "Aplikasi",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "Asisten AI",
+      "import": "Impor",
+      "bank_sync": "Sinkronisasi bank",
+      "system": "Sistem"
+    },
+    "unknown": "Tidak diketahui",
+    "accountDeleted": "Akun yang dihapus",
+    "restoredAt": "Dipulihkan {date}",
+    "replaced": "Diganti oleh pengeditan",
+    "deletedCaption": "Dihapus {date} oleh {by} melalui {via}",
+    "forbiddenTitle": "Tidak tersedia",
+    "forbiddenBody": "Hanya pemilik akun yang dapat melihat transaksi yang dihapus. Kembali ke data Anda sendiri untuk melihatnya.",
+    "loadFailedTitle": "Gagal memuat transaksi yang dihapus",
+    "loadFailedBody": "Periksa koneksi Anda dan coba lagi.",
+    "tryAgain": "Coba Lagi",
+    "loading": "Memuat transaksi yang dihapus...",
+    "emptyTitle": "Tidak ada transaksi yang dihapus",
+    "emptyBody": "Transaksi yang Anda hapus muncul di sini.",
+    "itemName": "transaksi yang dihapus",
+    "count": "{count, plural, other {# transaksi yang dihapus}}",
+    "filteredEmptyTitle": "Tidak ada transaksi yang dihapus yang cocok dengan filter ini",
+    "filteredEmptyBody": "Ubah atau hapus filter untuk melihat lebih banyak.",
+    "dateRangeHint": "\"Dihapus dari\" tidak boleh lebih akhir daripada \"Dihapus sampai\".",
+    "accountsFailed": "Akun tidak dapat dimuat.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Lihat transaksi yang dihapus"
   }
 }

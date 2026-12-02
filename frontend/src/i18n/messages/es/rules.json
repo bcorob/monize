@@ -4,7 +4,8 @@
     "subtitle": "Completa etiquetas, categorías y beneficiarios automáticamente cuando se crea o se importa una transacción",
     "createButton": "Crear regla",
     "loading": "Cargando reglas...",
-    "totalCount": "{count, plural, one {# regla} other {# reglas}}"
+    "totalCount": "{count, plural, one {# regla} other {# reglas}}",
+    "eyebrow": "Automatización"
   },
   "empty": {
     "title": "Aún no hay reglas",
@@ -232,6 +233,7 @@
       "directionFrom": "Ingreso: el dinero viene de otra cuenta",
       "clearCategory": "Quitar la categoría",
       "clearCategoryHelp": "Una transferencia no tiene categoría. Desactívalo para conservar la categoría que ya tiene la transacción.",
+      "convertCategory": "Categoría de la transferencia (opcional)",
       "splitPayee": "Beneficiario de la transacción (opcional)",
       "splitHint": "Cada parte toma su importe de una captura de los patrones anteriores, o toma el resto. Las partes deben sumar el importe de la transacción; si no, la regla la deja sin tocar.",
       "splitNoCaptures": "Todavía no hay ninguna captura definida. Pon un nombre entre llaves en un patrón anterior, por ejemplo PRINCIPAL: {example}, para usarlo aquí como importe.",
@@ -277,7 +279,8 @@
         "interestCategory": "Categoría de interés (opcional)",
         "interestCategoryPlaceholder": "La categoría de interés propia del préstamo",
         "autoPostTitle": "El pago programado del préstamo se registra solo",
-        "autoPostBody": "El registro automático está activado para el pago programado de este préstamo, así que él y el débito bancario que esta regla liquida pagarían la misma cuota. Desactiva el registro automático del pago programado."
+        "autoPostBody": "El registro automático está activado para el pago programado de este préstamo, así que él y el débito bancario que esta regla liquida pagarían la misma cuota. Desactiva el registro automático del pago programado.",
+        "autoPostBodyOccurrence": "Una cuota próxima del pago programado de este préstamo está configurada para registrarse sola, así que ella y el débito bancario que esta regla liquida podrían pagarla ambos. Desactiva el registro automático de esa cuota en Editar ocurrencia."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "está conciliada y bloqueada",
-      "transfer_leg_category": "es una transferencia, que no tiene categoría",
+      "transfer_category_on_category_row": "no es una transferencia, y una categoría de transferencia solo se puede usar en una transferencia",
       "split_category": "está dividida, así que la categoría pertenece a las divisiones",
       "cross_owner_transfer_payee": "es una transferencia a otro propietario, cuyo beneficiario esta regla no puede cambiar",
       "empty_render": "el texto de una acción quedó vacío para ella",

@@ -1141,6 +1141,7 @@ describe("UsersService", () => {
       ["recentTransactionsLimit", 25],
       ["language", "fr"],
       ["colorTheme", "latte"],
+      ["uiStyle", "pebble"],
     ])(
       "updates the %s field when provided",
       async (field: string, value: any) => {
@@ -1163,6 +1164,18 @@ describe("UsersService", () => {
 
       const savedData = preferencesRow.row()!;
       expect(savedData.colorTheme).toBe("nord");
+    });
+
+    it("leaves uiStyle untouched when not provided", async () => {
+      preferencesRow.seed({
+        ...mockPreferences,
+        uiStyle: "folio",
+      });
+
+      await service.updatePreferences("user-1", { theme: "dark" });
+
+      const savedData = preferencesRow.row()!;
+      expect(savedData.uiStyle).toBe("folio");
     });
 
     it("seeds language='en' when creating default preferences", async () => {
@@ -1576,6 +1589,113 @@ describe("UsersService", () => {
         { userId: "user-1", isRevoked: false },
         { isRevoked: true },
       );
+    });
+
+    it("erases shared-expense rows in the delete transaction, before the user row", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteAccount("user-1", { password: "CorrectPass123!" });
+
+      const sqls = mockQueryRunner.query.mock.calls.map((c) => String(c[0]));
+      const memberships = sqls.findIndex((q) =>
+        q.includes("DELETE FROM shared_memberships WHERE user_id"),
+      );
+      const groups = sqls.findIndex((q) =>
+        q.includes("DELETE FROM shared_groups WHERE owner_user_id"),
+      );
+      expect(memberships).toBeGreaterThanOrEqual(0);
+      expect(groups).toBeGreaterThanOrEqual(0);
+      const erased = mockQueryRunner.query.mock.invocationCallOrder;
+      expect(Math.max(erased[memberships], erased[groups])).toBeLessThan(
+        usersRepository.remove.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("refuses before revoking any token when the user owns a group others joined", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockQueryRunner.query.mockImplementation((sql: unknown) =>
+        Promise.resolve(
+          String(sql).includes("FROM shared_groups") ? [{ id: "group-1" }] : [],
+        ),
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(refreshTokensRepository.update).not.toHaveBeenCalled();
+      expect(patRepository.update).not.toHaveBeenCalled();
+      expect(usersRepository.remove).not.toHaveBeenCalled();
+      expect(oauthProviderService.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("revokes OAuth grants after a successful delete", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteAccount("user-1", { password: "CorrectPass123!" });
+
+      expect(oauthProviderService.revokeAllForUser).toHaveBeenCalledWith(
+        "user-1",
+      );
+      expect(usersRepository.remove.mock.invocationCallOrder[0]).toBeLessThan(
+        oauthProviderService.revokeAllForUser.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("still reports success when the OAuth revoke fails after the user row is gone", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      oauthProviderService.revokeAllForUser.mockRejectedValue(
+        new Error("revoke down"),
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: false });
+      expect(usersRepository.remove).toHaveBeenCalled();
+    });
+
+    it("revokes OAuth grants on the downgrade branch and fails closed when the revoke fails", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockDataSource.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM account_delegates") &&
+        sql.trimStart().startsWith("SELECT")
+          ? [{ "?column?": 1 }]
+          : [],
+      );
+
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).resolves.toEqual({ downgraded: true });
+      expect(oauthProviderService.revokeAllForUser).toHaveBeenCalledWith(
+        "user-1",
+      );
+
+      oauthProviderService.revokeAllForUser.mockRejectedValue(
+        new Error("revoke down"),
+      );
+      await expect(
+        service.deleteAccount("user-1", { password: "CorrectPass123!" }),
+      ).rejects.toThrow("revoke down");
     });
 
     it("throws when user not found", async () => {
@@ -2226,6 +2346,73 @@ describe("UsersService", () => {
           q.includes("UPDATE accounts SET current_balance = opening_balance"),
         ),
       ).toBe(false);
+    });
+
+    it("deletes investment reports and Monte Carlo scenarios with the accounts they name", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+
+      await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: true,
+      });
+      const queries = mockQueryRunner.query.mock.calls.map(
+        (c: unknown[]) => c[0] as string,
+      );
+      const accounts = queries.findIndex((q) =>
+        q.includes("DELETE FROM accounts"),
+      );
+      // Only rows naming an account go; one naming none stays valid.
+      const guards = {
+        investment_reports: "jsonb_array_length(",
+        monte_carlo_scenarios: "cardinality(account_ids) > 0",
+      };
+      for (const [table, guard] of Object.entries(guards)) {
+        const i = queries.findIndex((q) => q.includes(`DELETE FROM ${table}`));
+        expect(i).toBeGreaterThanOrEqual(0);
+        expect(i).toBeLessThan(accounts);
+        expect(queries[i]).toContain(guard);
+        expect(queries[i]).toContain("> 0");
+      }
+
+      mockQueryRunner.query.mockClear();
+      await service.deleteData("user-1", { password: "CorrectPass123!" });
+      const kept = mockQueryRunner.query.mock.calls.map(
+        (c: unknown[]) => c[0] as string,
+      );
+      expect(kept.some((q) => q.includes("monte_carlo_scenarios"))).toBe(false);
+      expect(kept.some((q) => q.includes("investment_reports"))).toBe(false);
+    });
+
+    it("strips the selected account ids from the widget config before deleting the accounts", async () => {
+      const hashedPassword = await bcrypt.hash("CorrectPass123!", 10);
+      usersRepository.findOne.mockResolvedValue({
+        ...mockUser,
+        passwordHash: hashedPassword,
+      });
+      mockQueryRunner.query.mockImplementation(async (q: string) =>
+        q.startsWith("SELECT id FROM accounts")
+          ? [{ id: "a1" }, { id: "a2" }]
+          : [],
+      );
+
+      await service.deleteData("user-1", {
+        password: "CorrectPass123!",
+        deleteAccounts: true,
+      });
+      const calls = mockQueryRunner.query.mock.calls as [string, unknown[]][];
+      const strip = calls.findIndex(
+        ([q]) =>
+          q.includes("FROM user_preferences p") &&
+          q.includes("p.dashboard_widget_config"),
+      );
+      const wipe = calls.findIndex(([q]) => q.includes("DELETE FROM accounts"));
+      expect(strip).toBeGreaterThanOrEqual(0);
+      expect(strip).toBeLessThan(wipe);
+      expect(calls[strip][1]).toEqual(["user-1", ["a1", "a2"]]);
     });
 
     it("passes userId to all deletion queries", async () => {

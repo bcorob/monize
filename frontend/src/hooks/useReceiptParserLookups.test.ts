@@ -30,7 +30,7 @@ const category = (id: string, name: string, parentId: string | null = null) => (
   id,
   name,
   parentId,
-  isIncome: false,
+  categoryType: 'expense' as const,
   isSystem: false,
   children: [],
 });
@@ -94,15 +94,24 @@ describe('useReceiptParserLookups', () => {
 
   it('loads payees (inactive ones too) and categories in tree order', async () => {
     payeesApi.getAll.mockResolvedValue([{ id: 'p-1', name: 'Allegro' }]);
-    categoriesApi.getAll.mockResolvedValue([category('c-2', 'Cables', 'c-1'), category('c-1', 'Electronics')]);
+    categoriesApi.getAll.mockResolvedValue([
+      category('c-2', 'Cables', 'c-1'),
+      { ...category('c-1', 'Electronics'), icon: 'cart' },
+    ]);
     const { result } = renderHook(() => useReceiptParserLookups());
     expect(result.current.state.status).toBe('loading');
     await waitFor(() => expect(result.current.state.status).toBe('ready'));
     expect(payeesApi.getAll).toHaveBeenCalledWith('all');
     const state = result.current.state;
     if (state.status !== 'ready') throw new Error('not ready');
-    expect(state.lookups.payees).toEqual([{ value: 'p-1', label: 'Allegro' }]);
+    expect(state.lookups.payees.map(({ value, label }) => ({ value, label }))).toEqual([
+      { value: 'p-1', label: 'Allegro' },
+    ]);
     expect(state.lookups.categories.map((c) => c.label)).toEqual(['Electronics', 'Electronics: Cables']);
+    // Rows carry their mark for the parser editor's pickers; a category with no
+    // icon or colour gets none, so its row leaves no blank slot.
+    expect(state.lookups.payees[0].icon).toBeDefined();
+    expect(state.lookups.categories.map((c) => c.icon !== undefined)).toEqual([true, false]);
   });
 
   it('is an error, not empty lists, when either request fails, and reloads on demand', async () => {

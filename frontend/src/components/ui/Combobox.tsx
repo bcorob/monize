@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { createPortal } from 'react-dom';
 import { placePopover } from './InfoTooltip';
 import { cn, inputBaseClasses, inputErrorClasses } from '@/lib/utils';
+import { createSearchMatcher, normalizeForSearch } from '@/lib/helpers/search-match';
 
 interface ComboboxOption {
   value: string;
@@ -13,6 +14,11 @@ interface ComboboxOption {
   subtitle?: string;
   /** Additional search terms that participate in filtering but are not displayed by default */
   keywords?: string[];
+  /**
+   * A mark drawn before the label in the list: a payee's favicon, a
+   * category's glyph. Decoration only; the label is what is matched and typed.
+   */
+  icon?: ReactNode;
 }
 
 interface ComboboxProps {
@@ -58,6 +64,72 @@ interface ComboboxProps {
   onDeleteOption?: (value: string, label: string) => void;
   /** Accessible name for the per-option delete control. */
   deleteOptionAriaLabel?: string;
+}
+
+/** One collator for every comparison; `localeCompare` builds one per call. */
+const LABEL_COLLATOR = new Intl.Collator();
+
+interface IndexedOption {
+  option: ComboboxOption;
+  label: string;
+  subtitle: string | undefined;
+  keywords: string[];
+}
+
+function indexOption(option: ComboboxOption): IndexedOption {
+  return {
+    option,
+    label: normalizeForSearch(option.label),
+    subtitle: option.subtitle ? normalizeForSearch(option.subtitle) : undefined,
+    keywords: option.keywords?.map(normalizeForSearch) ?? [],
+  };
+}
+
+const NO_ALIASES: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Matches by label, subtitle or keyword; label prefix matches first, then A-Z.
+ * `matchedAliases` holds, for an option found by a keyword but not its label,
+ * the first keyword that matched, which the row shows as the reason it is
+ * listed.
+ */
+function filterAndRank(
+  index: IndexedOption[],
+  query: string,
+): { options: ComboboxOption[]; matchedAliases: ReadonlyMap<string, string> } {
+  const match = createSearchMatcher(query);
+  const hits: { option: ComboboxOption; prefix: boolean }[] = [];
+  const matchedAliases = new Map<string, string>();
+  for (const entry of index) {
+    const { option } = entry;
+    const labelHit = match.includes(option.label, entry.label);
+    const alias = labelHit
+      ? undefined
+      : option.keywords?.find((kw, i) => match.includes(kw, entry.keywords[i]));
+    if (alias) matchedAliases.set(option.value, alias);
+    if (labelHit || alias || match.includes(option.subtitle, entry.subtitle)) {
+      hits.push({ option, prefix: match.startsWith(option.label, entry.label) });
+    }
+  }
+  hits.sort((a, b) => {
+    if (a.prefix !== b.prefix) return a.prefix ? -1 : 1;
+    return LABEL_COLLATOR.compare(a.option.label, b.option.label);
+  });
+  return { options: hits.map((hit) => hit.option), matchedAliases };
+}
+
+/** Priority values first, in their given order, then A-Z. */
+function sortByPriority(options: ComboboxOption[], priorityValues: string[] | undefined): ComboboxOption[] {
+  if (!priorityValues || priorityValues.length === 0) return options;
+  const rank = new Map(priorityValues.map((v, i) => [v, i] as const));
+  return [...options].sort((a, b) => {
+    const aIdx = rank.get(a.value);
+    const bIdx = rank.get(b.value);
+    if (aIdx !== undefined && bIdx === undefined) return -1;
+    if (aIdx === undefined && bIdx !== undefined) return 1;
+    if (aIdx !== undefined && bIdx !== undefined) return aIdx - bIdx;
+    return LABEL_COLLATOR.compare(a.label, b.label);
+  });
 }
 
 export function Combobox({
@@ -298,33 +370,15 @@ export function Combobox({
   // When dropdown is open and user is typing, filter by what they typed
   // Otherwise show all options. Prefix matches are sorted first for relevance.
   // When not filtering: priority values first, then alphabetical.
-  const filteredOptions = (isTyping && filterText)
-    ? options
-        .filter(option =>
-          option.label.toLowerCase().includes(filterText.toLowerCase()) ||
-          (option.subtitle && option.subtitle.toLowerCase().includes(filterText.toLowerCase())) ||
-          (option.keywords && option.keywords.some(kw => kw.toLowerCase().includes(filterText.toLowerCase())))
-        )
-        .sort((a, b) => {
-          const lowerFilter = filterText.toLowerCase();
-          const aPrefix = a.label.toLowerCase().startsWith(lowerFilter);
-          const bPrefix = b.label.toLowerCase().startsWith(lowerFilter);
-          if (aPrefix && !bPrefix) return -1;
-          if (!aPrefix && bPrefix) return 1;
-          return a.label.localeCompare(b.label);
-        })
-    : priorityValues && priorityValues.length > 0
-      ? [...options].sort((a, b) => {
-          const aIdx = priorityValues.indexOf(a.value);
-          const bIdx = priorityValues.indexOf(b.value);
-          const aIsPriority = aIdx !== -1;
-          const bIsPriority = bIdx !== -1;
-          if (aIsPriority && !bIsPriority) return -1;
-          if (!aIsPriority && bIsPriority) return 1;
-          if (aIsPriority && bIsPriority) return aIdx - bIdx;
-          return a.label.localeCompare(b.label);
-        })
-      : options;
+  // Each option's search keys are worked out once per options list, not once
+  // per keystroke or highlight move.
+  const searchIndex = useMemo(() => options.map(indexOption), [options]);
+  const { options: filteredOptions, matchedAliases } = useMemo(
+    () => (isTyping && filterText)
+      ? filterAndRank(searchIndex, filterText)
+      : { options: sortByPriority(options, priorityValues), matchedAliases: NO_ALIASES },
+    [isTyping, filterText, searchIndex, options, priorityValues],
+  );
 
   // Check if input matches an existing option exactly
   const exactMatch = options.some(
@@ -488,6 +542,14 @@ export function Combobox({
     e.preventDefault();
   };
 
+  // The picked option's mark sits in the field while the field still shows that
+  // option; once the reader types something else, it is no longer theirs.
+  const pickedIcon = (() => {
+    if (!value) return null;
+    const picked = options.find((opt) => opt.value === value);
+    return picked?.icon != null && inputValue === picked.label ? picked.icon : null;
+  })();
+
   const dropdownContent = (
     <div
       ref={listRef}
@@ -536,30 +598,34 @@ export function Combobox({
               isSelected && !isHighlighted && 'bg-blue-50 dark:bg-blue-900/30'
             )}
           >
-            <div className="flex flex-col">
-              <span className={cn(
-                'block truncate dark:text-gray-100',
-                isSelected ? 'font-semibold' : 'font-medium'
-              )}>
-                {option.label}
-              </span>
-              {option.subtitle && (alwaysShowSubtitle || (isTyping && filterText)) && (
-                <span className="text-gray-500 dark:text-gray-400 text-xs truncate">
-                  {option.subtitle}
+            <div className="flex items-center gap-2 min-w-0">
+              {option.icon != null && (
+                <span aria-hidden="true" className="flex shrink-0">
+                  {option.icon}
                 </span>
               )}
-              {isTyping && filterText && option.keywords && (() => {
-                const lowerFilter = filterText.toLowerCase();
-                const labelMatches = option.label.toLowerCase().includes(lowerFilter);
-                if (labelMatches) return null;
-                const matchedKeyword = option.keywords.find(kw => kw.toLowerCase().includes(lowerFilter));
-                if (!matchedKeyword) return null;
-                return (
-                  <span className="text-purple-500 dark:text-purple-400 text-xs truncate">
-                    alias: {matchedKeyword}
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className={cn(
+                  'block truncate dark:text-gray-100',
+                  isSelected ? 'font-semibold' : 'font-medium'
+                )}>
+                  {option.label}
+                </span>
+                {option.subtitle && (alwaysShowSubtitle || (isTyping && filterText)) && (
+                  <span className="text-gray-500 dark:text-gray-400 text-xs truncate">
+                    {option.subtitle}
                   </span>
-                );
-              })()}
+                )}
+                {isTyping && filterText && (() => {
+                  const matchedKeyword = matchedAliases.get(option.value);
+                  if (!matchedKeyword) return null;
+                  return (
+                    <span className="text-purple-500 dark:text-purple-400 text-xs truncate">
+                      alias: {matchedKeyword}
+                    </span>
+                  );
+                })()}
+              </div>
             </div>
             {onDeleteOption && (
               <button
@@ -630,6 +696,15 @@ export function Combobox({
         </label>
       )}
       <div className="relative">
+        {pickedIcon != null && (
+          <span
+            aria-hidden="true"
+            data-testid="combobox-picked-icon"
+            className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5"
+          >
+            {pickedIcon}
+          </span>
+        )}
         <input
           ref={inputRef}
           type="text"
@@ -641,10 +716,14 @@ export function Combobox({
           placeholder={placeholder}
           aria-label={ariaLabel}
           disabled={disabled}
+          // `!`: the unlayered `[type='text']` rule in globals.css sets the
+          // padding and outranks a plain utility, so `pl-9` alone would leave
+          // the label under the picked icon and `pr-8` under the clear button.
           className={cn(
             inputBaseClasses,
             error && inputErrorClasses,
-            inputValue && !disabled && 'pr-8'
+            inputValue && !disabled && 'pr-8!',
+            pickedIcon != null && 'pl-9!'
           )}
         />
         {inputValue && !disabled && (

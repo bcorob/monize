@@ -1,4 +1,5 @@
 import { DataSource, In } from "typeorm";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { ConfigService } from "@nestjs/config";
@@ -26,10 +27,12 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { User } from "../users/entities/user.entity";
 import { UserPreference } from "../users/entities/user-preference.entity";
+import { BudgetPeriodCategory } from "./entities/budget-period-category.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { EmailService } from "../notifications/email.service";
 import {
   CategorySpending,
+  queryCategorySpending,
   queryCategorySpendingBuckets,
 } from "./budget-spending.util";
 import { monthBuckets } from "../test-helpers/budget-spending-buckets";
@@ -76,8 +79,18 @@ function spending(
     transferIncomeMap: new Map(),
     incompleteTransferIncomeAccountIds: new Set(),
     outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
     outsideTransferIncomeComplete: true,
     missingRatePairs: incomplete.length > 0 ? ["JPY->USD"] : [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
 
@@ -170,6 +183,7 @@ const spendingRow = (key: string, total: string) => ({
   key,
   currencyCode: TEST_BUDGET_CURRENCY,
   txDate: "2026-01-10",
+  purchases: String(Math.max(0, -Number(total))),
   total,
 });
 // A Mock carrying `query`, so it fits the specs' `Record<string, jest.Mock>`.
@@ -285,6 +299,7 @@ describe("BudgetAlertService", () => {
     ({ manager: scopedManager, dataSource: scopedDataSource } =
       createScopedDbMocks([
         [Budget, budgetsRepository as never],
+        [BudgetPeriodCategory, { find: jest.fn().mockResolvedValue([]) }],
         [Notification, alertsRepository as never],
         [Transaction, transactionsRepository as never],
         [TransactionSplit, splitsRepository as never],
@@ -617,8 +632,7 @@ describe("BudgetAlertService", () => {
           alertCriticalPercent: 95,
           flexGroup: null,
         },
-        10, // daysElapsed
-        30, // totalDays
+        { dailyBurnRate: 20, projectedTotal: 600 },
       );
 
       // dailyRate = 200/10 = 20, projected = 20*30 = 600, 600/300 = 200%
@@ -643,8 +657,7 @@ describe("BudgetAlertService", () => {
           alertCriticalPercent: 95,
           flexGroup: null,
         },
-        10,
-        30,
+        { dailyBurnRate: 10, projectedTotal: 300 },
       );
 
       // dailyRate = 100/10 = 10, projected = 10*30 = 300, 300/500 = 60%
@@ -666,8 +679,7 @@ describe("BudgetAlertService", () => {
           alertCriticalPercent: 95,
           flexGroup: null,
         },
-        15,
-        30,
+        { dailyBurnRate: 40, projectedTotal: 1200 },
       );
 
       expect(alert).toBeNull();
@@ -688,8 +700,7 @@ describe("BudgetAlertService", () => {
           alertCriticalPercent: 95,
           flexGroup: null,
         },
-        10,
-        30,
+        { dailyBurnRate: 15, projectedTotal: 450 },
       );
 
       // dailyRate = 150/10 = 15, projected = 15*30 = 450, 450/200 = 225%
@@ -873,6 +884,104 @@ describe("BudgetAlertService", () => {
       expect(alert!.message).toContain("€");
     });
 
+    it("names negative actual income and the expected amount independently", () => {
+      const alert = service.checkIncomeShortfall(
+        [
+          {
+            budgetCategoryId: "line",
+            categoryId: "income",
+            categoryName: "Income",
+            currencyCode: "USD",
+            budgeted: 200,
+            spent: -25,
+            percentUsed: -12.5,
+            isIncome: true,
+            alertWarnPercent: 80,
+            alertCriticalPercent: 95,
+            flexGroup: null,
+          },
+        ],
+        200,
+        0.5,
+      );
+      expect(alert?.message).toBe(
+        "Net budget funding: -$25.00. Expected income to date: $100.00.",
+      );
+      expect(alert?.data).toMatchObject({
+        actualIncome: -25,
+        expectedIncome: 100,
+        ratio: -25,
+      });
+    });
+
+    it("compares Total Budget Funding and names its two parts (transfer categories, section 6.2)", () => {
+      const line = {
+        currencyCode: "CAD",
+        budgeted: 0,
+        percentUsed: 0,
+        isIncome: true,
+        alertWarnPercent: 80,
+        alertCriticalPercent: 95,
+        flexGroup: null,
+      };
+      const alert = service.checkIncomeShortfall(
+        [
+          {
+            ...line,
+            budgetCategoryId: "l1",
+            categoryId: "salary",
+            categoryName: "Salary",
+            spent: 2000,
+            isTransferFunding: false,
+          },
+          {
+            ...line,
+            budgetCategoryId: "l7",
+            categoryId: "reserve-draws",
+            categoryName: "Reserve draws",
+            spent: 400,
+            isTransferFunding: true,
+          },
+        ],
+        6000,
+        0.5,
+        undefined,
+        { outsideTransferIncome: 250, currencyCode: "CAD" },
+      );
+      // Expected so far 3,000; Total Budget Funding 2,650 is 88%: no alert.
+      expect(alert).toBeNull();
+
+      const short = service.checkIncomeShortfall(
+        [
+          {
+            ...line,
+            budgetCategoryId: "l1",
+            categoryId: "salary",
+            categoryName: "Salary",
+            spent: 1000,
+            isTransferFunding: false,
+          },
+          {
+            ...line,
+            budgetCategoryId: "l7",
+            categoryId: "reserve-draws",
+            categoryName: "Reserve draws",
+            spent: 400,
+            isTransferFunding: true,
+          },
+        ],
+        6000,
+        0.5,
+        undefined,
+        { outsideTransferIncome: 250, currencyCode: "CAD" },
+      );
+      expect(short?.data).toMatchObject({
+        actualIncome: 1650,
+        categoryIncome: 1000,
+        transferFunding: 650,
+      });
+    });
+
     it("returns INCOME_SHORTFALL when income is < 80% of expected at 50%+ progress", () => {
       const alert = service.checkIncomeShortfall(
         [
@@ -989,6 +1098,34 @@ describe("BudgetAlertService", () => {
       expect(alerts).toHaveLength(1);
       expect(alerts[0].type).toBe(NotificationType.POSITIVE_MILESTONE);
       expect(alerts[0].severity).toBe(NotificationSeverity.SUCCESS);
+    });
+
+    it("reports a negative total factually without celebrating the refund", () => {
+      const [alert] = service.checkPositiveMilestones(
+        [
+          {
+            budgetCategoryId: "line",
+            categoryId: "groceries",
+            categoryName: "Groceries",
+            currencyCode: "USD",
+            budgeted: 100,
+            spent: -20,
+            percentUsed: -20,
+            isIncome: false,
+            alertWarnPercent: 80,
+            alertCriticalPercent: 95,
+            flexGroup: null,
+          },
+        ],
+        0.6,
+        12,
+      );
+      expect(alert).toMatchObject({
+        title: "Budget activity",
+        severity: NotificationSeverity.INFO,
+        message: "Net spending: -$20.00. Budget: $100.00.",
+        data: { percentUsed: -20, totalSpent: -20, totalBudgeted: 100 },
+      });
     });
 
     it("returns no milestone when spending is >= 60%", () => {
@@ -1219,6 +1356,81 @@ describe("BudgetAlertService", () => {
 
       expect(result.alertsCreated).toBe(0);
       expect(result.emailsSent).toBe(0);
+    });
+
+    it("projects only future purchases after an already received refund", async () => {
+      jest.useFakeTimers({
+        now: new Date("2026-04-10T12:00:00"),
+        doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
+      });
+      try {
+        const purchases = new FxAggregate();
+        purchases.addConverted(150);
+        const spent = new FxAggregate();
+        spent.addConverted(100);
+        (queryCategorySpending as jest.Mock).mockResolvedValueOnce({
+          ...spending({ "cat-1": -100 }),
+          paceByLine: new Map([["bc-1", { purchases, spent }]]),
+        });
+        alertsRepository.find.mockResolvedValue([]);
+        await service.processAlerts(
+          makeBudget({ categories: [makeCategory({ amount: 350 })] }),
+        );
+        expect(insertedAlerts).toContainEqual(
+          expect.objectContaining({
+            type: NotificationType.PROJECTED_OVERSPEND,
+            data: expect.objectContaining({
+              dailyRate: 15,
+              projectedTotal: 400,
+            }),
+          }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("resolves an income-linked line's percentage against the period's income", async () => {
+      // A 30% line on 5,000 of income is a 1,500 line; spending 1,000 of it is
+      // 66.67%, not the 3,333% a literal 30 would read as.
+      (queryCategorySpending as jest.Mock).mockResolvedValueOnce(
+        spending({ "cat-income": 5000, "cat-1": -1000 }),
+      );
+      const spy = jest.spyOn(service, "checkThresholdAlerts");
+      alertsRepository.find.mockResolvedValue([]);
+      try {
+        await service.processAlerts(
+          makeBudget({
+            incomeLinked: true,
+            baseIncome: null,
+            categories: [
+              makeCategory({
+                id: "bc-income",
+                categoryId: "cat-income",
+                category: {
+                  id: "cat-income",
+                  name: "Salary",
+                  isIncome: true,
+                } as any,
+                amount: 0,
+                isIncome: true,
+              }),
+              makeCategory({ id: "bc-1", categoryId: "cat-1", amount: 30 }),
+            ],
+          }),
+        );
+        const line = spy.mock.calls
+          .map(([cat]) => cat)
+          .find((cat) => cat.budgetCategoryId === "bc-1");
+        expect(line).toEqual(
+          expect.objectContaining({ budgeted: 1500, percentUsed: 66.67 }),
+        );
+        expect(
+          insertedAlerts.filter((a) => a.budgetCategoryId === "bc-1"),
+        ).toEqual([]);
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     describe("period day count", () => {

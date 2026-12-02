@@ -20,6 +20,7 @@
     "englishOnly": "下面的版本说明仅提供英文。Monize 本身（包括引导教程）会遵循你的语言设置。"
   },
   "transferPayee": "{direction, select, to {转账至 {name}} other {自 {name} 转入}}",
+  "transferBadge": "转账",
   "save": "保存",
   "cancel": "取消",
   "delete": "删除",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "自定义",
     "startDate": "开始日期",
-    "endDate": "结束日期"
+    "endDate": "结束日期",
+    "previousPeriod": "上一期间",
+    "nextPeriod": "下一期间",
+    "choosePeriod": "期间：{period}。选择其他期间",
+    "periods": "期间",
+    "startYear": "开始年份",
+    "endYear": "结束年份"
   },
   "colorPicker": {
     "custom": "自定义：",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "创建 \"{value}\"",
     "deleteOption": "删除“{value}”"
+  },
+  "iconSelect": {
+    "filter": "搜索...",
+    "noMatches": "无匹配项"
   },
   "passwordInput": {
     "show": "显示输入",
@@ -258,6 +269,10 @@
     "explanation": "部分合计：有 {count, plural, other {# 笔金额}} 无法计入，因此所示数字已将其排除。没有 {currencies} 兑 {displayCurrency} 的汇率。",
     "explanationExcluded": "部分合计：有 {count, plural, other {# 笔金额}} 无法计算，因此所示数字已将其排除。"
   },
+  "provisionalTotal": {
+    "srSuffix": "（包含估算金额）",
+    "explanation": "包含估算金额：此数字中有 {count, plural, other {# 笔金额}}是 Monize 按历史汇率为跨币种转账的另一方估算的。在该账户自己的文件导入或金额被确认之前，它们仍是估算值。在交易中搜索 is:provisional 可列出它们。"
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "金额不可用",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "包含 {count, plural, one {# 笔} other {# 笔}}逾期定期交易"
+  },
+  "recordInUse": {
+    "intro": "只要这些项目还在使用它，就无法删除。打开其中一项即可查看：",
+    "kinds": {
+      "transactions": "{count, plural, other {#笔交易}}",
+      "scheduledTransactions": "{count, plural, other {#笔计划交易}}",
+      "warranties": "{count, plural, other {#项保修}}",
+      "emailReceiptParsers": "{count, plural, other {#个邮件收据配置}}",
+      "loanOverpaymentPayee": "{count, plural, other {#个贷款账户（额外还款收款方）}}",
+      "sharedPeople": "{count, plural, other {#位共享支出成员}}",
+      "sharedPostings": "{count, plural, other {#条共享支出记录}}",
+      "rules": "{count, plural, other {#条规则}}",
+      "subcategories": "{count, plural, other {#个子类别}}",
+      "budgetLines": "{count, plural, other {#个预算行}}",
+      "budgetPeriods": "{count, plural, other {#个预算期间}}",
+      "payrollDeductionRules": "{count, plural, other {#个工资扣减规则}}",
+      "loanFees": "{count, plural, other {#个贷款费用}}",
+      "loanAccounts": "{count, plural, other {#个贷款账户}}",
+      "customReports": "{count, plural, other {#个自定义报表}}",
+      "monteCarloScenarios": "{count, plural, other {#个蒙特卡洛情景}}",
+      "investmentReports": "{count, plural, other {#个投资报表}}",
+      "holdings": "{count, plural, other {#个持仓}}",
+      "investmentTransactions": "{count, plural, other {#个投资交易}}",
+      "gemStrategies": "{count, plural, other {#个GEM 策略}}",
+      "securityDocuments": "{count, plural, other {#个证券文档}}",
+      "bankSyncLinks": "{count, plural, other {#个银行同步链接}}",
+      "sharedIntegrations": "{count, plural, other {#个共享支出集成}}",
+      "linkedAccounts": "{count, plural, other {#个关联账户}}",
+      "securities": "{count, plural, other {#个证券}}"
+    },
+    "title": "无法删除“{name}”",
+    "close": "关闭"
   }
 }

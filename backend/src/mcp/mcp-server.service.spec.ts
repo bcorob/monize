@@ -5,6 +5,7 @@ import {
   createMcpHandler,
 } from "@modelcontextprotocol/server";
 import { McpServerService } from "./mcp-server.service";
+import { withUserContext } from "../common/db/with-context";
 import { McpAccountsTools } from "./tools/accounts.tool";
 import { McpTransactionsTools } from "./tools/transactions.tool";
 import { McpCategoriesTools } from "./tools/categories.tool";
@@ -110,6 +111,21 @@ describe("McpServerService", () => {
     expect(server).toBeDefined();
   });
 
+  it("tells the model the user's day, not the server's", () => {
+    // 2026-11-27T12:00Z is already 2026-11-28 in Kiritimati (UTC+14).
+    jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+    try {
+      const instructions = withUserContext(
+        "11111111-1111-4111-8111-111111111111",
+        () => (service.createServer().server as any)._instructions as string,
+        "Pacific/Kiritimati",
+      );
+      expect(instructions).toContain("Today is 2026-11-28.");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("advertises the backend package.json version (auto-updates with releases)", () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { version } = require("../../package.json") as { version: string };
@@ -121,6 +137,17 @@ describe("McpServerService", () => {
     expect(serverInfo.name).toBe("monize");
     expect(serverInfo.version).toBe(version);
     expect(serverInfo.version).not.toBe("1.0.0");
+  });
+
+  it("tells every tool's reader once what a provisional count means", () => {
+    // The counts ride undeclared on loose outputs (the tools are at their
+    // tools/list byte budgets), so the instructions are where a client learns
+    // them (provisional-amounts design section 6).
+    const server = service.createServer();
+    const instructions = (server.server as any)._instructions as string;
+    expect(instructions).toContain("A provisionalCount above 0");
+    expect(instructions).toContain("amountIsProvisional true");
+    expect(instructions).toContain("including estimated amounts");
   });
 
   it("should register all tools", () => {

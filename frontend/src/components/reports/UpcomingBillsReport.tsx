@@ -16,7 +16,7 @@ import {
   getDay,
 } from 'date-fns';
 import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
-import { ScheduledTransaction } from '@/types/scheduled-transaction';
+import { ScheduledTransaction, ScheduledTransactionOverride } from '@/types/scheduled-transaction';
 import { parseLocalDate } from '@/lib/utils';
 import {
   SCHEDULED_KIND_AMOUNT_CLASSES,
@@ -36,6 +36,7 @@ import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { isComplete, type ConvertedTotal } from '@/lib/currency-total';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 /** How far ahead the report projects, matching the three months it always has. */
 const HORIZON_MONTHS = 3;
@@ -60,6 +61,12 @@ interface UpcomingBill {
   scheduledTransaction: ScheduledTransaction;
   dueDate: Date;
   /**
+   * THIS occurrence posts itself once due: the server's per-occurrence answer,
+   * which folds in an occurrence opted into or out of the schedule's
+   * auto-posting. The schedule's `autoPost` only for an older backend.
+   */
+  autoPosts: boolean;
+  /**
    * What THIS occurrence would post today, from the server's occurrence contract;
    * `null` when it cannot be determined (issue #1247). Never the persisted
    * `amount`, and never the schedule-level figure applied to every projected
@@ -78,6 +85,8 @@ interface UpcomingBill {
    * falling back to the schedule's snapshot sign.
    */
   directionAmount: number | null;
+  /** The override governing THIS occurrence, so `occurrenceKind` reads its effective lines. */
+  override: ScheduledTransactionOverride | null;
   /** The amount is the schedule's history estimate (issue #2096). */
   estimated: boolean;
   isOverdue: boolean;
@@ -153,9 +162,15 @@ export function UpcomingBillsReport() {
         {
           scheduledTransaction,
           dueDate,
+          autoPosts: occurrence.autoPosts ?? scheduledTransaction.autoPost,
           amount: occurrence.amount,
           currencyCode: occurrence.currencyCode,
           directionAmount: occurrence.directionAmount,
+          override:
+            [
+              ...(scheduledTransaction.futureOverrides ?? []),
+              ...(scheduledTransaction.nextOverride ? [scheduledTransaction.nextOverride] : []),
+            ].find((o) => o.originalDate.split('T')[0] === occurrence.originalDate) ?? null,
           estimated: occurrence.estimated === true,
           isOverdue: dueDate < today,
         },
@@ -263,7 +278,7 @@ export function UpcomingBillsReport() {
       bill.currencyCode,
       bill.scheduledTransaction.frequency,
       bill.scheduledTransaction.account?.name || '',
-      bill.isOverdue ? t('upcomingBills.csvStatusOverdue') : bill.scheduledTransaction.autoPost ? t('upcomingBills.csvStatusAuto') : t('upcomingBills.csvStatusManual'),
+      bill.isOverdue ? t('upcomingBills.csvStatusOverdue') : bill.autoPosts ? t('upcomingBills.csvStatusAuto') : t('upcomingBills.csvStatusManual'),
     ]);
     return { headers, rows };
   };
@@ -307,7 +322,7 @@ export function UpcomingBillsReport() {
 
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="space-y-4">
           <Skeleton className="h-8 w-1/3" />
           <Skeleton className="h-64 w-full" />
@@ -338,14 +353,14 @@ export function UpcomingBillsReport() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('upcomingBills.activeBills')}</div>
           <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">
             {scheduledTransactions.length}
           </div>
         </div>
         {summary.overdueCount > 0 && (
-          <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+          <div className="ui-rep-tile bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
             <div className="text-sm text-red-600 dark:text-red-400">{t('upcomingBills.overdue')}</div>
             <div className="text-xl font-bold text-red-700 dark:text-red-300">
               {summary.overdueCount}
@@ -359,7 +374,7 @@ export function UpcomingBillsReport() {
             </div>
           </div>
         )}
-        <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
+        <div className="ui-rep-tile bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
           <div className="text-sm text-blue-600 dark:text-blue-400">{t('upcomingBills.thisMonth')}</div>
           <div className="text-xl font-bold text-blue-700 dark:text-blue-300">
             {summary.thisMonthCount}
@@ -375,7 +390,7 @@ export function UpcomingBillsReport() {
       </div>
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* The month stepper alone fills a phone, so the view switch and the
             export take a line of their own below it rather than being pushed
             off the right of the card. One row from `sm` up. */}
@@ -436,12 +451,12 @@ export function UpcomingBillsReport() {
       </div>
 
       {scheduledTransactions.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('upcomingBills.noBills')} />
         </div>
       ) : viewType === 'calendar' ? (
         /* Calendar View */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="grid grid-cols-7">
             {([t('upcomingBills.dayLabels.sun'), t('upcomingBills.dayLabels.mon'), t('upcomingBills.dayLabels.tue'), t('upcomingBills.dayLabels.wed'), t('upcomingBills.dayLabels.thu'), t('upcomingBills.dayLabels.fri'), t('upcomingBills.dayLabels.sat')]).map((day) => (
               <div
@@ -483,9 +498,9 @@ export function UpcomingBillsReport() {
                         className={`px-1 py-0.5 text-xs rounded truncate cursor-pointer flex items-center gap-0.5 ${
                           SCHEDULED_KIND_CHIP_CLASSES[occurrenceKind(bill, st)]
                         } hover:opacity-80`}
-                        title={st.autoPost ? t('upcomingBills.calendarAutoTitle', { name: st.name }) : t('upcomingBills.calendarManualTitle', { name: st.name })}
+                        title={bill.autoPosts ? t('upcomingBills.calendarAutoTitle', { name: st.name }) : t('upcomingBills.calendarManualTitle', { name: st.name })}
                       >
-                        {!st.autoPost && (
+                        {!bill.autoPosts && (
                           <svg className="h-3 w-3 flex-shrink-0 text-amber-600 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 9v2m0 4h.01" />
                           </svg>
@@ -506,7 +521,7 @@ export function UpcomingBillsReport() {
         </div>
       ) : (
         /* List View */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="divide-y divide-gray-200 dark:divide-gray-700">
             {upcomingBills.slice(0, 50).map((bill, index) => (
               <div
@@ -530,7 +545,7 @@ export function UpcomingBillsReport() {
                         {t('upcomingBills.overdueLabel')}
                       </span>
                     )}
-                    {bill.scheduledTransaction.autoPost ? (
+                    {bill.autoPosts ? (
                       <span className="px-1.5 py-0.5 bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-400 text-xs rounded">
                         {t('upcomingBills.autoLabel')}
                       </span>

@@ -37,9 +37,29 @@ export enum MetricType {
 }
 
 export enum DirectionFilter {
+  INCOMING = 'INCOMING',
+  OUTGOING = 'OUTGOING',
   INCOME_ONLY = 'INCOME_ONLY',
   EXPENSES_ONLY = 'EXPENSES_ONLY',
   BOTH = 'BOTH',
+}
+
+/**
+ * A transfer measure (docs/specs/transfer-categories.md section 8.2): the
+ * report reads transfer legs only, a category's legs netted within it, as what
+ * left (a magnitude), what arrived, or their signed net.
+ */
+export enum TransferMeasure {
+  OUTGOING = 'OUTGOING',
+  INCOMING = 'INCOMING',
+  NET = 'NET',
+}
+
+export enum ReportCategoryType {
+  ALL = 'ALL',
+  INCOME = 'INCOME',
+  EXPENSE = 'EXPENSE',
+  UNCATEGORIZED = 'UNCATEGORIZED',
 }
 
 export enum TableColumn {
@@ -91,6 +111,9 @@ export interface ReportConfig {
   metric: MetricType;
   includeTransfers: boolean;
   direction: DirectionFilter;
+  categoryType?: ReportCategoryType;
+  /** Absent: the report reads as it always has. `null` on a save clears it. */
+  transferMeasure?: TransferMeasure | null;
   customStartDate?: string;
   customEndDate?: string;
   tableColumns?: TableColumn[];
@@ -134,7 +157,22 @@ export type UpdateCustomReportData = Partial<CreateCustomReportData>;
 
 export interface AggregatedDataPoint {
   label: string;
-  value: number;
+  /**
+   * The figure in the report's currency. A budget variance is null when its
+   * plan cannot be valued. It is also null on a listed transaction
+   * with no rate into it on its date: the row stays listed under its own
+   * `accountAmount` so it can be matched against a statement, and is in no
+   * total (`excludedCount` counts it).
+   */
+  value: number | null;
+  /**
+   * A budget variance is withheld when its plan cannot be valued.
+   * Under a transfer measure, a part of the group had no rate: the figure is
+   * partial (`value` the known part) or, for a net or a group nothing of which
+   * converted, withheld (`value` null, `knownValue` the known part).
+   */
+  incomplete?: true;
+  knownValue?: number;
   id?: string;
   color?: string;
   percentage?: number;
@@ -146,6 +184,8 @@ export interface AggregatedDataPoint {
   memo?: string;
   category?: string;
   account?: string;
+  /** The row's own tags (and, for a split line, its own plus the parent's), joined for display. */
+  tags?: string;
   /**
    * The row's own amount in its account's currency, unconverted and signed as
    * `value` is; `accountCurrency` names its currency. A column of these mixes
@@ -173,15 +213,25 @@ export interface ReportTimeframe {
 
 export interface ReportSummary {
   /**
-   * `null` while any row was left out for want of an exchange rate; read
-   * `knownTotal` and mark it partial. Never render `null` as zero.
+   * A truncated read or a missing exchange rate withholds the full amount.
+   * Counts require no rate and are withheld only for a truncated read.
    */
   total: number | null;
-  /** Sum of the rows that converted: the total when nothing was excluded. */
+  /** The same metric over the known population, rounded once. Show it as a subtotal when total is null. */
   knownTotal: number;
+  /**
+   * Signed totals count a posting once across overlapping tags. An unconverted
+   * posting is excluded from a monetary aggregate but remains on a transaction list.
+   */
   count: number;
   /** `null` with `total`. */
   average: number | null;
+  /**
+   * Provisional transfer amounts (an imported estimate awaiting the other
+   * account's file or the reader's confirmation) inside `total` /
+   * `knownTotal`. The figures include them; absent means no information.
+   */
+  provisionalCount?: number;
 }
 
 export interface ReportResult {
@@ -192,12 +242,18 @@ export interface ReportResult {
   timeframe: ReportTimeframe;
   data: AggregatedDataPoint[];
   summary: ReportSummary;
+  /** Present for aggregates computed from signed postings, including average numerators. */
+  signedTotal?: true;
   /** Reporting currency every money figure is expressed in. */
   currency: string;
   /** Source currencies with no rate into `currency`; their rows are in no figure. */
   missingCurrencies: string[];
+  /** Income-to-budget pairs missing from a percentage plan in the selected window. */
+  budgetIncomeMissingRatePairs?: string[];
   /** Rows (or split lines) left out of every figure for want of a rate. */
   excludedCount: number;
+  /** {@link ReportSummary.provisionalCount}, beside the other completeness fields. */
+  provisionalCount?: number;
   /** The row limit cut the read short (newest rows dropped): every figure is a subtotal. */
   truncated?: boolean;
   tableColumns?: TableColumn[];
@@ -242,9 +298,9 @@ export const METRIC_LABELS: Record<MetricType, string> = {
   [MetricType.BUDGET_VARIANCE]: 'Budget Variance',
 };
 
-export const DIRECTION_LABELS: Record<DirectionFilter, string> = {
-  [DirectionFilter.INCOME_ONLY]: 'Income Only',
-  [DirectionFilter.EXPENSES_ONLY]: 'Expenses Only',
+export const DIRECTION_LABELS = {
+  [DirectionFilter.INCOMING]: 'Incoming',
+  [DirectionFilter.OUTGOING]: 'Outgoing',
   [DirectionFilter.BOTH]: 'Both',
 };
 

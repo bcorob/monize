@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { subMonths, format } from 'date-fns';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
+import { useOnAutoPriceRefresh } from '@/hooks/useOnAutoPriceRefresh';
 import { useTranslations } from 'next-intl';
 import { useAuthStore } from '@/store/authStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -26,6 +27,7 @@ import {
   type WidgetWidth,
 } from '@/components/dashboard/dashboard-layout';
 import { DashboardGrid, type DashboardGridEditing } from '@/components/dashboard/DashboardGrid';
+import { KnownAccountIdsContext } from '@/hooks/useWidgetConfig';
 import { useDashboardLayoutDraft } from '@/hooks/useDashboardLayoutDraft';
 import { useGridReorder } from '@/hooks/useGridReorder';
 import { accountsApi } from '@/lib/accounts';
@@ -139,13 +141,21 @@ function DashboardContent() {
   // The net worth request failed: `netWorthData` is then empty, which is not
   // the answer "no history yet" and must not be shown as one.
   const [netWorthFailed, setNetWorthFailed] = useState(false);
+  const [accountsFailed, setAccountsFailed] = useState(false);
+  const [scheduledFailed, setScheduledFailed] = useState(false);
   const [favouriteSecurities, setFavouriteSecurities] = useState<FavouriteSecurityQuote[]>([]);
   const [hasSecurities, setHasSecurities] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  // Set once the accounts have loaded; a widget drops saved ids outside them.
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
   // The portfolio valuation loads after `isLoading` clears (below). The hero
   // holds only its "invested" figure on this, and the automatic price refresh
   // waits for it so the two do not compete for the server.
   const [investmentSummaryLoading, setInvestmentSummaryLoading] = useState(false);
+  // Bumped when a price refresh wrote new prices. The hero's portfolio set and
+  // the Portfolio Value widget fetch their own valuations and series, and
+  // re-ask only when this moves, as the Investments page's charts do.
+  const [priceRefreshKey, setPriceRefreshKey] = useState(0);
   const layoutDraft = useDashboardLayoutDraft();
   // A delegate never enters edit mode (DASH-9).
   const editing = layoutDraft.editing && !isDelegateView;
@@ -163,6 +173,11 @@ function DashboardContent() {
     if (wasEditingRef.current && !editing) gearRef.current?.focus();
     wasEditingRef.current = editing;
   }, [editing]);
+
+  const knownAccountIds = useMemo(
+    () => (accountsLoaded ? new Set(accountsWithClosed.map((a) => a.id)) : null),
+    [accountsLoaded, accountsWithClosed],
+  );
 
   const brokerageMarketValues = useMemo(() => {
     const map = new Map<string, number>();
@@ -188,6 +203,7 @@ function DashboardContent() {
   );
 
   const reloadInvestmentWidgets = useCallback(async () => {
+    setPriceRefreshKey((key) => key + 1);
     // Favourite securities can exist without investment accounts, so always
     // refresh them; top movers only apply when there are holdings.
     invalidateCache('investments:favouriteSecurities');
@@ -196,23 +212,47 @@ function DashboardContent() {
       .then(setFavouriteSecurities)
       .catch(() => {});
     if (hasInvestments) {
+      // The investment accounts' share of every month is valued from the new
+      // prices, so the net worth history the widgets read is asked again. A
+      // failed reload keeps what is on screen rather than calling it missing.
+      const netWorthPromise = netWorthApi
+        .getMonthly({
+          startDate: format(subMonths(new Date(), 12), 'yyyy-MM-dd'),
+          endDate: format(new Date(), 'yyyy-MM-dd'),
+        })
+        .then((netWorth) => {
+          setNetWorthData(netWorth);
+          setNetWorthFailed(false);
+        })
+        .catch((error) => {
+          logger.error('Failed to reload net worth history:', error);
+        });
       try {
         const [moversData, portfolio] = await Promise.all([
           investmentsApi.getTopMovers(),
-          investmentsApi.getPortfolioValuation().catch(() => null),
+          // A failed valuation keeps the one on screen: it is still a
+          // valuation, an older one, and this reload follows a price refresh
+          // (often the unattended one) that nobody is waiting on.
+          investmentsApi.getPortfolioValuation().catch(() => undefined),
         ]);
         setTopMovers(moversData);
-        setPortfolioValuation(portfolio);
+        if (portfolio !== undefined) setPortfolioValuation(portfolio);
       } catch {
         // Silently fail
       }
+      await netWorthPromise;
     }
     await favouritesPromise;
   }, [hasInvestments]);
 
   const { isRefreshing, triggerManualRefresh, triggerAutoRefresh } = usePriceRefresh({
     onRefreshComplete: reloadInvestmentWidgets,
+    // Until the page and its valuation are in, as the refresh on load waits.
+    holdAutomaticRefresh: isLoading || investmentSummaryLoading,
   });
+  // The automatic refresh (this page's own on load, then every 15 minutes
+  // while the site is open) reloads the same widgets, in the background.
+  useOnAutoPriceRefresh(reloadInvestmentWidgets);
 
   // A change of who the dashboard is loaded for shows the spinner again; set
   // during render rather than in the effect that reloads it.
@@ -220,6 +260,8 @@ function DashboardContent() {
   const [loadingKey, setLoadingKey] = useState(requestKey);
   if (loadingKey !== requestKey) {
     setLoadingKey(requestKey);
+    // Another view's accounts are not this view's filter.
+    setAccountsLoaded(false);
     if (authHydrated) setIsLoading(true);
   }
 
@@ -233,19 +275,29 @@ function DashboardContent() {
         // other dashboard endpoints are not delegate-accessible. Load just the
         // (server-filtered) accounts and stop.
         if (isDelegateView) {
-          const delegateAccounts = await accountsApi.getAll();
-          setAccounts(delegateAccounts);
-          setAccountsWithClosed(delegateAccounts);
+          const delegateAccounts = await accountsApi.getAll().catch((error) => {
+            logger.error('Failed to load delegate accounts:', error);
+            return null;
+          });
+          setAccountsFailed(delegateAccounts === null);
+          setAccounts(delegateAccounts ?? []);
+          setAccountsWithClosed(delegateAccounts ?? []);
+          // A failed load leaves the known ids unknown, so no saved id is filtered.
+          setAccountsLoaded(delegateAccounts !== null);
           setInstitutions([]);
           // 3C: when the owner granted the Bills & Deposits section, the
           // scheduled endpoint is delegate-reachable (server-filtered to the
           // delegate's readable accounts) so the widget can render.
+          // A stale flag from the owner's view must not outlive the switch.
+          if (!delegateBills) setScheduledFailed(false);
           if (delegateBills) {
             try {
               const sched = await scheduledTransactionsApi.getAll();
               setScheduledTransactions(sched);
+              setScheduledFailed(false);
             } catch (error) {
               logger.error('Failed to load delegate scheduled data:', error);
+              setScheduledFailed(true);
             }
           }
           setIsLoading(false);
@@ -258,8 +310,16 @@ function DashboardContent() {
         const twelveMonthsAgo = format(subMonths(new Date(), 12), 'yyyy-MM-dd');
 
         const [accountsData, scheduledData, netWorth, favouriteSecs, securitiesList, institutionsData] = await Promise.all([
-          accountsApi.getAll(true),
-          scheduledTransactionsApi.getAll(),
+          // Each source fails on its own: a lost accounts call must not blank
+          // the bills, and neither may read as "none yet".
+          accountsApi.getAll(true).catch((error) => {
+            logger.error('Failed to load accounts:', error);
+            return null;
+          }),
+          scheduledTransactionsApi.getAll().catch((error) => {
+            logger.error('Failed to load scheduled transactions:', error);
+            return null;
+          }),
           netWorthApi.getMonthly({ startDate: twelveMonthsAgo, endDate: today }).catch((error) => {
             logger.error('Failed to load net worth history:', error);
             return null;
@@ -272,14 +332,22 @@ function DashboardContent() {
           }),
         ]);
 
-        setAccountsWithClosed(accountsData);
-        setAccounts(accountsData.filter((a: Account) => !a.isClosed));
+        setAccountsFailed(accountsData === null);
+        setScheduledFailed(scheduledData === null);
+        setAccountsWithClosed(accountsData ?? []);
+        setAccounts((accountsData ?? []).filter((a: Account) => !a.isClosed));
+        setAccountsLoaded(accountsData !== null);
         setInstitutions(institutionsData);
-        setScheduledTransactions(scheduledData);
+        setScheduledTransactions(scheduledData ?? []);
         setNetWorthData(netWorth ?? []);
         setNetWorthFailed(netWorth === null);
         setFavouriteSecurities(favouriteSecs);
         setHasSecurities(securitiesList.length > 0);
+
+        // A failed accounts call says nothing about investments: leave
+        // `hasInvestments` and the portfolio widgets as they were, and let
+        // each widget that reads accounts show its own failed state.
+        if (accountsData === null) return;
 
         const investmentAccounts = accountsData.filter(
           (a: Account) => a.accountType === 'INVESTMENT' && !a.isClosed,
@@ -349,6 +417,8 @@ function DashboardContent() {
     favouriteSecurities,
     netWorthData,
     netWorthFailed,
+    accountsFailed,
+    scheduledFailed,
     brokerageMarketValues,
     unpricedHoldingCounts,
     incompleteHoldingAccountIds,
@@ -358,6 +428,7 @@ function DashboardContent() {
     hasSecurities,
     isRefreshing,
     onRefresh: triggerManualRefresh,
+    priceRefreshKey,
     onAccountsChanged: loadDashboardData,
   };
 
@@ -548,6 +619,8 @@ function DashboardContent() {
       title={pageTitle}
       subtitle={pageSubtitle}
       help='dashboard'
+      // While editing, the edit bar is the bar pinned under the header.
+      floatingBar={!editing}
       titleAdornment={
         !isDelegateView ? (
           <button
@@ -567,6 +640,7 @@ function DashboardContent() {
   );
 
   return (
+    <KnownAccountIdsContext.Provider value={knownAccountIds}>
     <PageLayout>
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <div className="sm:px-0">
@@ -582,10 +656,13 @@ function DashboardContent() {
             <DashboardHero
               portfolioValuation={portfolioValuation}
               hasInvestments={hasInvestments}
+              accountsFailed={accountsFailed}
               isLoading={isLoading}
               investmentSummaryLoading={investmentSummaryLoading}
               investmentAccounts={portfolioAccounts}
+              priceRefreshKey={priceRefreshKey}
               header={header}
+              scheduledTransactions={scheduledFailed ? undefined : scheduledTransactions}
             />
           )}
 
@@ -634,5 +711,6 @@ function DashboardContent() {
         </div>
       </main>
     </PageLayout>
+    </KnownAccountIdsContext.Provider>
   );
 }

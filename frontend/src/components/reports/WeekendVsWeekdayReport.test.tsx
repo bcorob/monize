@@ -7,15 +7,17 @@ vi.mock('@/hooks/useNumberFormat', async () => {
   return {
     useNumberFormat: () => ({
       ...numberFormatMockDefaults(),
-      formatCurrencyCompact: (n: number) => `$${n.toFixed(2)}`,
+      formatCurrencyCompact: (n: number, currency?: string) => currency === undefined
+        ? `$${n.toFixed(2)}`
+        : new Intl.NumberFormat('en-CA', { style: 'currency', currency }).format(n),
       formatCurrency: (n: number) => `$${n.toFixed(2)}`,
       formatCurrencyAxis: (n: number) => `$${n}`,
       defaultCurrency: 'CAD',
     }),
   };
 });
-vi.mock('@/hooks/useDateRange', () => ({
-  useDateRange: () => ({
+vi.mock('@/hooks/useReportPeriod', () => ({
+  useReportPeriod: () => ({
     dateRange: '3m',
     setDateRange: vi.fn(),
     resolvedRange: { start: '2025-01-01', end: '2025-03-31' },
@@ -172,7 +174,10 @@ describe('WeekendVsWeekdayReport', () => {
       summary: { weekendTotal: 500, weekdayTotal: 1500, weekendCount: 10, weekdayCount: 30 },
       byDay: [],
       byCategory: [
-        { categoryId: 'cat-1', categoryName: 'Food', weekendTotal: 200, weekdayTotal: 500 },
+        { categoryId: 'cat-1', categoryName: 'Food', weekendTotal: 70, weekdayTotal: 0, breakdown: [
+          { categoryId: 'groceries', categoryName: 'Groceries', weekendTotal: 100, weekdayTotal: 0 },
+          { categoryId: 'dining', categoryName: 'Dining', weekendTotal: -30, weekdayTotal: 0 },
+        ] },
         { categoryId: 'cat-2', categoryName: 'Transport', weekendTotal: 100, weekdayTotal: 300 },
       ],
     });
@@ -184,6 +189,9 @@ describe('WeekendVsWeekdayReport', () => {
     await waitFor(() => {
       expect(screen.getByText('Category Comparison')).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByText('Food', { selector: 'summary' }));
+    expect(screen.getByRole('row', { name: /Groceries/ })).toHaveTextContent('$100.00');
+    expect(screen.getByRole('row', { name: /Dining/ })).toHaveTextContent('$-30.00');
   });
 
   it('renders comparison view with pie chart and spending details', async () => {
@@ -247,6 +255,32 @@ describe('WeekendVsWeekdayReport', () => {
     expect(within(tooltip).getByText(/Total Spent: \$300\.00/)).toBeInTheDocument();
   });
 
+  it('uses amounts when a converted refund rounds to zero but has a negative share', async () => {
+    mockGetWeekendVsWeekday.mockResolvedValue({
+      summary: { weekendTotal: 0, weekdayTotal: 0.02, weekendShare: -25, weekdayShare: 125, weekendCount: 1, weekdayCount: 1 },
+      byDay: [], byCategory: [],
+    });
+    render(<WeekendVsWeekdayReport />);
+    await screen.findByText('Weekend vs Weekday Split');
+    expect(screen.queryByTestId('pie-chart')).not.toBeInTheDocument();
+  });
+
+  it.each([-100, -150])('shows and exports signed comparison amounts for a weekend refund of %i', async (weekendTotal) => {
+    mockGetWeekendVsWeekday.mockResolvedValue({
+      summary: { weekendTotal, weekdayTotal: 100, weekendCount: 1, weekdayCount: 1 },
+      byDay: [], byCategory: [],
+    });
+    await act(async () => { render(<WeekendVsWeekdayReport />); });
+    expect(screen.queryByTestId('pie-chart')).not.toBeInTheDocument();
+    expect(screen.getAllByText(`$${weekendTotal.toFixed(2)}`).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('$100.00').length).toBeGreaterThan(0);
+    await act(async () => { fireEvent.click(screen.getByTestId('export-pdf')); });
+    const legend = mockExportToPdf.mock.calls[0][0].chartLegend;
+    expect(legend[0].label).toContain(`$${weekendTotal.toFixed(2)}`);
+    expect(legend[1].label).toContain('$100.00');
+    expect(legend[0].label).not.toContain('%');
+  });
+
   it('exports a PDF when the export button is clicked', async () => {
     mockGetWeekendVsWeekday.mockResolvedValue({
       summary: { weekendTotal: 1000, weekdayTotal: 500, weekendCount: 5, weekdayCount: 25 },
@@ -271,6 +305,74 @@ describe('WeekendVsWeekdayReport', () => {
         chartLegend: expect.any(Array),
       }),
     );
+  });
+
+  // 0.0049 on weekends and 0.0051 on weekdays read 0.00 and 0.01: a share over
+  // the two rounded totals read 0% and 100% where the server's, divided from
+  // the unrounded sums, is 49% and 51% (issue #2413).
+  it("prints each side's share as the server divided it, not a share of the two rounded totals", async () => {
+    mockGetWeekendVsWeekday.mockResolvedValue({
+      summary: {
+        weekendTotal: 0,
+        weekdayTotal: 0.01,
+        knownWeekendTotal: 0,
+        knownWeekdayTotal: 0.01,
+        weekendShare: 49,
+        weekdayShare: 51,
+        weekendCount: 1,
+        weekdayCount: 1,
+      },
+      byDay: [],
+      byCategory: [],
+      currency: 'CAD',
+      missingCurrencies: [],
+      excludedCount: 0,
+    });
+    render(<WeekendVsWeekdayReport />);
+    await waitFor(() => {
+      expect(document.body).toHaveTextContent('(49.0%)');
+    });
+    expect(document.body).toHaveTextContent('(51.0%)');
+    expect(document.body).not.toHaveTextContent('(100.0%)');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('export-pdf'));
+    });
+    const legend = mockExportToPdf.mock.calls[0][0].chartLegend as Array<{ label: string }>;
+    expect(legend[0].label).toContain('(49.0%)');
+    expect(legend[1].label).toContain('(51.0%)');
+  });
+
+  // The page divided the two read totals (10.01 over two, 5.00 over one), so
+  // the means' gap was 0.005 and read as a cent; the server's, from the
+  // unrounded sums, is 0.001 and reads 0.00 (issue #2413).
+  it("prints the server's means and their gap, not means of the two rounded totals", async () => {
+    mockGetWeekendVsWeekday.mockResolvedValue({
+      summary: {
+        weekendTotal: 10.01,
+        weekdayTotal: 5,
+        knownWeekendTotal: 10.01,
+        knownWeekdayTotal: 5,
+        weekendShare: 66.7,
+        weekdayShare: 33.3,
+        weekendAverage: 5.01,
+        weekdayAverage: 5,
+        averageDifference: 0,
+        weekendCount: 2,
+        weekdayCount: 1,
+      },
+      byDay: [],
+      byCategory: [],
+      currency: 'CAD',
+      missingCurrencies: [],
+      excludedCount: 0,
+    });
+    render(<WeekendVsWeekdayReport />);
+    await waitFor(() => {
+      expect(screen.getByText('Avg Weekend Transaction').parentElement).toHaveTextContent('$5.01');
+    });
+    expect(screen.getByText('Avg Weekday Transaction').parentElement).toHaveTextContent('$5.00');
+    expect(screen.getByText(/more per transaction on weekdays/)).toHaveTextContent('$0.00');
   });
 
   it('marks the null totals as subtotals and withholds every ratio over them', async () => {

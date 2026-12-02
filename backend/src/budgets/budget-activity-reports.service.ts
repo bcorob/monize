@@ -5,16 +5,20 @@ import { BudgetCategory } from "./entities/budget-category.entity";
 import { BudgetPeriod, PeriodStatus } from "./entities/budget-period.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
-import { BudgetsService } from "./budgets.service";
+import { BudgetsService, lineUnknownPairs } from "./budgets.service";
 import {
   SeasonalPattern,
   FlexGroupStatusResult,
 } from "./budget-reports.service";
 import { formatDateYMD } from "../common/date-utils";
-import { queryCategorySpendingBuckets } from "./budget-spending.util";
+import {
+  queryCategorySpendingBuckets,
+  resolveCategorySpent,
+} from "./budget-spending.util";
 import { queryMonthlyCategorySpent } from "./budget-monthly-spending.util";
 import { enumerateDaysYMD } from "../net-worth/series-dates.util";
-import { roundMoney, roundToDecimals, sumMoney } from "../common/round.util";
+import { roundToDecimals, sumMoney } from "../common/round.util";
+import { reportFigure, reportPlacesOf } from "../common/report-figure";
 
 const MONTH_NAMES = [
   "January",
@@ -45,6 +49,9 @@ export class BudgetActivityReportsService {
     budgetId: string,
   ): Promise<SeasonalPattern[]> {
     const budget = await this.budgetsService.findOne(userId, budgetId);
+    // Each figure leaves rounded once at the budget currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await reportPlacesOf(this.dataSource, budget.currencyCode);
 
     const categories = (budget.categories || []).filter((bc) => !bc.isIncome);
     const categoryIds = categories
@@ -91,7 +98,7 @@ export class BudgetActivityReportsService {
         monthlyAverages.push({
           month: m,
           monthName: MONTH_NAMES[m - 1],
-          average: roundMoney(avg),
+          average: reportFigure(avg, places),
         });
       }
 
@@ -110,7 +117,7 @@ export class BudgetActivityReportsService {
         categoryName: categoryNameMap.get(catId) || "Unknown",
         monthlyAverages,
         highMonths,
-        typicalMonthlySpend: roundMoney(mean),
+        typicalMonthlySpend: reportFigure(mean, places),
         valuationComplete: !incompleteCategoryIds.has(catId),
       });
     }
@@ -125,6 +132,7 @@ export class BudgetActivityReportsService {
     Array<{ date: string; amount: number; valuationComplete: boolean }>
   > {
     const budget = await this.budgetsService.findOne(userId, budgetId);
+    const places = await reportPlacesOf(this.dataSource, budget.currencyCode);
 
     // Determine period range
     const currentPeriod = await this.getCurrentOpenPeriod(budget.id);
@@ -172,19 +180,18 @@ export class BudgetActivityReportsService {
           spending.incompleteTransferAccountIds.size === 0;
         out.push({
           date,
-          amount: roundMoney(
+          amount: reportFigure(
             sumMoney(
               categories.map((bc) =>
-                // Signed net, not the clamped `resolveCategorySpent`: a refund
-                // day is negative so the days sum to the period net the budget
-                // page shows.
-                bc.isTransfer && bc.transferAccountId
-                  ? spending.transferSpendingMap.get(bc.transferAccountId) || 0
-                  : -(bc.categoryId
-                      ? spending.spendingMap.get(bc.categoryId) || 0
-                      : 0),
+                resolveCategorySpent(
+                  bc,
+                  spending.spendingMap,
+                  spending.transferSpendingMap,
+                  spending.transferIncomeMap,
+                ),
               ),
             ),
+            places,
           ),
           complete,
         });
@@ -205,6 +212,7 @@ export class BudgetActivityReportsService {
   ): Promise<FlexGroupStatusResult[]> {
     const summary = await this.budgetsService.getSummary(userId, budgetId);
     const budget = summary.budget;
+    const places = await reportPlacesOf(this.dataSource, budget.currencyCode);
 
     // Build a map of budget categories by ID
     const bcMap = new Map<string, BudgetCategory>();
@@ -218,6 +226,9 @@ export class BudgetActivityReportsService {
       {
         totalBudgeted: number;
         totalSpent: number;
+        valuationComplete: boolean;
+        budgetedComplete: boolean;
+        pairs: Set<string>;
         categories: FlexGroupStatusResult["categories"];
       }
     >();
@@ -233,6 +244,9 @@ export class BudgetActivityReportsService {
         groupMap.set(flexGroup, {
           totalBudgeted: 0,
           totalSpent: 0,
+          valuationComplete: true,
+          budgetedComplete: true,
+          pairs: new Set(),
           categories: [],
         });
       }
@@ -240,12 +254,18 @@ export class BudgetActivityReportsService {
       const group = groupMap.get(flexGroup)!;
       group.totalBudgeted += cat.budgeted;
       group.totalSpent += cat.spent;
+      if (!cat.valuationComplete) group.valuationComplete = false;
+      if (!cat.budgetedComplete) group.budgetedComplete = false;
+      for (const pair of lineUnknownPairs(cat)) group.pairs.add(pair);
       group.categories.push({
         categoryId: cat.categoryId || "",
         categoryName: cat.categoryName,
-        budgeted: cat.budgeted,
-        spent: cat.spent,
+        budgeted: reportFigure(cat.budgeted, places),
+        spent: reportFigure(cat.spent, places),
         percentUsed: cat.percentUsed,
+        valuationComplete: cat.valuationComplete,
+        budgetedComplete: cat.budgetedComplete,
+        missingRatePairs: lineUnknownPairs(cat),
       });
     }
 
@@ -257,19 +277,32 @@ export class BudgetActivityReportsService {
         data.totalBudgeted > 0
           ? roundToDecimals((data.totalSpent / data.totalBudgeted) * 100, 2)
           : 0;
+      // The spent total needs every member's spent; what is left and the
+      // percent also need the budget ("A subtotal is not a total").
+      const figuresKnown = data.valuationComplete && data.budgetedComplete;
 
       results.push({
         groupName,
-        totalBudgeted: roundMoney(data.totalBudgeted),
-        totalSpent: roundMoney(data.totalSpent),
-        remaining: roundMoney(remaining),
-        percentUsed,
+        totalBudgeted: reportFigure(data.totalBudgeted, places),
+        totalSpent: data.valuationComplete
+          ? reportFigure(data.totalSpent, places)
+          : null,
+        knownTotalSpent: reportFigure(data.totalSpent, places),
+        remaining: figuresKnown ? reportFigure(remaining, places) : null,
+        percentUsed: figuresKnown ? percentUsed : null,
+        valuationComplete: data.valuationComplete,
+        budgetedComplete: data.budgetedComplete,
+        missingRatePairs: [...data.pairs].sort(),
         categories: data.categories,
       });
     }
 
-    // Sort by percentUsed descending
-    results.sort((a, b) => b.percentUsed - a.percentUsed);
+    // Sort by percentUsed descending; a group with no percent goes last.
+    results.sort(
+      (a, b) =>
+        Number(b.percentUsed !== null) - Number(a.percentUsed !== null) ||
+        (b.percentUsed ?? 0) - (a.percentUsed ?? 0),
+    );
 
     return results;
   }

@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "Yapay Zeka Asistanı",
-    "subtitle": "Finanslarınız hakkında doğal dilde sorular sorun"
+    "subtitle": "Finanslarınız hakkında doğal dilde sorular sorun",
+    "eyebrow": "Asistan"
   },
   "bubble": {
     "launcherAriaLabel": "Yapay zeka asistanını aç",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "Atlandı",
     "reconciledBadge": "Mutabakatlı",
     "reconciledWarning": "Bu işlemde mutabakat sağlandı. Değiştirmek, tamamlanmış bir mutabakatı etkiler.",
+    "splitLineDeleteNote": "Bu işlem yalnızca bu aktarım satırını, {date} tarihli {payee} ile bölünmüş işlemden kaldırır ve bölmenin toplamını yeniden hesaplar. Bölme ve diğer satırları kalır.",
+    "splitLineDeleteNoteNoPayee": "Bu işlem yalnızca bu aktarım satırını, {date} tarihli bölünmüş işlemden kaldırır ve bölmenin toplamını yeniden hesaplar. Bölme ve diğer satırları kalır.",
     "investmentActions": {
       "BUY": "Al",
       "SELL": "Sat",
@@ -232,7 +235,7 @@
     "tagColor": "Renk",
     "tagIcon": "Simge",
     "tagRemovedFrom": "Kaldırılacağı yer",
-    "tagCarriedCount": "{count, plural, =0 {hiçbir işlem} other {# işlem ve bölme satırı}}",
+    "tagCarriedCount": "{count, plural, =0 {hiçbir kayıt} other {# kayıt (işlemler, bölme satırları, planlı işlemler ve menkul kıymetler)}}",
     "createRuleTitle": "Bu kural oluşturulsun mu?",
     "updateRuleTitle": "Bu kural düzenlemesi uygulansın mı?",
     "deleteRuleTitle": "Bu kural silinsin mi?",

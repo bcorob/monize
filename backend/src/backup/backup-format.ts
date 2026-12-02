@@ -117,6 +117,21 @@ export interface RestoreResult {
     securityCount: number;
     defaultCurrency: string | null;
   };
+  /**
+   * Grants, delegate favourites and delegate net-worth exclusions on the
+   * restored accounts. They are not in a backup, so the restore reads them
+   * before the wipe and writes them again onto the restored accounts
+   * (`restore-delegations.ts`): `kept` were written back, `notRestored` could
+   * not be (the account is not in the file, or the delegation is gone).
+   * Omitted when the user's accounts had none.
+   */
+  delegationRows?: { kept: number; notRestored: number };
+  /**
+   * References the file named but did not carry, restored unlinked instead of
+   * refused (`SEVERED_WHEN_UNRESOLVED`): one entry per `table.column`, `count`
+   * rows each. Omitted when none.
+   */
+  severedReferences?: Array<{ table: string; column: string; count: number }>;
 }
 
 /** Why a series a backup references could not be fetched during the restore. */
@@ -375,6 +390,7 @@ export interface BackupData {
   transaction_splits: Record<string, unknown>[];
   warranties: Record<string, unknown>[];
   warranty_claims: Record<string, unknown>[];
+  deleted_transactions: Record<string, unknown>[];
   transaction_attachments: Record<string, unknown>[];
   attachment_blobs: Record<string, unknown>[];
   transaction_tags: Record<string, unknown>[];
@@ -407,6 +423,8 @@ export interface BackupData {
   payroll_deduction_rules?: Record<string, unknown>[];
   payroll_deduction_rule_periods?: Record<string, unknown>[];
   loan_fees?: Record<string, unknown>[];
+  /** Absent from an artifact written before charge lines existed. */
+  investment_transaction_charges?: Record<string, unknown>[];
   monte_carlo_scenarios: Record<string, unknown>[];
   monte_carlo_cash_flows: Record<string, unknown>[];
   ai_provider_configs: Record<string, unknown>[];

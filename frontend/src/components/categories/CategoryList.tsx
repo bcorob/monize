@@ -1,7 +1,9 @@
 'use client';
 
+import { type CategoryType, categoryTypeOf } from '@/lib/category-type';
 import { useState, useMemo, useCallback, memo } from 'react';
 import { useTranslations } from 'next-intl';
+import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useRouter } from 'next/navigation';
 import { TagIcon } from '@heroicons/react/24/outline';
 import { Category } from '@/types/category';
@@ -10,7 +12,9 @@ import { DeleteCategoryDialog } from './DeleteCategoryDialog';
 import { categoriesApi } from '@/lib/categories';
 import toast from 'react-hot-toast';
 import { createLogger } from '@/lib/logger';
-import { getErrorMessage } from '@/lib/errors';
+import { getErrorMessage, getRecordInUseEntries, type RecordInUseEntry } from '@/lib/errors';
+import { categoryInUseHref } from '@/lib/record-in-use-hrefs';
+import { RecordInUseDialog } from '@/components/ui/RecordInUseDialog';
 import { useTableDensity, type DensityLevel } from '@/hooks/useTableDensity';
 import { useDensityPreference } from '@/store/densityStore';
 import { HIGHLIGHT_FLASH, HIGHLIGHT_FLASH_CELL, useScrollIntoViewWhen } from '@/hooks/useHighlightTarget';
@@ -80,22 +84,33 @@ const SORT_FIELD_ORDER: Record<SortField, number> = {
   count: 2,
 };
 
+const TYPE_SORT_ORDER: Record<CategoryType, number> = { income: 0, expense: 1, transfer: 2 };
+
 const SORT_FIELDS: readonly SortField[] = (
   Object.keys(SORT_FIELD_ORDER) as SortField[]
 ).sort((a, b) => SORT_FIELD_ORDER[a] - SORT_FIELD_ORDER[b]);
 
-/** The Income/Expense pill, in both layouts. */
+const TYPE_PILL_CLASS: Record<CategoryType, string> = {
+  income: 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200',
+  expense: 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200',
+  transfer: 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200',
+};
+
+/** The Income/Expense/Transfer pill, in both layouts. */
 function CategoryTypePill({ category, density }: { category: Category; density: DensityLevel }) {
   const t = useTranslations('categories');
+  const type = categoryTypeOf(category);
   return (
     <span
-      className={`inline-flex text-xs leading-5 font-semibold rounded-full ${
-        category.isIncome
-          ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200'
-          : 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'
-      } ${density === 'dense' ? 'px-1.5 py-0.5' : 'px-2 py-1'}`}
+      className={`inline-flex text-xs leading-5 font-semibold rounded-full ${TYPE_PILL_CLASS[type]} ${
+        density === 'dense' ? 'px-1.5 py-0.5' : 'px-2 py-1'
+      }`}
     >
-      {category.isIncome ? t('list.badgeIncome') : t('list.badgeExpense')}
+      {type === 'income'
+        ? t('list.badgeIncome')
+        : type === 'transfer'
+          ? t('list.badgeTransfer')
+          : t('list.badgeExpense')}
     </span>
   );
 }
@@ -134,6 +149,7 @@ const CategoryRow = memo(function CategoryRow({
   isHighlighted,
   wrapped = false,
 }: CategoryRowProps) {
+  const { formatNumber } = useNumberFormat();
   const t = useTranslations('categories');
   const tc = useTranslations('common');
   const rowRef = useScrollIntoViewWhen<HTMLTableRowElement>(!!isHighlighted);
@@ -187,7 +203,8 @@ const CategoryRow = memo(function CategoryRow({
     return (
       <tr
         ref={rowRef}
-        className={`hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900 ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        className={`ui-list-row hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900 ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        data-level={category._level || 0}
         {...getRowHandlers(category)}
       >
         <td className="p-0">
@@ -202,7 +219,7 @@ const CategoryRow = memo(function CategoryRow({
               <div className="text-right whitespace-nowrap">
                 <CellLabel>{t('list.colCount')}</CellLabel>
                 <div className="text-sm text-gray-600 dark:text-gray-400">
-                  {category.transactionCount ?? 0}
+                  {formatNumber(category.usageCount ?? category.transactionCount ?? 0, 0)}
                 </div>
               </div>
               <div className="col-span-2 flex items-start gap-3 min-w-0">
@@ -223,8 +240,9 @@ const CategoryRow = memo(function CategoryRow({
   return (
     <tr
       ref={rowRef}
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
-      {...getRowHandlers(category)}
+      className={`ui-list-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+      data-level={category._level || 0}
+        {...getRowHandlers(category)}
     >
       <td className={`${cellPadding} whitespace-nowrap`}>
         <div
@@ -238,7 +256,7 @@ const CategoryRow = memo(function CategoryRow({
         <CategoryTypePill category={category} density={density} />
       </td>
       <td className={`${cellPadding} whitespace-nowrap text-right text-sm text-gray-600 dark:text-gray-400 hidden md:table-cell`}>
-        {category.transactionCount ?? 0}
+        {formatNumber(category.usageCount ?? category.transactionCount ?? 0, 0)}
       </td>
       {density === 'normal' && (
         <td className={`${cellPadding}`}>
@@ -296,6 +314,7 @@ export function CategoryList({
   const tc = useTranslations('common');
   const router = useRouter();
   const [deleteCategory, setDeleteCategory] = useState<Category | null>(null);
+  const [inUse, setInUse] = useState<{ category: Category; entries: RecordInUseEntry[] } | null>(null);
   const [actionSheet, setActionSheet] = useState<{ open: boolean; category: Category | null }>({ open: false, category: null });
   const { density } = useDensityPreference('categories');
   const [localSortField, setLocalSortField] = useState<SortField>('name');
@@ -354,26 +373,30 @@ export function CategoryList({
     onClick: (category) => router.push(`/categories/${category.id}`),
   });
 
-  const handleConfirmDelete = async (reassignToCategoryId: string | null) => {
+  const handleConfirmDelete = async (reassignToCategoryId?: string | null) => {
     if (!deleteCategory) return;
 
     try {
-      // Check if there are transactions to reassign
-      const count = await categoriesApi.getTransactionCount(deleteCategory.id);
-      if (count > 0) {
-        await categoriesApi.reassignTransactions(deleteCategory.id, reassignToCategoryId);
-      }
-
-      await categoriesApi.delete(deleteCategory.id);
+      // One request: the server moves the rows and deletes in one transaction,
+      // so a refusal leaves everything where it was.
+      await categoriesApi.delete(deleteCategory.id, reassignToCategoryId);
       toast.success(t('toasts.deleted'));
       if (onDelete) {
         onDelete(deleteCategory.id);
-      } else {
+      }
+      // A reassign changed the target's count too, which dropping the row
+      // does not show.
+      if (!onDelete || reassignToCategoryId !== undefined) {
         onRefresh();
       }
     } catch (error) {
-      toast.error(getErrorMessage(error, t('toasts.deleteFailed')));
-      logger.error(error);
+      const entries = getRecordInUseEntries(error);
+      if (entries) {
+        setInUse({ category: deleteCategory, entries });
+      } else {
+        toast.error(getErrorMessage(error, t('toasts.deleteFailed')));
+        logger.error(error);
+      }
     } finally {
       setDeleteCategory(null);
     }
@@ -386,10 +409,10 @@ export function CategoryList({
       if (sortField === 'name') {
         comparison = a.name.localeCompare(b.name);
       } else if (sortField === 'type') {
-        // Income comes before Expense when ascending
-        comparison = (a.isIncome === b.isIncome) ? 0 : (a.isIncome ? -1 : 1);
+        // Income, then Expense, then Transfer when ascending
+        comparison = TYPE_SORT_ORDER[categoryTypeOf(a)] - TYPE_SORT_ORDER[categoryTypeOf(b)];
       } else if (sortField === 'count') {
-        comparison = (a.transactionCount ?? 0) - (b.transactionCount ?? 0);
+        comparison = (a.usageCount ?? a.transactionCount ?? 0) - (b.usageCount ?? b.transactionCount ?? 0);
       }
       return sortDirection === 'asc' ? comparison : -comparison;
     });
@@ -455,7 +478,7 @@ export function CategoryList({
       {/* Density toggle */}
       <DensityToggleBar view="categories" />
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table className="ui-table ui-list-ledger ui-list-categories min-w-full divide-y divide-gray-200 dark:divide-gray-700">
           {/* On a phone the wrapped card labels its own values, so the column
               header is dropped, but its sort controls are not: a slim header
               carries every sort field as a button, and no column label of its
@@ -530,6 +553,12 @@ export function CategoryList({
         categories={categories}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteCategory(null)}
+      />
+
+      <RecordInUseDialog
+        inUse={inUse && { name: inUse.category.name, entries: inUse.entries }}
+        hrefFor={(entry) => (inUse ? categoryInUseHref(inUse.category.id, entry) : undefined)}
+        onClose={() => setInUse(null)}
       />
 
       <RowActionSheet

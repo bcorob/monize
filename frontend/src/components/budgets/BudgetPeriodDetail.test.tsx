@@ -15,7 +15,7 @@ const mockBudgetCategory: BudgetCategory = {
   id: 'bc-1',
   budgetId: 'budget-1',
   categoryId: 'cat-1',
-  category: { id: 'cat-1', name: 'Groceries', isIncome: false },
+  category: { id: 'cat-1', name: 'Groceries', categoryType: 'expense' },
   categoryGroup: null,
   bucketId: null,
   transferAccountId: null,
@@ -38,7 +38,7 @@ const mockIncomeBudgetCategory: BudgetCategory = {
   ...mockBudgetCategory,
   id: 'bc-income',
   categoryId: 'cat-income',
-  category: { id: 'cat-income', name: 'Salary', isIncome: true },
+  category: { id: 'cat-income', name: 'Salary', categoryType: 'income' },
   isIncome: true,
   amount: 5000,
 };
@@ -54,7 +54,7 @@ const mockPeriodCategory: BudgetPeriodCategory = {
   effectiveBudget: 550,
   rolloverOut: 170,
   budgetCategory: mockBudgetCategory,
-  category: { id: 'cat-1', name: 'Groceries', isIncome: false },
+  category: { id: 'cat-1', name: 'Groceries', categoryType: 'expense' },
   createdAt: '2026-01-01',
   updatedAt: '2026-02-01',
 };
@@ -70,7 +70,7 @@ const mockIncomePeriodCategory: BudgetPeriodCategory = {
   effectiveBudget: 5000,
   rolloverOut: 0,
   budgetCategory: mockIncomeBudgetCategory,
-  category: { id: 'cat-income', name: 'Salary', isIncome: true },
+  category: { id: 'cat-income', name: 'Salary', categoryType: 'income' },
   createdAt: '2026-01-01',
   updatedAt: '2026-02-01',
 };
@@ -137,6 +137,40 @@ describe('BudgetPeriodDetail', () => {
       screen.getByText('Transfers from accounts outside this budget'),
     ).toBeInTheDocument();
     expect(screen.getByText('$300.00')).toBeInTheDocument();
+  });
+
+  it('shows a closed period\'s Actual Income and Transfer Funding beside the total (transfer categories, section 6.6)', () => {
+    render(
+      <BudgetPeriodDetail
+        period={{
+          ...mockPeriod,
+          actualIncome: 7500,
+          transferFunding: '2300.00000000',
+          categoryIncome: 5200,
+        }}
+        formatCurrency={mockFormat}
+      />,
+    );
+
+    expect(screen.getByText('Actual Income')).toBeInTheDocument();
+    expect(screen.getByText('$5200.00', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.getByText('Transfer Funding')).toBeInTheDocument();
+    expect(screen.getByText('$2300.00', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.getByText('Total Budget Funding')).toBeInTheDocument();
+    expect(screen.getByText('$7500.00', { selector: 'dd' })).toBeInTheDocument();
+  });
+
+  it('shows one income figure for a period closed before the split was stored (section 10)', () => {
+    render(
+      <BudgetPeriodDetail
+        period={{ ...mockPeriod, transferFunding: null, categoryIncome: null }}
+        formatCurrency={mockFormat}
+      />,
+    );
+
+    expect(screen.queryByText('Actual Income')).not.toBeInTheDocument();
+    expect(screen.queryByText('Transfer Funding')).not.toBeInTheDocument();
+    expect(screen.queryByText('Total Budget Funding')).not.toBeInTheDocument();
   });
 
   it('shows no outside-transfer row when the close froze only the lines\' income', () => {
@@ -245,6 +279,50 @@ describe('BudgetPeriodDetail', () => {
     expect(screen.getByText('Carried out:')).toBeInTheDocument();
   });
 
+  it('shows carried debt in the period totals and the expense row', () => {
+    render(
+      <BudgetPeriodDetail
+        period={{
+          ...mockPeriod,
+          periodCategories: [{
+            ...mockPeriodCategory,
+            budgetedAmount: 100,
+            rolloverIn: -200,
+            effectiveBudget: -100,
+            actualAmount: 0,
+            rolloverOut: -100,
+          }],
+        }}
+        formatCurrency={mockFormat}
+      />,
+    );
+
+    expect(screen.getByText('Rollover Summary')).toBeInTheDocument();
+    expect(screen.getByText('Carried in:').parentElement).toHaveTextContent('$-200.00');
+    expect(screen.getByText('Carried out:').parentElement).toHaveTextContent('$-100.00');
+    expect(screen.getByText('$-200.00 rollover')).toBeInTheDocument();
+    expect(screen.getByText('$-100.00 carried forward')).toBeInTheDocument();
+  });
+
+  it('shows a zero net rollover when one category offsets another', () => {
+    render(
+      <BudgetPeriodDetail
+        period={{
+          ...mockPeriod,
+          periodCategories: [
+            { ...mockPeriodCategory, rolloverIn: 50, rolloverOut: 0 },
+            { ...mockPeriodCategory, id: 'second', rolloverIn: -50, rolloverOut: 0 },
+          ],
+        }}
+        formatCurrency={mockFormat}
+      />,
+    );
+
+    expect(screen.getByText('Carried in:').parentElement).toHaveTextContent('$0.00');
+    expect(screen.getByText('$50.00 rollover')).toBeInTheDocument();
+    expect(screen.getByText('$-50.00 rollover')).toBeInTheDocument();
+  });
+
   it('does not render rollover summary when no rollovers exist', () => {
     const periodNoRollover: BudgetPeriod = {
       ...mockPeriod,
@@ -287,7 +365,7 @@ describe('BudgetPeriodDetail', () => {
       <BudgetPeriodDetail period={mockPeriod} formatCurrency={mockFormat} />,
     );
 
-    expect(screen.getByText('+$50.00 rollover')).toBeInTheDocument();
+    expect(screen.getByText('$50.00 rollover')).toBeInTheDocument();
   });
 
   it('shows carried forward amount for categories with rollover out', () => {
@@ -296,6 +374,63 @@ describe('BudgetPeriodDetail', () => {
     );
 
     expect(screen.getByText('$170.00 carried forward')).toBeInTheDocument();
+  });
+
+  it.each([
+    { funding: -18, spent: -55, remaining: 37, percentage: null },
+    { funding: 0, spent: -10, remaining: 10, percentage: null },
+    { funding: 45, spent: 0, remaining: 45, percentage: 0 },
+  ])('shows monetary totals and applicable usage for funding $funding', ({ funding, spent, remaining, percentage }) => {
+    const periodCategory = { ...mockPeriodCategory, effectiveBudget: funding, actualAmount: spent };
+    const period = { ...mockPeriod, periodCategories: [periodCategory] };
+    render(<BudgetPeriodDetail period={period} formatCurrency={mockFormat} />);
+
+    expect(screen.getByText('Total Spent').parentElement).toHaveTextContent(mockFormat(spent));
+    expect(screen.getByText('Under Budget').parentElement).toHaveTextContent(mockFormat(remaining));
+    expect(screen.getAllByText(mockFormat(spent) + ' / ' + mockFormat(funding))).toHaveLength(2);
+    const bars = screen.queryAllByTestId('progress-bar');
+    if (percentage === null) {
+      expect(screen.queryByText('0%')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Usage requires positive funding.')).toHaveLength(2);
+      expect(bars).toHaveLength(0);
+    } else {
+      expect(screen.getAllByText('0%')).toHaveLength(2);
+      expect(bars).toHaveLength(2);
+      for (const bar of bars) expect(bar).toHaveAttribute('data-percent', '0');
+    }
+  });
+
+  it('treats cancelling fractional allocations as zero total funding', () => {
+    const periodCategories = [0.10, 0.20, -0.30].map((effectiveBudget, index) => ({
+      ...mockPeriodCategory,
+      id: `line-${index}`,
+      effectiveBudget,
+      actualAmount: index === 0 ? 1 : 0,
+    }));
+    render(<BudgetPeriodDetail period={{ ...mockPeriod, periodCategories }} formatCurrency={mockFormat} />);
+
+    expect(screen.getByText('Total Spent').parentElement).toHaveTextContent('Usage requires positive funding.');
+    expect(screen.getAllByTestId('progress-bar')).toHaveLength(2);
+  });
+
+  it('sorts a known refund rate before a category without positive funding', () => {
+    const unfunded = { ...mockPeriodCategory, effectiveBudget: -18, actualAmount: -55 };
+    const refund = {
+      ...mockPeriodCategory,
+      id: 'refund',
+      category: { ...mockPeriodCategory.category!, name: 'Books' },
+      effectiveBudget: 100,
+      actualAmount: -25,
+    };
+    render(
+      <BudgetPeriodDetail
+        period={{ ...mockPeriod, periodCategories: [unfunded, refund] }}
+        formatCurrency={mockFormat}
+      />,
+    );
+    const headings = screen.getAllByText(/^(Books|Groceries)$/);
+    expect(headings.map(heading => heading.textContent)).toEqual(['Books', 'Groceries']);
+    expect(screen.getByText('-25%')).toBeInTheDocument();
   });
 
   it('renders progress bars for expense categories', () => {
@@ -385,9 +520,9 @@ describe('BudgetPeriodDetail', () => {
           budgetCategory: {
             ...mockBudgetCategory,
             id: 'bc-low',
-            category: { id: 'cat-low', name: 'Entertainment', isIncome: false },
+            category: { id: 'cat-low', name: 'Entertainment', categoryType: 'expense' },
           },
-          category: { id: 'cat-low', name: 'Entertainment', isIncome: false },
+          category: { id: 'cat-low', name: 'Entertainment', categoryType: 'expense' },
           rolloverIn: 0,
           rolloverOut: 0,
         },
@@ -399,9 +534,9 @@ describe('BudgetPeriodDetail', () => {
           budgetCategory: {
             ...mockBudgetCategory,
             id: 'bc-high',
-            category: { id: 'cat-high', name: 'Dining', isIncome: false },
+            category: { id: 'cat-high', name: 'Dining', categoryType: 'expense' },
           },
-          category: { id: 'cat-high', name: 'Dining', isIncome: false },
+          category: { id: 'cat-high', name: 'Dining', categoryType: 'expense' },
           rolloverIn: 0,
           rolloverOut: 0,
         },

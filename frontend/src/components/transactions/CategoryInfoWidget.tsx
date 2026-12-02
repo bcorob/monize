@@ -1,5 +1,11 @@
 'use client';
 
+import {
+  categoryTypeOf,
+  isExpenseCategory,
+  isIncomeCategory,
+  isTransferCategory,
+} from '@/lib/category-type';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -14,16 +20,20 @@ import { GroupedTotal, MonthlyTotal, TransactionSummary } from '@/types/transact
 import { CategoryBudgetStatus } from '@/types/budget';
 import { transactionsApi } from '@/lib/transactions';
 import { budgetsApi } from '@/lib/budgets';
+import { figuresUnknown, unknownPairs } from '@/components/budgets/utils/line-completeness';
+import { useBudgetPartialReason } from '@/hooks/useBudgetPartialReason';
 import { countElapsedPeriods } from '@/lib/chart-buckets';
 import { sumMoney } from '@/lib/format';
 import { getNextScheduled } from '@/lib/scheduled-utils';
 import { UnknownAmount } from '@/components/ui/UnknownAmount';
 import { buildDescendantIdSet, rollupToDirectChildren } from '@/lib/categoryUtils';
+import { clamp } from '@/lib/clamp';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { createLogger } from '@/lib/logger';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import { CategoryGlyph } from '@/components/categories/CategoryGlyph';
 import {
   WidgetFilterParams,
@@ -75,7 +85,21 @@ export function CategoryInfoWidget({
   onPayeeClick,
 }: CategoryInfoWidgetProps) {
   const t = useTranslations('transactions');
+  const type = categoryTypeOf(category);
+  const typeBadge =
+    type === 'income'
+      ? t('categoryWidget.income')
+      : type === 'transfer'
+        ? t('categoryWidget.transfer')
+        : t('categoryWidget.expense');
+  const headlineLabel =
+    type === 'income'
+      ? t('categoryWidget.totalEarned')
+      : type === 'transfer'
+        ? t('categoryWidget.totalTransferred')
+        : t('categoryWidget.totalSpent');
   const tCommon = useTranslations('common');
+  const partialReasonOf = useBudgetPartialReason();
   const router = useRouter();
   const { formatCurrency, formatPercentTrimmed } = useNumberFormat();
   const { formatDate } = useDateFormat();
@@ -211,12 +235,14 @@ export function CategoryInfoWidget({
     return elapsedMonths > 0 ? sum / elapsedMonths : null;
   }, [monthlyTotals]);
 
-  const headlineTotal = totals ? netEntityTotal(totals, category.isIncome) : null;
+  const headlineTotal = totals ? netEntityTotal(totals, isIncomeCategory(category)) : null;
   const swatchColor = category.effectiveColor ?? category.color;
   // Same inheritance the list and the detail header use: show this category's
   // own icon, or the nearest ancestor's.
   const glyphIcon = category.effectiveIcon ?? category.icon;
-  const budgetPercent = budgetStatus ? Math.min(budgetStatus.percentUsed, 100) : 0;
+  // A row with no exchange rate is left out of `spent`: the percent is unknown.
+  const budgetPartial = budgetStatus !== null && figuresUnknown(budgetStatus);
+  const budgetPercent = budgetStatus ? clamp(budgetStatus.percentUsed, 0, 100) : 0;
   const budgetBarColor = budgetStatus
     ? budgetStatus.percentUsed >= 100
       ? 'bg-red-500'
@@ -247,7 +273,7 @@ export function CategoryInfoWidget({
                 </p>
               )}
               <span className="flex-shrink-0 text-xs font-medium px-2 py-0.5 rounded-full bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
-                {category.isIncome ? t('categoryWidget.income') : t('categoryWidget.expense')}
+                {typeBadge}
               </span>
             </div>
           </div>
@@ -285,13 +311,15 @@ export function CategoryInfoWidget({
 
       <div className="mb-4">
         <p className="text-sm text-gray-500 dark:text-gray-400">
-          {category.isIncome ? t('categoryWidget.totalEarned') : t('categoryWidget.totalSpent')}
+          {headlineLabel}
         </p>
         <p
           className={`text-2xl font-bold ${
-            category.isIncome
+            isIncomeCategory(category)
               ? 'text-green-600 dark:text-green-400'
-              : 'text-red-600 dark:text-red-400'
+              : isTransferCategory(category)
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-red-600 dark:text-red-400'
           }`}
         >
           {headlineTotal !== null ? (
@@ -302,6 +330,7 @@ export function CategoryInfoWidget({
                 excludedCount: totals?.excludedTransactionCount ?? 0,
               }}
               displayCurrency={currencyStrategy.displayCurrency}
+             
             >
               {formatCurrency(headlineTotal, currencyStrategy.displayCurrency)}
             </PartialTotal>
@@ -311,28 +340,40 @@ export function CategoryInfoWidget({
         </p>
       </div>
 
-      {budgetStatus && !category.isIncome && (
+      {budgetStatus && isExpenseCategory(category) && (
         <div className="mb-4">
           <div className="flex items-baseline justify-between gap-3">
             <p className="text-sm text-gray-500 dark:text-gray-400">
               {t('categoryWidget.budgetThisMonth')}
             </p>
             <p className="text-sm text-gray-900 dark:text-gray-100">
-              {t('categoryWidget.budgetProgress', {
-                spent: formatCurrency(budgetStatus.spent, defaultCurrency),
-                budgeted: formatCurrency(budgetStatus.budgeted, defaultCurrency),
-              })}
+              {budgetPartial ? (
+                <UnknownAmount reasonText={partialReasonOf(unknownPairs(budgetStatus))} />
+              ) : (
+                t('categoryWidget.budgetProgress', {
+                  spent: formatCurrency(budgetStatus.spent, defaultCurrency),
+                  budgeted: formatCurrency(budgetStatus.budgeted, defaultCurrency),
+                })
+              )}
             </p>
           </div>
+          {!budgetPartial && (
           <div
-            className="mt-1 h-2 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden"
+            className="ui-meter mt-1 h-2 w-full rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden"
             role="progressbar"
-            aria-valuenow={Math.round(budgetStatus.percentUsed)}
+            aria-label={t('categoryWidget.budgetThisMonth')}
+            aria-valuenow={Math.round(budgetPercent)}
+            aria-valuetext={budgetStatus.percentUsed === budgetPercent ? undefined : formatPercentTrimmed(budgetStatus.percentUsed)}
             aria-valuemin={0}
             aria-valuemax={100}
           >
-            <div className={`h-full ${budgetBarColor}`} style={{ width: `${budgetPercent}%` }} />
+            <div
+              className={`ui-meter-fill h-full ${budgetBarColor}`}
+              data-level={budgetStatus.percentUsed >= 100 ? 'over' : budgetStatus.percentUsed >= 80 ? 'warn' : 'ok'}
+              style={{ width: `${budgetPercent}%` }}
+            />
           </div>
+          )}
         </div>
       )}
 
@@ -356,6 +397,7 @@ export function CategoryInfoWidget({
                   excludedCount: totals?.excludedTransactionCount ?? 0,
                 }}
                 displayCurrency={currencyStrategy.displayCurrency}
+               
               >
                 {formatCurrency(averageAmount, currencyStrategy.displayCurrency)}
               </PartialTotal>
@@ -373,6 +415,9 @@ export function CategoryInfoWidget({
           </div>
         )}
       </dl>
+      {/* One count covers every figure above (it does not say whether the
+          estimate is in income or expenses), so it is a note, not a mark. */}
+      <ProvisionalDataNotice count={totals?.provisionalCount} className="-mt-2 mb-4" />
 
       {!isLoading && transactionCount === 0 && (
         <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">

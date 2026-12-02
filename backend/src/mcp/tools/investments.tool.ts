@@ -130,11 +130,9 @@ export class McpInvestmentsTools {
         title: "Portfolio summary",
         annotations: READ_ONLY,
         description:
-          "Portfolio overview: holdings, cost basis, gains and allocation, " +
-          "with a per-account breakdown in holdingsByAccount (use it for one " +
-          "account's holdings too). Check valuationComplete before quoting a " +
-          "total: false means a price or rate was missing and the figure is a " +
-          "subtotal. includeLookThrough adds country and asset-class exposure.",
+          "Holdings, gains, allocation, holdingsByAccount per account. " +
+          "A total* is null if unknown; its partial sum is known*Subtotal. " +
+          "includeLookThrough adds country/asset-class exposure.",
         inputSchema: z.object({
           accountNames: z
             .array(z.string().max(100))
@@ -180,8 +178,8 @@ export class McpInvestmentsTools {
         title: "List investment transactions",
         annotations: READ_ONLY,
         description:
-          "Brokerage trades, income, splits, transfers and share adjustments " +
-          "by account, symbol, action and date, optionally grouped. A VOID " +
+          "Trades, income, splits, transfers and share adjustments " +
+          "by account, symbol, action and date. A VOID " +
           "row is listed but in no total. incomeByCurrency includes " +
           "reinvested income.",
         inputSchema: z.object({
@@ -191,7 +189,7 @@ export class McpInvestmentsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe("Account names."),
+            .describe("Account names or IDs (open or closed)."),
           symbols: z
             .array(z.string().min(1).max(20))
             .max(50)
@@ -219,6 +217,7 @@ export class McpInvestmentsTools {
           const accountFilter = await this.accountsService.resolveAccountFilter(
             user.userId,
             args.accountNames,
+            "historical",
           );
           if (accountFilter.error) return toolError(accountFilter.error);
           const accountIds = accountFilter.accountIds;
@@ -263,9 +262,7 @@ export class McpInvestmentsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe(
-              "Optional investment account names (resolved internally).",
-            ),
+            .describe("Account names or IDs (open or closed)."),
           symbols: z
             .array(z.string().min(1).max(20))
             .max(50)
@@ -288,6 +285,7 @@ export class McpInvestmentsTools {
           const accountFilter = await this.accountsService.resolveAccountFilter(
             user.userId,
             args.accountNames,
+            "historical",
           );
           if (accountFilter.error) return toolError(accountFilter.error);
           const accountIds = accountFilter.accountIds;
@@ -569,11 +567,13 @@ export class McpInvestmentsTools {
               price: numberArg(z.number().min(0).max(999999999999))
                 .optional()
                 .describe(
-                  "Price per share, or the total cash for an income row with no quantity.",
+                  "Price per share; with no quantity, a distribution's gross before fees and taxes.",
                 ),
               commission: numberArg(z.number().min(0).max(999999999999))
                 .optional()
-                .describe("Commission or fee. Defaults to 0."),
+                .describe(
+                  "Commission or fee, default 0. Taken off a distribution's deposit.",
+                ),
               accruedInterest: numberArg(z.number().min(0).max(999999999999))
                 .optional()
                 .describe(

@@ -84,7 +84,7 @@
     "labelBudgeted": "Orçamentado",
     "labelSpent": "Gasto",
     "labelRemaining": "Restante",
-    "percentUsed": "{{ percent }}% utilizado",
+    "percentUsed": "{{ percent }} utilizado",
     "topCategories": "Principais categorias",
     "button": "Ver painel de orçamento"
   },
@@ -302,6 +302,9 @@
       "flexMessage": "O grupo flexível “{{ group }}” utilizou {{ spent }} do orçamento combinado de {{ budgeted }} ({{ percent }}%).",
       "incomeTitle": "Renda abaixo do esperado",
       "incomeMessage": "Sua renda real ({{ actual }}) corresponde a {{ ratio }}% da renda esperada ({{ expected }}) neste ponto do período.",
+      "netActivityTitle": "Atividade do orçamento",
+      "netSpendingMessage": "Despesa líquida: {{ spent }}. Orçamento: {{ budgeted }}.",
+      "netIncomeMessage": "Receita líquida: {{ actual }}. Receita prevista até hoje: {{ expected }}.",
       "milestoneTitle": "Orçamento dentro do planejado",
       "milestoneMessage": "Já passou {{ progress }}% do período e você utilizou apenas {{ percent }}% do orçamento total. Continue assim!",
       "seasonalTitle": "Aumento sazonal esperado em {{ category }}",
@@ -399,6 +402,8 @@
     "security": {
       "oauthTitle": "Novo aplicativo conectado: {{ clientName }}",
       "oauthMessage": "O aplicativo {{ clientName }} acabou de receber acesso à sua conta do Monize. Se não foi você, altere sua senha agora: isso revoga o acesso de todos os aplicativos conectados.",
+      "oauthConnectedTitle": "Novo aplicativo conectado à sua conta do Monize",
+      "oauthConnectedMessage": "Um aplicativo que se chama {{ clientName }} recebeu acesso, e as autorizações dele são enviadas para {{ destination }}. Se não foi você, revogue-o em Configurações, em “Aplicativos conectados”.",
       "relayTitle": "Uma nova conexão respondeu ao seu chat de IA",
       "relayMessage": "Uma conexão que nunca tinha respondido ao seu chat de IA do Monize acabou de buscar um prompt. Se você não conectou este assistente, altere sua senha."
     },

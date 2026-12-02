@@ -1,41 +1,30 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
+import { allWithConcurrency } from "../../common/concurrency.util";
 import { withScopedDb } from "../../common/db/scoped-db";
-import {
-  formatMonthKey,
-  getMonthEndYMD,
-  todayInTimezoneOrUtc,
-} from "../../common/date-utils";
-import { getEffectiveTimezoneOfUser } from "../../common/users-by-timezone.util";
 import { BuiltInReportsService } from "../../built-in-reports/built-in-reports.service";
 import { warrantyStatusBounds } from "../../warranties/warranty-status.util";
+import { triviaWindow } from "./trivia-windows";
+import {
+  readWindowedReports,
+  type TriviaPicks,
+  type TriviaWindowedReads,
+} from "./trivia-windowed-reads";
 import type {
   TriviaLedgerInput,
   TriviaRecordCounts,
   TriviaWarranties,
 } from "./trivia-ledger-facts";
 
-/** The window the spending and income facts describe, in whole months. */
-export const TRIVIA_WINDOW_MONTHS = 12;
-
 /**
- * The last `TRIVIA_WINDOW_MONTHS` whole months before `today`'s, so the
- * figures never move with the day of the month a reader happens to look.
+ * Report reads one build runs at once. With the daily job's user concurrency
+ * this keeps a tick well inside the default pool of ten connections.
  */
-export function triviaWindow(today: string): {
-  startDate: string;
-  endDate: string;
-} {
-  const [year, month] = today.split("-").map(Number);
-  // `month - 1` is the last whole month; Date arithmetic would bring a zone.
-  const endIndex = year * 12 + (month - 1) - 1;
-  const startIndex = endIndex - (TRIVIA_WINDOW_MONTHS - 1);
-  const yearOf = (index: number) => Math.floor(index / 12);
-  const monthOf = (index: number) => (index % 12) + 1;
-  return {
-    startDate: `${formatMonthKey(yearOf(startIndex), monthOf(startIndex))}-01`,
-    endDate: getMonthEndYMD(yearOf(endIndex), monthOf(endIndex)),
-  };
+export const TRIVIA_READ_CONCURRENCY = 2;
+
+/** The ledger's twelve-month reads, and the other windows the picks asked for. */
+export interface TriviaLedgerLoad extends TriviaLedgerInput {
+  windowed: TriviaWindowedReads;
 }
 
 /**
@@ -53,14 +42,18 @@ export class TriviaLedgerLoader {
     private readonly reports: BuiltInReportsService,
   ) {}
 
-  async load(userId: string, currency: string): Promise<TriviaLedgerInput> {
-    const timezone = await withScopedDb(this.dataSource, (m) =>
-      getEffectiveTimezoneOfUser(m, userId),
-    );
-    const today = todayInTimezoneOrUtc(timezone);
+  async load(
+    userId: string,
+    currency: string,
+    today: string,
+    picks: TriviaPicks,
+  ): Promise<TriviaLedgerLoad> {
     const { startDate, endDate } = triviaWindow(today);
 
-    // Independent reads, each already isolated by `attempt`.
+    // Independent reads, each already isolated by `attempt`. Each opens its
+    // own transaction, so at most TRIVIA_READ_CONCURRENCY connections are held
+    // at once: the daily job builds several users side by side and a page
+    // load shares the pool with the rest of the dashboard.
     const [
       spendingByCategory,
       spendingByPayee,
@@ -68,24 +61,37 @@ export class TriviaLedgerLoader {
       incomeBySource,
       records,
       warranties,
-    ] = await Promise.all([
-      this.attempt(userId, "spending", () =>
-        this.reports.getSpendingByCategory(userId, startDate, endDate),
-      ),
-      this.attempt(userId, "payees", () =>
-        this.reports.getSpendingByPayee(userId, startDate, endDate),
-      ),
-      this.attempt(userId, "cash flow", () =>
-        this.reports.getIncomeVsExpenses(userId, startDate, endDate),
-      ),
-      this.attempt(userId, "income", () =>
-        this.reports.getIncomeBySource(userId, startDate, endDate),
-      ),
-      this.attempt(userId, "records", () => this.countRecords(userId)),
-      this.attempt(userId, "warranties", () =>
-        this.readWarranties(userId, today),
-      ),
-    ]);
+    ] = await allWithConcurrency(TRIVIA_READ_CONCURRENCY, [
+      () =>
+        this.attempt(userId, "spending", () =>
+          this.reports.getSpendingByCategory(userId, startDate, endDate),
+        ),
+      () =>
+        this.attempt(userId, "payees", () =>
+          this.reports.getSpendingByPayee(userId, startDate, endDate),
+        ),
+      () =>
+        this.attempt(userId, "cash flow", () =>
+          this.reports.getIncomeVsExpenses(userId, startDate, endDate),
+        ),
+      () =>
+        this.attempt(userId, "income", () =>
+          this.reports.getIncomeBySource(userId, startDate, endDate),
+        ),
+      () => this.attempt(userId, "records", () => this.countRecords(userId)),
+      () =>
+        this.attempt(userId, "warranties", () =>
+          this.readWarranties(userId, today),
+        ),
+    ] as const);
+    const windowed = await readWindowedReports(
+      this.reports,
+      (source, read) => this.attempt(userId, source, read),
+      userId,
+      today,
+      picks,
+      TRIVIA_READ_CONCURRENCY,
+    );
 
     return {
       currency,
@@ -95,6 +101,7 @@ export class TriviaLedgerLoader {
       incomeBySource,
       records,
       warranties,
+      windowed,
     };
   }
 

@@ -60,6 +60,8 @@ export interface TransactionSplit {
     quantity: number | null;
     price: number | null;
     commission: number;
+    /** What the line's cash came to, in the security's currency, unsigned. */
+    totalAmount?: number | null;
     exchangeRate: number;
   } | null;
   createdAt: string;
@@ -101,12 +103,32 @@ export interface Transaction {
   isTransfer: boolean;
   linkedTransactionId: string | null;
   linkedTransaction?: Transaction | null;
+  /**
+   * The amount is Monize's estimate for this leg of a cross-currency
+   * transfer: the importer wrote it from the other account's file at the
+   * historical rate, and it stays an estimate until this account's own file
+   * is imported, the reader confirms it (`transactionsApi.confirmAmount`) or a
+   * transfer edit states another amount. Read it through
+   * `isProvisionalAmount`; absent means no information, drawn as confirmed.
+   * Never sent on a create or update body.
+   */
+  amountIsProvisional?: boolean;
   /** ID of the linked investment transaction (if this is a cash transaction for an investment) */
   linkedInvestmentTransactionId?: string | null;
   /** Number of file attachments on this transaction (populated by the list endpoint). */
   attachmentCount?: number;
   /** Number of unarchived warranties linked to this transaction (populated by the list endpoint). */
   warrantyCount?: number;
+  /** The reader's reporting currency `reportingRate` converts into (populated by the list endpoint). */
+  reportingCurrencyCode?: string;
+  /** Amount of the visible split lines when opened from an Income vs Expenses bar. */
+  reportAmount?: number;
+  /**
+   * The factor taking `amount` into `reportingCurrencyCode`: the row's own
+   * settled rate, a transfer's posted amounts, else the market rate on its own
+   * date. Null when no rate reaches it -- unknown, never 1.
+   */
+  reportingRate?: number | null;
   /**
    * The key an API client created this row with (unique per account), or null.
    * Not shown in the app; it exists so a client can retry a create safely.
@@ -189,16 +211,26 @@ export interface SummaryInReportingCurrency {
   netCashFlow: number | null;
   knownIncome: number;
   knownExpenses: number;
+  /** Known income less known expenses, rounded once; present on a partial summary too. */
+  knownNet: number;
   includedTransactionCount: number;
   excludedTransactionCount: number;
   missingCurrencies: string[];
+  /**
+   * Provisional transfer amounts (an imported estimate) inside the known
+   * figures above: only the currencies that converted. Absent is no information.
+   */
+  provisionalCount?: number;
 }
 
 export interface TransactionSummary {
-  totalIncome: number;
-  totalExpenses: number;
-  netCashFlow: number;
+  /** `null` when the period holds more than one currency: read `converted`. */
+  totalIncome: number | null;
+  totalExpenses: number | null;
+  netCashFlow: number | null;
   transactionCount: number;
+  /** Provisional transfer amounts (an imported estimate), counted over the `byCurrency` buckets: they hold it even when the top-level totals are null. */
+  provisionalCount?: number;
   firstTransactionDate?: string | null;
   lastTransactionDate?: string | null;
   byCurrency?: Record<string, CurrencySummary>;
@@ -208,6 +240,12 @@ export interface TransactionSummary {
 export interface GroupedTotal {
   id: string | null;
   name: string | null;
+  /**
+   * The group's category type when grouped by category; `transfer` holds
+   * transfer legs, a named flow, never spending or income. Absent or null for
+   * the uncategorized group, a payee group or an older server.
+   */
+  categoryType?: 'income' | 'expense' | 'transfer' | null;
   currencyCode: string;
   total: number;
   count: number;
@@ -215,6 +253,11 @@ export interface GroupedTotal {
   convertedCurrency?: string;
   /** `total` converted by the server at each row's own rate or date; null without one. */
   convertedTotal?: number | null;
+  /**
+   * Provisional transfer amounts (an imported estimate) inside `total`.
+   * Absent is no information and draws no mark.
+   */
+  provisionalCount?: number;
 }
 
 export interface RecurringChargeInfo {
@@ -259,6 +302,44 @@ export interface FxFeeMonthlyTotal {
    * or date (issue #2106); null without an admissible rate.
    */
   convertedFeeTotal?: number | null;
+}
+
+/** The fee chart's column width. */
+export type FxFeeGranularity = 'month' | 'quarter' | 'year';
+
+/** One column of the fee chart, its fees read once by the server. */
+export interface FxFeeBucket {
+  /** `YYYY-MM`, `YYYY-Qn` or `YYYY`. */
+  key: string;
+  /** First day of the period, `YYYY-MM-DD`. */
+  periodStart: string;
+  /** The period's fees read once; null while a fee of it was left out. */
+  total: number | null;
+  /** The fees of the period that converted. */
+  knownTotal: number;
+  count: number;
+}
+
+/**
+ * The Foreign Currency Fees report's figures over the accounts and paid
+ * currencies chosen (`GET /transactions/fx-fee-totals`): each column, the grand
+ * total and each period average, read once from the fees' aggregates, never
+ * summed here (issue #2413).
+ */
+export interface FxFeeTotals {
+  /** The accounts' shared currency, else the reporting currency. */
+  currency: string;
+  /** Every fee read once; null while a fee was left out for want of a rate. */
+  total: number | null;
+  /** The fees that converted. */
+  knownTotal: number;
+  count: number;
+  byGranularity: Record<
+    FxFeeGranularity,
+    { buckets: FxFeeBucket[]; periodAverage: number | null; knownPeriodAverage: number }
+  >;
+  missingCurrencies: string[];
+  excludedCount: number;
 }
 
 export interface TransactionFilters {
@@ -383,10 +464,11 @@ export interface CreateTransferData {
   fromCurrencyCode: string;
   toCurrencyCode?: string;
   exchangeRate?: number;
-  description?: string;
-  referenceNumber?: string;
+  /** null: no description (the transfer form sends a cleared field as null). */
+  description?: string | null;
+  referenceNumber?: string | null;
   status?: TransactionStatus;
-  /** Optional category; surfaces the transfer in the monthly category breakdown without counting as income/expense. null clears it. */
+  /** Optional category of any type, set on both legs; a Transfer category lists the transfer in the monthly category breakdown without counting as income/expense. null clears it. */
   categoryId?: string | null;
   /** Destination amount for a cross-currency transfer; overrides the rate. */
   toAmount?: number;
@@ -469,6 +551,16 @@ export interface BulkUpdateFilters {
 }
 
 export interface BulkUpdateData {
+  previewDigest?: string;
+  reportCategoryScope?: {
+    reportSide: 'income' | 'expense';
+    statuses?: TransactionStatus[];
+    originalCurrencyCodes?: string[];
+    hasAttachments?: boolean;
+    tagKey?: string;
+    tagKeyOp?: 'hasValue' | 'noValue' | 'contains' | 'notContains';
+    tagKeyValue?: string;
+  };
   mode: 'ids' | 'filter';
   transactionIds?: string[];
   filters?: BulkUpdateFilters;
@@ -496,13 +588,78 @@ export interface BulkUpdateResult {
   splitLinesUpdated?: number;
 }
 
-export interface BulkDeleteData {
-  mode: 'ids' | 'filter';
-  transactionIds?: string[];
-  filters?: BulkUpdateFilters;
-  excludedIds?: string[];
+export type BulkDeleteData = Pick<BulkUpdateData,
+  'mode' | 'transactionIds' | 'filters' | 'excludedIds' | 'reportCategoryScope' | 'previewDigest'>;
+
+export interface ReportBulkPreview {
+  count: number;
+  digest: string;
+  partial: {
+    id: string;
+    account: string;
+    payee: string | null;
+    date: string;
+    amount: string;
+    currency: string;
+    lines: { id: string; amount: string; label: string | null; memo: string | null; matches: boolean }[];
+  }[];
 }
 
 export interface BulkDeleteResult {
   deleted: number;
+}
+
+export type DeletedTransactionAuthor = 'self' | 'delegate' | 'other';
+export type DeletedTransactionSource =
+  | 'app'
+  | 'api'
+  | 'mcp'
+  | 'assistant'
+  | 'import'
+  | 'bank_sync'
+  | 'system';
+
+/** One record of the deleted-transactions audit (read-only). */
+export interface DeletedTransactionRecord {
+  id: string;
+  transactionId: string;
+  accountId: string | null;
+  accountName: string | null;
+  transactionDate: string;
+  /** In the row's own currency. */
+  amount: number;
+  currencyCode: string;
+  payeeName: string | null;
+  categoryName: string | null;
+  description: string | null;
+  isTransfer: boolean;
+  /** A split parent, whose category is null. */
+  isSplit: boolean;
+  /** null is unknown, never a guess. */
+  deletedBy: DeletedTransactionAuthor | null;
+  deletedVia: DeletedTransactionSource | null;
+  deletedAt: string;
+  restoredAt: string | null;
+  superseded: boolean;
+}
+
+export interface DeletedTransactionsQuery {
+  page?: number;
+  limit?: number;
+  accountId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
+  includeSuperseded?: boolean;
+}
+
+export interface PaginatedDeletedTransactions {
+  data: DeletedTransactionRecord[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+    hasMore: boolean;
+  };
 }

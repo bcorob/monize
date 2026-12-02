@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@/test/render';
+import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
 import { MonthlyCategoryBreakdownReport } from './MonthlyCategoryBreakdownReport';
 
 const mockPush = vi.fn();
@@ -34,9 +34,9 @@ vi.mock('@/hooks/useDateFormat', () => ({
 
 let mockIsValid = true;
 const mockResolvedRange = { start: '2025-01-01', end: '2025-06-30' };
-vi.mock('@/hooks/useDateRange', () => {
+vi.mock('@/hooks/useReportPeriod', () => {
   return {
-    useDateRange: () => ({
+    useReportPeriod: () => ({
       dateRange: '6m',
       setDateRange: vi.fn(),
       startDate: '',
@@ -44,6 +44,7 @@ vi.mock('@/hooks/useDateRange', () => {
       endDate: '',
       setEndDate: vi.fn(),
       resolvedRange: mockResolvedRange,
+      offset: 0,
       get isValid() {
         return mockIsValid;
       },
@@ -64,12 +65,19 @@ vi.mock('@/components/reports/ReportError', () => ({
 }));
 
 const mockGetMonthlyCategoryBreakdown = vi.fn();
-vi.mock('@/lib/built-in-reports', () => ({
-  builtInReportsApi: {
-    getMonthlyCategoryBreakdown: (...args: unknown[]) =>
-      mockGetMonthlyCategoryBreakdown(...args),
-  },
-}));
+// The fixtures write monthly cells; `serveBreakdown` answers them as the
+// server does, folded to the period asked for and with its totals.
+vi.mock('@/lib/built-in-reports', async () => {
+  const { serveBreakdown } = await import('@/test/monthly-breakdown-fixture');
+  return {
+    builtInReportsApi: {
+      getMonthlyCategoryBreakdown: (...args: unknown[]) =>
+        Promise.resolve(mockGetMonthlyCategoryBreakdown(...args)).then((fixture) =>
+          serveBreakdown(fixture, args[0] as never),
+        ),
+    },
+  };
+});
 
 // The account filter and the tag controls read these on mount; the report is
 // the unchanged one while no key is chosen.
@@ -149,6 +157,7 @@ describe('MonthlyCategoryBreakdownReport', () => {
     expect(mockGetMonthlyCategoryBreakdown).toHaveBeenCalledWith({
       startDate: '2025-03-01',
       endDate: '2025-06-30',
+      period: 'month',
     });
   });
 
@@ -379,6 +388,47 @@ describe('MonthlyCategoryBreakdownReport', () => {
     });
   });
 
+  it('opens the register for an active zero month and leaves an empty month without a link', async () => {
+    mockGetMonthlyCategoryBreakdown.mockResolvedValue({
+      ...sampleResponse,
+      data: [{ ...sampleResponse.data[0], valuesByMonth: { '2025-01': 10, '2025-02': 0 },
+        depositTotal: 11.25, withdrawalTotal: 21.25 }],
+    });
+    await act(async () => { render(<MonthlyCategoryBreakdownReport />); });
+    const row = screen.getByText('Groceries').closest('tr')!;
+    const zero = within(row).getByRole('button', { name: '$0.00' });
+    expect(row.cells[3].textContent).toBe('—');
+    expect(row.cells[3].querySelector('button')).toBeNull();
+    fireEvent.click(zero);
+    const query = new URL(mockPush.mock.lastCall![0], 'https://example.test').searchParams;
+    expect(query.get('categoryIds')).toBe('cat-groceries');
+    expect(query.get('startDate')).toBe('2025-02-01');
+    expect(query.get('endDate')).toBe('2025-02-28');
+  });
+
+  it.each([
+    { missingCurrencies: ['JPY'], excludedCount: 1, total: 0.01 },
+    { missingCurrencies: [], excludedCount: 0, total: 0.03 },
+  ])('preserves FX completeness beside the CSV figures for $total', async ({ missingCurrencies, excludedCount, total }) => {
+    mockGetMonthlyCategoryBreakdown.mockResolvedValue({
+      ...sampleResponse, missingCurrencies, excludedCount,
+      data: [{ ...sampleResponse.data[0], valuesByMonth: { '2025-01': total },
+        depositTotal: 0, withdrawalTotal: total }],
+    });
+    await act(async () => { render(<MonthlyCategoryBreakdownReport />); });
+    fireEvent.click(screen.getByText('Export CSV'));
+    const rows = mockExportToCsv.mock.calls[0][2] as (string | number)[][];
+    expect(rows.find(row => row[1] === 'Total expenses')?.at(-2)).toBe(-total);
+    const note = screen.queryByTestId('partial-data-notice');
+    if (excludedCount) {
+      expect(note).toHaveTextContent('JPY');
+      expect(rows.at(-1)).toEqual([note!.textContent]);
+    } else {
+      expect(note).toBeNull();
+      expect(rows.at(-1)?.[1]).toBe('Balance');
+    }
+  });
+
   it('exports the breakdown as a CSV when the export button is clicked', async () => {
     mockGetMonthlyCategoryBreakdown.mockResolvedValue(sampleResponse);
     render(<MonthlyCategoryBreakdownReport />);
@@ -409,6 +459,66 @@ describe('MonthlyCategoryBreakdownReport', () => {
     expect(rows.some((r: unknown[]) => r[1] === 'Total expenses')).toBe(true);
     expect(rows.some((r: unknown[]) => r[1] === 'Total income')).toBe(true);
     expect(rows.some((r: unknown[]) => r[1] === 'Balance')).toBe(true);
+  });
+
+  // Three months of 0.005 groceries read 0.01 each: the page added them into
+  // a row total, a section subtotal and the expense group's total of 0.03,
+  // and a balance of 0.03, where the months come to 0.015, read 0.02. Every
+  // total is now the server's (issue #2413).
+  it("prints the server's totals and averages, never the cells added up", async () => {
+    const line = (values: Record<string, number>, total: number, average: number) => ({
+      valuesByMonth: values,
+      total,
+      average,
+    });
+    const cells = { '2025-01': 0.01, '2025-02': 0.01, '2025-03': 0.01 };
+    mockGetMonthlyCategoryBreakdown.mockResolvedValue({
+      period: 'month',
+      currency: 'USD',
+      months: ['2025-01', '2025-02', '2025-03'],
+      data: [
+        {
+          categoryId: 'cat-groceries',
+          categoryName: 'Groceries',
+          parentId: 'cat-food',
+          parentName: 'Food & Dining',
+          parentIsIncome: false,
+          isIncome: false,
+          valuesByMonth: cells,
+          depositTotal: 0,
+          withdrawalTotal: 0.02,
+          sectionKey: 'cat-food',
+          total: 0.02,
+          average: 0.01,
+        },
+      ],
+      transfers: [],
+      sections: [{ key: 'cat-food', isIncome: false, ...line(cells, 0.02, 0.01) }],
+      summary: {
+        income: line({ '2025-01': 0, '2025-02': 0, '2025-03': 0 }, 0, 0),
+        expenses: line(cells, 0.02, 0.01),
+        balance: line({ '2025-01': -0.01, '2025-02': -0.01, '2025-03': -0.01 }, -0.02, -0.01),
+        transfers: line({ '2025-01': 0, '2025-02': 0, '2025-03': 0 }, 0, 0),
+        overall: line({ '2025-01': -0.01, '2025-02': -0.01, '2025-03': -0.01 }, -0.02, -0.01),
+      },
+      missingCurrencies: [],
+      excludedCount: 0,
+    });
+    render(<MonthlyCategoryBreakdownReport />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Groceries')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Groceries').closest('tr')).toHaveTextContent('- $0.02');
+    expect(document.body).not.toHaveTextContent('$0.03');
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('Export CSV'));
+    });
+    const rows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+    expect(rows.find((r) => r[1] === 'Groceries')).toEqual(['Food & Dining', 'Groceries', -0.01, -0.01, -0.01, -0.02, -0.01]);
+    expect(rows.find((r) => r[1] === 'Total expenses')).toEqual(['', 'Total expenses', -0.01, -0.01, -0.01, -0.02, -0.01]);
+    expect(rows.find((r) => r[1] === 'Balance')).toEqual(['', 'Balance', -0.01, -0.01, -0.01, -0.02, -0.01]);
   });
 
   it('applies deviation highlighting when a category has 3+ non-zero months', async () => {
@@ -624,6 +734,104 @@ describe('MonthlyCategoryBreakdownReport', () => {
     expect(screen.getAllByText('+ $1300.00').length).toBeGreaterThan(0);
   });
 
+  // docs/specs/transfer-categories.md section 7: Transfer categories with
+  // their tree first, then every other leg by account, under one group total.
+  describe('Transfer categories in the Transfers group', () => {
+    const category = (
+      id: string,
+      name: string,
+      direction: 'from' | 'to',
+      value: number,
+      extra: Record<string, unknown> = {},
+    ) => ({
+      kind: 'category' as const,
+      accountId: null,
+      accountName: null,
+      categoryId: id,
+      categoryName: name,
+      parentId: 'cat-transfers',
+      parentName: 'Transfers',
+      isSubtotal: false,
+      direction,
+      valuesByMonth: { '2025-01': value },
+      ...extra,
+    });
+    const rollUp = (direction: 'from' | 'to', value: number) =>
+      category('cat-transfers', 'Transfers', direction, value, {
+        parentId: null,
+        parentName: null,
+        isSubtotal: true,
+      });
+    const response = {
+      ...transfersResponse,
+      transfers: [
+        category('cat-savings', 'Savings contributions', 'from', 700),
+        category('cat-savings', 'Savings contributions', 'to', -700),
+        rollUp('from', 700),
+        rollUp('to', -700),
+        { ...transfersResponse.transfers[0], kind: 'account' as const },
+      ],
+    };
+
+    it('lists the category rows before the account rows, the roll-up outside the total', async () => {
+      mockGetMonthlyCategoryBreakdown.mockResolvedValue(response);
+      render(<MonthlyCategoryBreakdownReport />);
+      await waitFor(() => {
+        expect(screen.getByText('Savings contributions, outgoing')).toBeInTheDocument();
+      });
+      const names = screen
+        .getAllByRole('button')
+        .map((b) => b.textContent)
+        .filter((text) => /outgoing|incoming|From Chequing/.test(text ?? ''));
+      expect(names).toEqual([
+        'Transfers, outgoing',
+        'Savings contributions, outgoing',
+        'Transfers, incoming',
+        'Savings contributions, incoming',
+        'From Chequing',
+      ]);
+      // 700 - 700 + 500: the roll-ups are not added again.
+      expect(screen.getAllByText('+ $500.00').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('+ $1500.00').length).toBeGreaterThan(0);
+    });
+
+    it('exports the category rows without the roll-ups, so they add up to Total transfers', async () => {
+      mockGetMonthlyCategoryBreakdown.mockResolvedValue(response);
+      render(<MonthlyCategoryBreakdownReport />);
+      await waitFor(() => {
+        expect(screen.getByText('Savings contributions, outgoing')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Export CSV'));
+      });
+      const rows = mockExportToCsv.mock.calls[0][2] as unknown[][];
+      const names = rows.filter((r) => r[0] === 'Transfers').map((r) => r[1]);
+      expect(names).toEqual([
+        'Savings contributions, outgoing',
+        'Savings contributions, incoming',
+        'From Chequing',
+      ]);
+    });
+
+    it("drills a category row into its Transfer category, a roll-up into its tree's", async () => {
+      mockGetMonthlyCategoryBreakdown.mockResolvedValue(response);
+      render(<MonthlyCategoryBreakdownReport />);
+      await waitFor(() => {
+        expect(screen.getByText('Savings contributions, outgoing')).toBeInTheDocument();
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByText('Savings contributions, outgoing'));
+      });
+      expect(mockPush.mock.calls[0][0]).toContain('categoryIds=cat-savings&');
+      await act(async () => {
+        fireEvent.click(screen.getByText('Transfers, outgoing'));
+      });
+      expect(mockPush.mock.calls[1][0]).toContain(
+        `categoryIds=${encodeURIComponent('cat-savings,cat-transfers')}`,
+      );
+    });
+  });
+
   it('excludes the in-progress current month unless opted in', async () => {
     const now = new Date();
     const currentMonth = `${now.getFullYear()}-${String(
@@ -633,6 +841,11 @@ describe('MonthlyCategoryBreakdownReport', () => {
     const prevMonth = `${prev.getFullYear()}-${String(
       prev.getMonth() + 1,
     ).padStart(2, '0')}`;
+    const prevMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+    // The window runs into the month in progress, which the request leaves
+    // out by ending on the last day of the month before (issue #2413).
+    mockResolvedRange.start = `${prevMonth}-01`;
+    mockResolvedRange.end = `${currentMonth}-01`;
 
     mockGetMonthlyCategoryBreakdown.mockResolvedValue({
       currency: 'USD',
@@ -661,6 +874,11 @@ describe('MonthlyCategoryBreakdownReport', () => {
     // By default the current (in-progress) month column is hidden, so its
     // value (500) does not appear anywhere.
     expect(screen.queryAllByText('+ $500.00').length).toBe(0);
+    expect(mockGetMonthlyCategoryBreakdown).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        endDate: `${prevMonth}-${String(prevMonthEnd.getDate()).padStart(2, '0')}`,
+      }),
+    );
 
     // Opting in brings the current month back.
     await act(async () => {
@@ -1015,6 +1233,21 @@ describe('MonthlyCategoryBreakdownReport', () => {
     render(<MonthlyCategoryBreakdownReport />);
     await screen.findByText('Groceries');
     expect(screen.queryByTestId('partial-data-notice')).not.toBeInTheDocument();
+  });
+
+  it('notes the estimated amounts the transfer rows include', async () => {
+    mockGetMonthlyCategoryBreakdown.mockResolvedValue({ ...sampleResponse, provisionalCount: 1 });
+    render(<MonthlyCategoryBreakdownReport />);
+    expect(await screen.findByTestId('provisional-data-notice')).toHaveTextContent(
+      '1 amount in these figures is an estimate',
+    );
+  });
+
+  it('notes no estimate at a count of 0 or without one', async () => {
+    mockGetMonthlyCategoryBreakdown.mockResolvedValue({ ...sampleResponse, provisionalCount: 0 });
+    render(<MonthlyCategoryBreakdownReport />);
+    await screen.findByText('Groceries');
+    expect(screen.queryByTestId('provisional-data-notice')).not.toBeInTheDocument();
   });
 });
 

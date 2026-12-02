@@ -31,7 +31,7 @@ A currency that is in use, and your home currency, cannot be deactivated or dele
 
 ### Currency Details
 
-Click a currency's row, or **Details** in its actions, to open its details page. **Back to Currencies** above the title returns to the list, and the arrow beside the title jumps straight to another currency.
+Click a currency's row, or **Details** in its actions, to open its details page. **Back to Currencies** above the title returns to the list, and the arrow beside the title jumps straight to another active currency (inactive currencies are not listed). On a phone or tablet, once you scroll the title away, the header bar reads **Currencies – *currency*** with a chevron that opens the same menu.
 
 ![The details page of a currency, with its totals, its exchange rate chart and its rate history](images/currency-detail.png)
 
@@ -55,7 +55,7 @@ The period you pick on the chart applies to the cards and the table below it as 
 | **Rates in Period** | How many rates the period holds, stored and from your transactions, and the first and last date among them |
 | **Average Spread** | How far the rates your transactions settled at were from the stored rate for the same date, on average, whether yours was higher or lower. A transaction with no stored rate within 45 days before its date cannot be compared; the card says how many there are, names the missing pair and the oldest date it is missing on, and **Fill gaps in rate history** fetches what the rate provider holds for them |
 
-The **Rate History** table lists every rate in the period, a page at a time, with its **Date**, the rate both ways round, and its **Source**: Yahoo Finance, Frankfurter (ECB), Frankfurter (central banks), Money import, or **Transaction** for a rate one of your transactions settled at, with what the transaction was. Click a column heading to sort by it, use **All** / **Yahoo** / **Frankfurter** / **Transactions** above the table to show one source, and click **Export CSV** to download every row the filter shows.
+The **Rate History** table lists every rate in the period, a page at a time, with its **Date**, the rate both ways round, and its **Source**: Yahoo Finance, Frankfurter (ECB), Frankfurter (central banks), Money import, KMyMoney import, or **Transaction** for a rate one of your transactions settled at, with what the transaction was. Click a column heading to sort by it, use **All** / **Yahoo** / **Frankfurter** / **Transactions** above the table to show one source, and click **Export CSV** to download every row the filter shows.
 
 Your home currency has no exchange rate of its own, so its page shows the transaction count and total only.
 
@@ -180,7 +180,7 @@ The register can show such transactions in the account's currency or the origina
 
 ### Foreign Transaction Fees
 
-Many credit cards add a fee to purchases in a foreign currency. Set the account's **Foreign Currency Conversion Fee (optional)** in the account's settings, and Monize includes the fee in the converted total of each foreign purchase ("Includes a 2.5% foreign transaction fee"). The account's page then shows a **Foreign Currency Transaction Fees** section, and the **Foreign Currency Transaction Fees** report totals the fees across your accounts over time. See [Accounts](accounts.md) for the account settings.
+Many credit cards add a fee to purchases in a foreign currency. Set the account's **Foreign Currency Conversion Fee (optional)** in the account's settings, and Monize includes the fee in the converted total of each foreign purchase ("Includes a 2.5% foreign transaction fee"). The account's page then shows a **Foreign Currency Transaction Fees** section, and the **Foreign Currency Transaction Fees** report totals the fees across your accounts over time. When the accounts you choose use different currencies, the report shows the fees in your default currency, each one converted at its own transaction's rate. If a currency has no rate, its fees are left out and the total is marked as partial. See [Accounts](accounts.md) for the account settings.
 
 ![The Foreign Currency Transaction Fees report](images/report-foreign-currency-fees.png)
 
@@ -201,13 +201,14 @@ When you transfer money between accounts that use different currencies, Monize h
 
 Cross-currency transfers imported from QIF files require special handling because the QIF format does not record exchange rate information:
 
-1. The first side of the transfer is imported as a pending transaction
-2. When the other account's file is imported, the system matches the pending transfer
-3. You may need to manually adjust the destination amount to match the actual exchange rate used
+1. The first side of the transfer is imported normally. The other account's side is created for you with an **estimated amount**: the amount converted at the historical exchange rate for the transfer's date. If no rate is available for that pair and date, the row is not imported and the import result names the pair and the date
+2. The estimated side shows an **Estimated amount** badge, and hovering over it explains the estimate. Search transactions for `is:provisional` to list every such row
+3. When the other account's file is imported, Monize matches the transfer, replaces the estimate with the amount that file states, and the badge goes
+4. If you already know the amount that actually arrived, or the estimate is right, choose **Confirm amount** on the row to keep it as it is. The action can be undone from the action history. Editing the transfer and entering a different amount for that side confirms it as well
 
-This is noted in the transaction with a memo: *"PENDING IMPORT: Amount may need adjustment..."*
+The estimate counts in your balances, net worth and reports, which mark each figure that includes one ("includes estimated amounts") rather than leaving it out. A closed account whose balance is zero adds nothing to your net worth, so its estimates do not mark your current net worth; the months it still held money in are still marked. Editing the memo or any other field never changes whether an amount is an estimate.
 
-Importing a Microsoft Money `.mny` file brings across Money's own exchange rate history as well (shown with the source "Money import").
+Importing a Microsoft Money `.mny` file brings across Money's own exchange rate history as well (shown with the source "Money import"). Importing a KMyMoney file does the same with KMyMoney's own rate history (shown with the source "KMyMoney import").
 
 ---
 

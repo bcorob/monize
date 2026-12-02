@@ -180,7 +180,8 @@
       "saved": "Preferences saved",
       "saveFailed": "Failed to save preferences",
       "themeSaveFailed": "Failed to save theme",
-      "colorThemeSaveFailed": "Failed to save colour theme"
+      "colorThemeSaveFailed": "Failed to save colour theme",
+      "uiStyleSaveFailed": "Failed to save UI style"
     },
     "browserLocale": "Use browser locale (auto-detect)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Light",
       "dark": "Dark"
     },
+    "uiStyleLabel": "UI style",
+    "uiStyleHint": "Changes typography, shapes and table styling. Works with any colour theme.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standard",
+        "description": "The familiar Monize look."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Ledger-inspired: serif headings, ruled tables, square corners."
+      },
+      "pebble": {
+        "name": "Pebble",
+        "description": "Bold type, rounded colour blocks and pill-shaped controls."
+      }
+    },
     "colorThemeLabel": "Colour theme",
     "colorThemeHint": "Previews use your current light or dark mode.",
+    "colorThemeStyleHint": "Showing the colour themes made for the {style} style.",
     "colorThemeOptions": {
       "default": "Default",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Ledger",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "High contrast",
       "colorblind": "Colour-blind safe"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Choose up to three tabs for the bar at the bottom of a phone or tablet. The add button and More are always there.",
       "slotLabel": "Tab {number}",
-      "none": "None"
+      "none": "None",
+      "addOpensLabel": "The + button opens",
+      "addOpensOptions": {
+        "quickAdd": "Quick Add",
+        "fullForm": "New Transaction form"
+      },
+      "addOpensHelp": "Applies where the + button starts a new transaction: on the Transactions page, and on a page with nothing of its own to add. Quick Add has a Full Form button for the rest."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Custom reports, tags, and import mappings",
         "actionHistory": "Action history (undo/redo)",
         "rules": "All transaction rules",
-        "institutions": "Financial institutions"
+        "institutions": "Financial institutions",
+        "deletedTransactions": "The record of deleted transactions"
       },
       "optionalHeading": "Optionally also delete:",
       "accountsOption": "Accounts",
+      "accountsOptionDetail": "Also deletes the investment reports and Monte Carlo scenarios that name an account.",
       "categoriesOption": "Categories",
       "payeesOption": "Payees",
       "currencyPreferencesOption": "Currency preferences",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Never"
+    }
+  },
+  "connectedApps": {
+    "heading": "Connected Apps",
+    "description": "Apps you have allowed into your Monize account from its consent screen, such as AI assistants connected over MCP. Each line starts with where the app's authorizations go, because an app's name is whatever it chose to call itself. Revoke any app you do not recognize.",
+    "emptyTitle": "No connected apps",
+    "emptyDescription": "When you allow an app on Monize's consent screen, it appears here.",
+    "loadError": "Connected apps could not be loaded, so this list may not be complete.",
+    "retryButton": "Try again",
+    "callsItself": "Calls itself “{name}”",
+    "destinationUnknown": "Destination unknown",
+    "registrationExpired": "Registration expired; the app registers again when it reconnects",
+    "scopes": {
+      "read": "Read",
+      "write": "Write"
+    },
+    "connectedOn": "Connected {date}",
+    "lastUsed": "Last used {time}",
+    "notUsedYet": "Not used yet",
+    "expiresOn": "Access ends {date}",
+    "separator": " · ",
+    "revokeButton": "Revoke",
+    "revokeAriaLabel": "Revoke {name}",
+    "revokeModal": {
+      "title": "Revoke this app?",
+      "message": "“{name}” loses access to your Monize account right away. To use it again, connect it again from the app.",
+      "confirmLabel": "Revoke",
+      "revoking": "Revoking..."
+    },
+    "toasts": {
+      "loadFailed": "Could not load connected apps",
+      "revoked": "App revoked",
+      "revokeFailed": "Could not revoke the app"
     }
   },
   "autoBackup": {
@@ -852,6 +913,15 @@
         "not-attempted": "too many series in one restore; not attempted",
         "other": "unknown reason"
       },
+      "delegationRowsLost": "{count, plural, one {# shared-access entry} other {# shared-access entries}} on your accounts could not be restored: a grant, or a favorite or net-worth exclusion that another user set on one of your accounts. The account is not in the backup, or the sharing was removed. Share the account with that user again.",
+      "delegationRowsKept": "{count, plural, one {# shared-access entry was kept} other {# shared-access entries were kept}}: people you share accounts with keep their access, favorites and net-worth exclusions on the restored accounts.",
+      "severedReferences": "Some rows pointed at data that is not in the backup. They were restored without that link:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "{count, plural, one {# transfer to or from another user lost its paired transaction} other {# transfers to or from another user lost their paired transactions}}. The other user's side is not in your backup.",
+        "accounts_institution_id": "{count, plural, one {# account lost its institution} other {# accounts lost their institution}}: the backup does not contain it. Choose the institution again on the account.",
+        "budget_categories_bucket_id": "{count, plural, one {# budget category lost its bucket} other {# budget categories lost their bucket}}: it counts as unassigned.",
+        "other": "{count, plural, one {# row} other {# rows}} lost a link ({name})."
+      },
       "doneButton": "Done",
       "unlinkedBondSecuritiesList": "Affected securities: {symbols}.",
       "unlinkedBondSecuritiesMore": "and {count} more",
@@ -873,7 +943,9 @@
         "sharedPostings": "Personal shared-expense bookings",
         "sharedLedgerLinks": "Linked personal transactions",
         "budgetBuckets": "Budget buckets",
-        "budgetPeriodBuckets": "Budget period buckets"
+        "budgetPeriodBuckets": "Budget period buckets",
+        "investmentTransactionCharges": "Investment fees and taxes",
+        "deletedTransactions": "Deleted transactions"
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Shared Access",
     "emergencyAccess": "Emergency Access",
     "apiAccess": "API Access",
+    "connectedApps": "Connected Apps",
     "aiSettings": "AI Settings",
     "emailReceipts": "Email Receipts",
     "backupRestore": "Backup & Restore",

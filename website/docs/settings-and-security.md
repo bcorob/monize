@@ -18,6 +18,7 @@ Click **Settings** (the gear icon with your first name, in the top-right corner)
 | **Preferences** | Language, appearance, dates and numbers, investments, transactions, default views, application behaviour (see [Preferences](#preferences)) |
 | **Notifications** | Email, browser push, per-notification delivery and cooldown (see [Notifications](#notifications)) |
 | **Security** | Password, two-factor authentication, backup codes, trusted devices |
+| **Connected Apps** | Apps you allowed on the OAuth consent screen, each with **Revoke** (see [Connected Apps](#connected-apps)) |
 | **Shared Access** | Delegated users (see [Shared Access](shared-access.md)) |
 | **Emergency Access** | Dead-man's switch for trusted contacts (see [Emergency Access](emergency-access.md)) |
 | **API Access** | Personal access tokens and the MCP server URL (see [Personal Access Tokens](#personal-access-tokens-pats)) |
@@ -61,6 +62,7 @@ Preferences are grouped into seven blocks. **They save as you change them** -- t
 | Setting | Description |
 |---------|-------------|
 | **Theme** | System (follow device setting), Light, or Dark |
+| **UI style** | The shape of the interface: Standard, Folio or Pebble (see [Theme and Colour Theme](#theme-and-colour-theme)) |
 | **Colour theme** | The palette used within your light/dark mode (see [Theme and Colour Theme](#theme-and-colour-theme)) |
 
 #### Dates & Numbers
@@ -107,6 +109,8 @@ How tables and pages first look in a browser that has no view settings of its ow
 
 The tabs on the bar at the bottom of a phone or tablet. Choose up to three (**Tab 1** to **Tab 3**, Home, Transactions and Accounts by default); set one to **None** to remove it, and the tabs after it move up to fill the gap. The **+** button and **More** are always on the bar, and everything you leave off it stays under **More**. The choice follows your account to every device.
 
+**The + button opens** chooses what the **+** button does where it starts a new transaction: **Quick Add** (the default) or the **New Transaction form**. It applies on the Transactions page, and on any page whose **+** has no action of its own, where it takes you to the Transactions page and opens your choice. A page whose **+** does something else, such as adding a bill, is unchanged. Quick Add has a **Full Form** button for the entries it cannot save. See [Quick Add](transactions.md#quick-add).
+
 #### Application
 
 | Setting | Description |
@@ -135,9 +139,19 @@ Monize is built for multiple languages. Choose your preferred display language f
 
 ### Theme and Colour Theme
 
-Appearance is two independent settings.
+Appearance is three independent settings.
 
 **Theme** decides light or dark: **System** follows your device setting and switches with it, or you can pin **Light** or **Dark**.
+
+**UI style** decides the shape of the interface: its typefaces, the way the dashboard, the transactions register and the entry forms are laid out, and the navigation. It works in both light and dark mode.
+
+| Style | |
+|-------|---|
+| **Standard** | The familiar Monize look |
+| **Folio** | A ledger book: serif headings and figures, the dashboard set out as a statement under ruled headings, the register with Payment and Deposit columns grouped by day and banded on every other row, and the transaction form drawn as a ruled slip |
+| **Pebble** | Colour blocks: bold headings, a dark net-worth block beside a "next up" card for the coming bill, rounded panels and pill buttons, and a register that shows the selected transaction in a side panel |
+
+Each style offers the colour themes made for it. Standard offers all of them; Folio starts with **Ledger** and keeps the paper and print palettes; Pebble starts with **Studio** and keeps the clean and dark ones. **High contrast** and **Colour-blind safe** are offered with every style. Choosing a style that does not offer your current colour theme switches you to the style's own.
 
 **Colour theme** decides the palette used *within* that light or dark mode. The picker shows a swatch preview of each palette rendered in your current mode rather than only naming it.
 
@@ -147,6 +161,8 @@ Appearance is two independent settings.
 | **Latte**, **Burgundy**, **Forest**, **Nord**, **Midnight** | Warm and cool alternatives |
 | **MS Money**, **Newspaper** | Familiar looks for people arriving from Microsoft Money, and a high-legibility print-like palette |
 | **Solarized**, **Gruvbox**, **Dracula**, **Tokyo Night**, **Rosé Pine** | Well-known developer palettes |
+| **Ledger** | Green-bar ledger paper with deep green ink, turning to gold on a dark green-black page at night; the companion of the Folio style |
+| **Studio** | Off-white and ink colour blocks with a lime accent; the companion of the Pebble style |
 | **High contrast** | Maximum separation between foreground and background for low-vision use |
 | **Colour-blind safe** | Tinted so that the red/green pairs Monize uses for gains and losses remain distinguishable |
 
@@ -204,7 +220,7 @@ Critical budget alerts (over budget, income shortfall) are sent immediately rega
 
 ### Security Notices
 
-Monize tells you when somebody new can reach your account. You get a notice when a new application is granted access through the OAuth consent page, and when a connection answers your AI chat for the first time. Each notice reaches the bell, and by default also reaches you by immediate email and browser push. You can change this in the **Security** row of the delivery matrix. If a notice is not from you, change your password: that revokes the access of every connected application and every API token.
+Monize tells you when somebody new can reach your account. You get a notice when a new application is granted access through the OAuth consent page, and when a connection answers your AI chat for the first time. Each notice reaches the bell, and by default also reaches you by immediate email and browser push. You can change this in the **Security** row of the delivery matrix. The notice about a new application leads with where that application's authorizations go, because its name is whatever it chose to call itself. If it is not from you, revoke the application in [Connected Apps](#connected-apps). If a notice suggests someone knows your password, change it: that revokes the access of every connected application and every API token.
 
 ### Browser Push
 
@@ -780,6 +796,23 @@ Tokens cover your financial data: accounts, transactions, categories, payees, ta
 
 For MCP integration details, see [AI > MCP Server](ai.md#mcp-server).
 
+## Connected Apps
+
+**Settings > Connected Apps** lists every application you have allowed into your account on Monize's consent screen, such as Claude Desktop or another MCP client added as a connector. Applications register themselves with Monize, so their names are not checked. Each line therefore starts with the address the application's authorizations are sent to, and then the name it calls itself.
+
+![The Connected Apps section, listing one app with its address, name, scopes and Revoke button](images/settings-connected-apps.png)
+
+Each app shows:
+
+- **Address:** where the application receives its authorizations, for example `https://claude.ai`, or `http://127.0.0.1:...` for an application on your own computer. *Registration expired* means the application has been idle long enough that Monize forgot its registration; it registers again the next time it connects.
+- **Calls itself:** the name the application gave when it registered.
+- **Scopes:** **Read**, **Write**, or both.
+- When you connected it, when it was last used, and when its access ends unless you allow it again.
+
+Click **Revoke** and confirm to end an application's access right away. Its tokens stop working immediately, and to use it again you connect it again from the application. Revoking one app leaves the others, your API tokens and your password alone.
+
+> **Not sure about an app?** If you do not recognize the address, revoke it. A link that opens Monize's consent screen when you did not start connecting an application yourself is a phishing attempt, whatever name it shows.
+
 ---
 
 ## Guided Tours
@@ -819,6 +852,7 @@ A **support backup** lets you hand a maintainer a file that reproduces your bug 
 
 - **Names are masked** -- the first and last two characters are kept
 - **Notes, descriptions and account numbers are removed**
+- **The record of deleted transactions is left out**, because it holds free text and a full copy of each row
 - **Every private amount is multiplied by a single hidden factor**, while public values (exchange rates, security prices, interest rates) are left intact so the data still behaves correctly
 - **Dates, frequencies and structure are preserved**, which is what makes bugs still reproduce
 - The file is **always encrypted** with the password shown in the dialog, and restores like any other backup
@@ -1011,6 +1045,7 @@ The following data is always removed when you delete data:
 - Tags
 - Import column mapping presets
 - Action history (undo/redo)
+- The record of [deleted transactions](transactions.md#deleted-transactions)
 - AI insights and usage logs
 - Transaction rules
 - Financial institutions
@@ -1021,7 +1056,7 @@ You can optionally choose to also delete:
 
 | Option | What It Does |
 |--------|-------------|
-| **Accounts** | Deletes all financial accounts. If unchecked, accounts are kept but their balances are reset to the opening balance. |
+| **Accounts** | Deletes all financial accounts, and the investment reports and Monte Carlo scenarios that name an account (one that names none stays). If unchecked, accounts are kept but their balances are reset to the opening balance. |
 | **Categories** | Deletes all categories. References to categories on payees and accounts are cleared first. |
 | **Payees** | Deletes all payees and payee aliases. |
 | **Currency preferences** | Deletes saved exchange rate preferences. |
@@ -1047,6 +1082,8 @@ To confirm:
 3. Click **Confirm Delete**
 
 > **Note:** You cannot delete your account if you are the last admin user. Assign the admin role to another user first.
+
+> **Note:** You cannot delete your account while you own a shared-expense group that other members have joined. Transfer the ownership of the group first.
 
 > **If you are a delegate of another account:** deleting removes your own data, but your login and the shared access others granted you are kept so the delegation keeps working -- you become a delegate-only user. To end that access, ask the owner to remove you from their [Shared Access](shared-access.md) list first.
 

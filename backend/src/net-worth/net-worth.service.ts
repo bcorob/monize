@@ -12,6 +12,7 @@ import {
   runOutsideActiveScopedManager,
   withScopedDb,
 } from "../common/db/scoped-db";
+import { mapWithConcurrency } from "../common/concurrency.util";
 import { lockAccountsForBalanceWrite } from "../common/db/locks";
 import { withSystemContext, withUserContext } from "../common/db/with-context";
 import { MonthlyAccountBalance } from "./entities/monthly-account-balance.entity";
@@ -52,7 +53,21 @@ import {
   UNFILTERED_INVESTMENT_SCOPE_SQL,
   resolveInvestmentScopeAccountIds,
 } from "../securities/investment-scope.util";
-import { addDaysYMD, formatDateYMDLocal, todayYMD } from "../common/date-utils";
+import {
+  addDaysYMD,
+  todayInTimezoneOrUtc,
+  todayYMD,
+} from "../common/date-utils";
+import {
+  earliestOwnerDay,
+  UTC_INSTANT_TEXT_FORMAT,
+  userDayTimezone,
+  userTodayYMD,
+} from "../common/users-by-timezone.util";
+import {
+  ProvisionalCounts,
+  loadProvisionalCounts,
+} from "../common/provisional-count.util";
 import { enumerateDaysYMD, monthEndSampleDates } from "./series-dates.util";
 import { loadFirstInvestmentDate } from "./investment-inception.util";
 import { positionCloseAsOf, PricePoint } from "./position-price.util";
@@ -61,6 +76,8 @@ import {
   dailyInvestmentsInFlight,
 } from "./daily-investments-in-flight";
 import { preferredCurrency } from "../common/default-currency.util";
+import { reportPlacesOf } from "../common/report-figure";
+import { dailyInvestmentsAtPlaces } from "./daily-investments-report.util";
 import {
   DateColumn,
   DailyCashBalanceRow,
@@ -114,6 +131,11 @@ export interface JointNetWorthScope {
  * across a line the valuation cannot see and the difference reads as
  * performance (`docs/specs/portfolio-period-result.md` section 6).
  */
+/** The first day of the history getLlmHistory searches when no start is given: twelve months back. */
+export function defaultNetWorthHistoryStart(today: string): string {
+  return `${Number(today.slice(0, 4)) - 1}-${today.slice(5, 7)}-01`;
+}
+
 export function isValuationCashAccount(account: {
   account_type: string;
   account_sub_type: string | null;
@@ -223,6 +245,22 @@ export interface DailyInvestmentsWithPositions {
   positions: DailyPositions[];
   /** Every security the replay touched, keyed by id. */
   securities: Map<string, Security>;
+  /** The currency the series is in: the display currency, or the preference. */
+  currency: string;
+  /**
+   * One entry per day of `series`, same order: the aggregates its `value` and
+   * `securitiesValue` are read from, for a report endpoint that reads them at
+   * the currency's places (`getDailyInvestmentsReport`). The series itself
+   * keeps four places, because the period result's P&L, TWR and MWR are
+   * worked out from it.
+   */
+  readings: DailyInvestmentReading[];
+}
+
+/** What one day of the daily fold reads its two figures from. */
+export interface DailyInvestmentReading {
+  value: FxAggregate;
+  securitiesValue: FxAggregate;
 }
 
 /**
@@ -302,6 +340,14 @@ export interface InvestmentBreakdown {
 }
 
 /**
+ * One month of `getMonthlyNetWorth`, with the aggregate its `netWorth` is read
+ * from (`getMonthlyNetWorthWithAggregates`).
+ */
+export type MonthlyNetWorthWithAggregate = Awaited<
+  ReturnType<NetWorthService["getMonthlyNetWorth"]>
+>[number] & { netWorthAggregate: FxAggregate };
+
+/**
  * Account recomputes still running. Most callers start `recalculateAccount`
  * without awaiting it (the post-import pass, account edits, the debounce
  * timer), so a test teardown that truncates `transactions` can meet one
@@ -322,6 +368,38 @@ export async function settlePendingAccountRecalcs(): Promise<void> {
   while (pendingAccountRecalcs.size > 0) {
     await Promise.allSettled([...pendingAccountRecalcs]);
   }
+}
+
+/** Account rebuilds a bulk caller (restore, import) runs at once. */
+export const BULK_RECALC_CONCURRENCY = 3;
+
+/**
+ * Rebuilds several accounts' snapshots in the background, at most
+ * {@link BULK_RECALC_CONCURRENCY} at a time: a restore or an import can touch
+ * dozens of accounts, and each rebuild is a locked transaction holding a
+ * pooled connection. A failure goes to `onError` and the rest go on. Started
+ * outside the caller's scoped manager for the reason `triggerDebouncedRecalc`
+ * gives: later rebuilds start after the caller's transaction may have
+ * committed. The whole batch is registered in `pendingAccountRecalcs`, so a
+ * teardown also waits for rebuilds not yet started.
+ */
+export function recalculateAccountsInBackground(
+  netWorth: Pick<NetWorthService, "recalculateAccount">,
+  userId: string,
+  accountIds: Iterable<string>,
+  onError: (accountId: string, error: Error) => void,
+): void {
+  const ids = [...new Set(accountIds)];
+  if (ids.length === 0) return;
+  const batch = runOutsideActiveScopedManager(() =>
+    mapWithConcurrency(ids, BULK_RECALC_CONCURRENCY, (accountId) =>
+      netWorth
+        .recalculateAccount(userId, accountId)
+        .catch((error: Error) => onError(accountId, error)),
+    ),
+  );
+  pendingAccountRecalcs.add(batch);
+  void batch.finally(() => pendingAccountRecalcs.delete(batch));
 }
 
 @Injectable()
@@ -409,6 +487,45 @@ export class NetWorthService {
    */
   private scopedQuery<T>(sql: string, params: unknown[]): Promise<T[]> {
     return withScopedDb(this.dataSource, (m) => m.query(sql, params));
+  }
+
+  /**
+   * The day of the reader and of each joint account's owner. One owner's failed
+   * lookup must not fail the whole read: it is logged and counted in the
+   * reader's day, as a failed recompute is skipped with a warning.
+   */
+  private async ownerDays(
+    jointScope: JointNetWorthScope | undefined,
+    userId: string,
+    userToday: string,
+  ): Promise<ReadonlyMap<string, string>> {
+    const days = new Map<string, string>([[userId, userToday]]);
+    for (const ownerId of new Set(
+      (jointScope?.accounts ?? []).map((a) => a.ownerUserId),
+    )) {
+      if (days.has(ownerId)) continue;
+      try {
+        days.set(ownerId, await this.userToday(ownerId));
+      } catch (err) {
+        this.logger.warn(
+          `Failed to read the day of owner ${ownerId}; counting it in the reader's day: ${err.message}`,
+        );
+        days.set(ownerId, userToday);
+      }
+    }
+    return days;
+  }
+
+  /**
+   * `userId`'s own day, read under THEIR identity: a `user_preferences` row is
+   * visible to its own user only, so a grantee reading a joint account's owner
+   * would otherwise see no row and count the owner's day in UTC. Call it
+   * outside a transaction, as `withUserContext` does not join across identities.
+   */
+  private userToday(userId: string): Promise<string> {
+    return withUserContext(userId, () =>
+      withScopedDb(this.dataSource, (m) => userTodayYMD(m, userId)),
+    );
   }
 
   /**
@@ -676,7 +793,7 @@ export class NetWorthService {
     );
   }
 
-  async ensurePopulated(userId: string): Promise<void> {
+  async ensurePopulated(userId: string, userToday?: string): Promise<void> {
     const count = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(MonthlyAccountBalance).count({ where: { userId } }),
     );
@@ -685,7 +802,7 @@ export class NetWorthService {
       return;
     }
 
-    await this.refreshStaleAccountsForCurrentMonth(userId);
+    await this.refreshStaleAccountsForCurrentMonth(userId, userToday);
   }
 
   /**
@@ -698,11 +815,14 @@ export class NetWorthService {
    */
   private async refreshStaleAccountsForCurrentMonth(
     userId: string,
+    userToday?: string,
   ): Promise<void> {
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(
-      now.getMonth() + 1,
-    ).padStart(2, "0")}-01`;
+    // The month the snapshots end at: the user's, as `recalculateAccount` ends
+    // them, never the server clock's.
+    const currentMonthStr = `${(
+      userToday ??
+      (await withScopedDb(this.dataSource, (m) => userTodayYMD(m, userId)))
+    ).slice(0, 7)}-01`;
 
     const accounts = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(Account).find({
@@ -746,23 +866,31 @@ export class NetWorthService {
    */
   private async refreshStaleJointMonths(
     scope: JointNetWorthScope,
+    ownerDay: ReadonlyMap<string, string>,
   ): Promise<void> {
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(
-      now.getMonth() + 1,
-    ).padStart(2, "0")}-01`;
-
     const ids = scope.accounts.map((a) => a.accountId);
+    // Each account's snapshots end at ITS OWNER's month, as the owner's
+    // recalculation ends them.
+    const monthOf = new Map<string, string>(
+      [...ownerDay].map(([ownerId, day]) => [ownerId, `${day.slice(0, 7)}-01`]),
+    );
     // Readable in the grantee's session (migration-134 arm at enforcement).
     const populated = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(MonthlyAccountBalance).find({
-        where: { accountId: In(ids), month: currentMonthStr },
-        select: ["accountId"],
+        where: {
+          accountId: In(ids),
+          month: In([...new Set(monthOf.values())]),
+        },
+        select: ["accountId", "month"],
       }),
     );
-    const populatedIds = new Set(populated.map((p) => p.accountId));
+    const populatedKeys = new Set(
+      populated.map((p) => `${p.accountId}:${this.toDateString(p.month)}`),
+    );
 
-    const stale = scope.accounts.filter((a) => !populatedIds.has(a.accountId));
+    const stale = scope.accounts.filter(
+      (a) => !populatedKeys.has(`${a.accountId}:${monthOf.get(a.ownerUserId)}`),
+    );
     await Promise.all(
       stale.map(({ accountId, ownerUserId }) =>
         withUserContext(ownerUserId, () =>
@@ -843,14 +971,14 @@ export class NetWorthService {
       fxComplete: boolean;
       /** `"JPY->USD"` for each pair with no available rate. */
       missingRatePairs: string[];
+      /** Provisional (estimated) transfer amounts inside this month's net worth. */
+      provisionalCount: number;
     }[]
   > {
-    const today = new Date();
-    const defaultStart = new Date(today.getFullYear() - 1, today.getMonth(), 1)
-      .toISOString()
-      .substring(0, 10);
-    const resolvedStart = startDate || defaultStart;
-    const resolvedEnd = endDate || today.toISOString().substring(0, 10);
+    const userToday = await withScopedDb(this.dataSource, (m) =>
+      userTodayYMD(m, userId),
+    );
+    const resolvedStart = startDate || defaultNetWorthHistoryStart(userToday);
     // `fetchMissing: false`: a tool call is not a user waiting on a chart. The
     // model gets what the database holds, with the same completeness flags and
     // the same named pairs it would get for any other gap, and no HTTP request
@@ -858,11 +986,12 @@ export class NetWorthService {
     const months = await this.getMonthlyNetWorth(
       userId,
       resolvedStart,
-      resolvedEnd,
+      endDate || undefined,
       undefined,
       {
         fetchMissing: false,
       },
+      userToday,
     );
     // The per-account-type split is drawing data for the chart, and the
     // per-side completeness flags are for the dashboard's own readers; the
@@ -872,6 +1001,10 @@ export class NetWorthService {
         byAccountType: _byAccountType,
         assetsFxComplete: _assetsFxComplete,
         liabilitiesFxComplete: _liabilitiesFxComplete,
+        netWorthChange: _netWorthChange,
+        netWorthChangeFromStart: _netWorthChangeFromStart,
+        assetsProvisionalCount: _assetsProvisionalCount,
+        liabilitiesProvisionalCount: _liabilitiesProvisionalCount,
         ...month
       }) => month,
     );
@@ -883,6 +1016,8 @@ export class NetWorthService {
     endDate?: string,
     jointScope?: JointNetWorthScope,
     options?: SeriesFetchOptions,
+    /** The reader's day, when the caller already resolved it. */
+    userToday?: string,
   ): Promise<
     {
       month: string;
@@ -912,38 +1047,119 @@ export class NetWorthService {
        * Subtotals of what converted under the same `fxComplete` as the rest.
        */
       byAccountType: Partial<Record<AccountType, number>>;
+      /**
+       * `netWorth` less the previous month's in this series, the difference
+       * of the two months' aggregates read once at the reporting currency's
+       * places: the difference of the two readings can sit a unit off it
+       * (docs/specs/report-rounding-and-aggregation.md rule 4). `null` for the
+       * series' first month, which has nothing before it. A subtotal whenever
+       * either month's `fxComplete` is false.
+       */
+      netWorthChange: number | null;
+      /**
+       * `netWorth` less the series' first month's, the difference of the two
+       * months' aggregates read once at the reporting currency's places, so a
+       * window's change is one figure rather than the difference of two
+       * readings (docs/specs/report-rounding-and-aggregation.md rule 4). `0`
+       * for the first month. A subtotal whenever this month's or the first
+       * month's `fxComplete` is false.
+       */
+      netWorthChangeFromStart: number;
+      /**
+       * The provisional legs inside `netWorth` as of this month's end (today,
+       * for the current month), and inside each side of it: the sum over the
+       * accounts whose ledger balance is in the month's figure. A count, not a
+       * caveat on the figure, which is unchanged (design section 6, P5).
+       */
+      provisionalCount: number;
+      assetsProvisionalCount: number;
+      liabilitiesProvisionalCount: number;
     }[]
   > {
-    await this.ensurePopulated(userId);
+    const months = await this.getMonthlyNetWorthWithAggregates(
+      userId,
+      startDate || "1990-01-01",
+      endDate,
+      jointScope,
+      options,
+      userToday,
+    );
+    return months.map(
+      ({ netWorthAggregate: _netWorthAggregate, ...month }) => month,
+    );
+  }
+
+  /**
+   * `getMonthlyNetWorth` with each month's net worth beside it as the
+   * aggregate it is read from, for a caller that works out a figure from two
+   * months (the Monthly Comparison's change, the trivia's gains and falls):
+   * the difference of the two aggregates is rounded once, where the
+   * difference of the two readings can sit a unit off
+   * (`docs/specs/report-rounding-and-aggregation.md` rule 4). An absent
+   * end is today; an absent start is the reader's whole history, from the
+   * first month the snapshots hold, so the rows bound the window rather than
+   * a fixed epoch.
+   */
+  async getMonthlyNetWorthWithAggregates(
+    userId: string,
+    startDate?: string,
+    endDate?: string,
+    jointScope?: JointNetWorthScope,
+    options?: SeriesFetchOptions,
+    /** The reader's day, when the caller already resolved it. */
+    userTodayArg?: string,
+  ): Promise<MonthlyNetWorthWithAggregate[]> {
+    const userToday =
+      userTodayArg ??
+      (await withScopedDb(this.dataSource, (m) => userTodayYMD(m, userId)));
+    await this.ensurePopulated(userId, userToday);
     const jointIds = jointScope?.accounts.map((a) => a.accountId) ?? [];
+    const ownerDay = await this.ownerDays(jointScope, userId, userToday);
     if (jointScope && jointIds.length > 0) {
-      await this.refreshStaleJointMonths(jointScope);
+      await this.refreshStaleJointMonths(jointScope, ownerDay);
     }
+    const end = endDate || userToday;
+    const start =
+      startDate ?? (await this.firstSnapshotMonth(userId, jointIds));
+    if (start === null) return [];
 
     const pref = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(UserPreference).findOne({ where: { userId } }),
     );
     const defaultCurrency = preferredCurrency(pref);
-
-    const start = startDate || "1990-01-01";
-    const end = endDate || new Date().toISOString().slice(0, 10);
+    // Each month's figures leave rounded once at the reporting currency's
+    // places (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
 
     // Own rows keep the owner-side exclude_from_net_worth predicate; joint
     // rows are governed solely by the pre-filtered scope (see
     // JointNetWorthScope). One predicate for the series and (via
     // getLatestNetWorth) the latest month, so the two can never disagree.
-    const snapshots = await this.scopedQuery<MonthlySnapshotRow>(
+    const fetched = await this.scopedQuery<MonthlySnapshotRow>(
       `SELECT mab.month, mab.balance, mab.market_value,
-              a.id as account_id, a.account_type, a.account_sub_type, a.currency_code
+              a.id as account_id, a.account_type, a.account_sub_type, a.currency_code,
+              TO_CHAR(a.date_acquired, 'YYYY-MM-DD') AS date_acquired,
+              a.is_closed
        FROM monthly_account_balances mab
        JOIN accounts a ON a.id = mab.account_id
        WHERE ((mab.user_id = $1 AND a.exclude_from_net_worth = false)
               OR mab.account_id = ANY($4::UUID[]))
          AND mab.month >= DATE_TRUNC('month', $2::DATE)
-         AND mab.month <= DATE_TRUNC('month', $3::DATE)
+         AND mab.month <= DATE_TRUNC('month', LEAST($3::DATE, $5::DATE))
        ORDER BY mab.month`,
-      [userId, start, end, jointIds],
+      [userId, start, end, jointIds, userToday],
     );
+
+    // Every read for one reader stops at the READER's month (a joint owner
+    // ahead of the reader has a month the reader has not reached).
+    const currentMonth = `${userToday.slice(0, 7)}-01`;
+    const { carried, withheld } = await this.currentMonthJointRows(
+      fetched,
+      jointScope,
+      ownerDay,
+      { start, end, userToday, currentMonth },
+    );
+    const snapshots = [...fetched, ...carried];
 
     if (snapshots.length === 0) return [];
 
@@ -955,12 +1171,48 @@ export class NetWorthService {
       }
     }
 
+    // Each month as of its end, bounded at the user's today as the snapshot
+    // balance is (`recalculateRegularAccount`), so the running month counts
+    // exactly the legs its balance sums.
+    // A joint account's snapshot is the owner's, bounded at the owner's day, so
+    // its count is bounded there too; the rest are the reader's own.
+    const ownerOf = new Map(
+      (jointScope?.accounts ?? []).map((a) => [a.accountId, a.ownerUserId]),
+    );
+    const provisionalParts: ProvisionalCounts[] = [];
+    for (const [ownerId, notAfter] of ownerDay) {
+      const rows = snapshots.filter(
+        (s) => (ownerOf.get(s.account_id) ?? userId) === ownerId,
+      );
+      provisionalParts.push(
+        await withScopedDb(this.dataSource, (m) =>
+          loadProvisionalCounts(
+            m,
+            rows.map((s) => s.account_id),
+            rows.map((s) => this.monthEndDate(this.toDateString(s.month))),
+            { notAfter },
+          ),
+        ),
+      );
+    }
+    const provisional = ProvisionalCounts.merged(provisionalParts);
+
     return this.computeWithRateFill(
       async () =>
         this.foldMonthlyNetWorth(
           snapshots,
           defaultCurrency,
-          await this.buildRateIndex(currencies, defaultCurrency, start, end),
+          places,
+          await this.buildRateIndex(
+            currencies,
+            defaultCurrency,
+            start,
+            end,
+            userToday,
+          ),
+          provisional,
+          withheld,
+          currentMonth,
         ),
       // A monthly point's `month` is its month-first date, which is the month
       // the fill fetches; the conversion happens at that month's end.
@@ -973,22 +1225,100 @@ export class NetWorthService {
     );
   }
 
+  /**
+   * The reader's current month for the joint accounts that have no row in it.
+   * An account whose OWNER is a month behind the reader carries its latest
+   * earlier snapshot forward (the owner's month has not turned yet). Any other
+   * account with no current row (the owner's recompute failed or has not run)
+   * is withheld rather than shown as last month's balance: it is returned as an
+   * unknown component, which the month reports as incomplete.
+   */
+  private async currentMonthJointRows(
+    fetched: ReadonlyArray<MonthlySnapshotRow>,
+    jointScope: JointNetWorthScope | undefined,
+    ownerDay: ReadonlyMap<string, string>,
+    range: {
+      start: string;
+      end: string;
+      userToday: string;
+      currentMonth: string;
+    },
+  ): Promise<{
+    carried: MonthlySnapshotRow[];
+    withheld: MonthlySnapshotRow[];
+  }> {
+    const { start, end, userToday, currentMonth } = range;
+    const jointIds = jointScope?.accounts.map((a) => a.accountId) ?? [];
+    const month = currentMonth.slice(0, 7);
+    if (
+      jointIds.length === 0 ||
+      this.toDateString(start).slice(0, 7) > month ||
+      month > (end < userToday ? end : userToday).slice(0, 7)
+    ) {
+      return { carried: [], withheld: [] };
+    }
+    const present = new Set(
+      fetched
+        .filter((s) => this.toDateString(s.month) === currentMonth)
+        .map((s) => s.account_id),
+    );
+    const missing = jointIds.filter((id) => !present.has(id));
+    if (missing.length === 0) return { carried: [], withheld: [] };
+    const earlier = await this.scopedQuery<MonthlySnapshotRow>(
+      `SELECT DISTINCT ON (mab.account_id)
+              mab.month, mab.balance, mab.market_value,
+              a.id as account_id, a.account_type, a.account_sub_type, a.currency_code,
+              TO_CHAR(a.date_acquired, 'YYYY-MM-DD') AS date_acquired,
+              a.is_closed
+         FROM monthly_account_balances mab
+         JOIN accounts a ON a.id = mab.account_id
+        WHERE mab.account_id = ANY($1::UUID[])
+          AND mab.month < $2::DATE
+        ORDER BY mab.account_id, mab.month DESC`,
+      [missing, currentMonth],
+    );
+    const ownerOf = new Map(
+      (jointScope?.accounts ?? []).map((a) => [a.accountId, a.ownerUserId]),
+    );
+    const behind = (accountId: string): boolean =>
+      (ownerDay.get(ownerOf.get(accountId) ?? "") ?? userToday).slice(0, 7) <
+      month;
+    return {
+      carried: earlier
+        .filter((row) => behind(row.account_id))
+        .map((row) => ({ ...row, month: currentMonth })),
+      withheld: earlier.filter((row) => !behind(row.account_id)),
+    };
+  }
+
+  /**
+   * The first month `monthly_account_balances` holds for the reader, own or
+   * joint, or `null` with none: the start of a whole-history window.
+   */
+  private async firstSnapshotMonth(
+    userId: string,
+    jointIds: string[],
+  ): Promise<string | null> {
+    const rows: { month: string | Date | null }[] = await this.scopedQuery(
+      `SELECT MIN(month) AS month FROM monthly_account_balances
+        WHERE user_id = $1 OR account_id = ANY($2::UUID[])`,
+      [userId, jointIds],
+    );
+    const first = rows[0]?.month;
+    return first ? this.toDateString(first) : null;
+  }
+
   /** The month-by-month fold of `getMonthlyNetWorth`, at one rate index. */
   private foldMonthlyNetWorth(
     snapshots: MonthlySnapshotRow[],
     defaultCurrency: string,
+    places: number,
     rateIndex: RateIndex,
-  ): {
-    month: string;
-    assets: number;
-    liabilities: number;
-    netWorth: number;
-    fxComplete: boolean;
-    missingRatePairs: string[];
-    assetsFxComplete: boolean;
-    liabilitiesFxComplete: boolean;
-    byAccountType: Partial<Record<AccountType, number>>;
-  }[] {
+    provisional: ProvisionalCounts,
+    /** Joint accounts whose current-month figure is unknown, not carried. */
+    withheld: ReadonlyArray<MonthlySnapshotRow> = [],
+    currentMonth?: string,
+  ): MonthlyNetWorthWithAggregate[] {
     // Aggregate by month. Assets and liabilities each accumulate through an
     // FxAggregate so a month containing a component with no available rate
     // reports an unknown total instead of a plausible wrong one (P5-009).
@@ -999,30 +1329,44 @@ export class NetWorthService {
         assets: FxAggregate;
         liabilities: FxAggregate;
         byAccountType: Map<AccountType, FxAggregate>;
+        assetsProvisionalCount: number;
+        liabilitiesProvisionalCount: number;
       }
     >();
 
-    for (const s of snapshots) {
-      const monthKey = this.toDateString(s.month);
-
+    const entryFor = (monthKey: string) => {
       if (!monthMap.has(monthKey)) {
         monthMap.set(monthKey, {
           assets: new FxAggregate(),
           liabilities: new FxAggregate(),
           byAccountType: new Map(),
+          assetsProvisionalCount: 0,
+          liabilitiesProvisionalCount: 0,
         });
       }
+      return monthMap.get(monthKey)!;
+    };
+
+    for (const s of snapshots) {
+      const monthKey = this.toDateString(s.month);
+
+      entryFor(monthKey);
       const entry = monthMap.get(monthKey)!;
 
       // For brokerage accounts: use market_value (holdings only; cash is in linked account)
       // For standalone investment accounts: use market_value + balance (holdings + cash)
       // For all others: use balance
       let rawValue: number;
+      // Whether the account's ledger balance is in `rawValue`: a brokerage's
+      // market value holds none of its ledger rows, so none of its provisional
+      // legs either.
+      let holdsLedgerBalance = true;
       if (
         s.account_sub_type === "INVESTMENT_BROKERAGE" &&
         s.market_value != null
       ) {
         rawValue = Number(s.market_value);
+        holdsLedgerBalance = false;
       } else if (
         s.account_type === "INVESTMENT" &&
         s.account_sub_type === null &&
@@ -1048,7 +1392,28 @@ export class NetWorthService {
         entry.byAccountType.set(accountType, new FxAggregate());
       }
       const typeTotal = entry.byAccountType.get(accountType)!;
+      // Counted over the components that converted, as the figure is
+      // (design section 8): an unconverted account is outside the subtotal.
+      // An ASSET's snapshot is zero before the month it was acquired
+      // (`recalculateRegularAccount`), so it holds none of its legs then.
+      const acquiredLater =
+        s.account_type === AccountType.ASSET &&
+        !!s.date_acquired &&
+        monthKey.substring(0, 7) < s.date_acquired.substring(0, 7);
+      // A closed account at zero adds nothing to the month, as it adds nothing
+      // to the Accounts page totals (`accountCarriesBalance`): the legs behind
+      // a long-settled zero do not make today's net worth an estimate. The
+      // months it still held money in keep their count (issue #2624).
+      const settledAtZero = s.is_closed === true && rawValue === 0;
+      const provisionalCount =
+        holdsLedgerBalance &&
+        converted !== null &&
+        !acquiredLater &&
+        !settledAtZero
+          ? provisional.of(s.account_id, this.monthEndDate(monthKey))
+          : 0;
       if (LIABILITY_TYPES.includes(accountType)) {
+        entry.liabilitiesProvisionalCount += provisionalCount;
         const owed = converted === null ? null : Math.abs(converted);
         entry.liabilities.add(owed, s.currency_code, defaultCurrency);
         typeTotal.add(
@@ -1057,11 +1422,26 @@ export class NetWorthService {
           defaultCurrency,
         );
       } else {
+        entry.assetsProvisionalCount += provisionalCount;
         entry.assets.add(converted, s.currency_code, defaultCurrency);
         typeTotal.add(converted, s.currency_code, defaultCurrency);
       }
     }
 
+    // An unknown component, not a zero and not last month's balance: the month
+    // reads as incomplete (`fxComplete`), as the investment series' unknowns do.
+    if (currentMonth) {
+      for (const s of withheld) {
+        const entry = entryFor(currentMonth);
+        (LIABILITY_TYPES.includes(s.account_type as AccountType)
+          ? entry.liabilities
+          : entry.assets
+        ).addUnknown();
+      }
+    }
+
+    let previousNetWorth: FxAggregate | null = null;
+    let firstNetWorth: FxAggregate | null = null;
     return Array.from(monthMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, data]) => {
@@ -1074,34 +1454,59 @@ export class NetWorthService {
             ...data.liabilities.missingPairs,
           ]),
         ].sort();
-        // Money precision, never whole units: the dashboard, the account
-        // summary and the assistant print these to the cent, and a chart that
-        // wants whole units rounds at its own surface (as the investment
-        // series below already do). Net worth is the difference of the two
-        // unrounded subtotals, rounded once.
+        // The reporting currency's places, never whole units: the dashboard,
+        // the account summary and the assistant print these to the cent, and
+        // a chart that wants whole units rounds at its own surface (as the
+        // investment series below already do). Each figure is rounded once
+        // there (section 6 of docs/specs/report-rounding-and-aggregation.md).
+        // Net worth is the difference of the two unrounded subtotals, rounded
+        // once (FxAggregate.difference): the difference of their readings
+        // could sit a unit off (rule 2).
+        const netWorthAggregate = FxAggregate.difference(
+          data.assets,
+          data.liabilities,
+        );
+        const netWorthChange =
+          previousNetWorth === null
+            ? null
+            : FxAggregate.difference(
+                netWorthAggregate,
+                previousNetWorth,
+              ).knownSubtotalAt(places);
+        previousNetWorth = netWorthAggregate;
+        firstNetWorth ??= netWorthAggregate;
+        const netWorthChangeFromStart = FxAggregate.difference(
+          netWorthAggregate,
+          firstNetWorth,
+        ).knownSubtotalAt(places);
         return {
           month,
-          assets: roundMoney(data.assets.knownSubtotal),
-          liabilities: roundMoney(data.liabilities.knownSubtotal),
-          netWorth: roundMoney(
-            data.assets.knownSubtotal - data.liabilities.knownSubtotal,
-          ),
+          assets: data.assets.knownSubtotalAt(places),
+          liabilities: data.liabilities.knownSubtotalAt(places),
+          netWorth: netWorthAggregate.knownSubtotalAt(places),
+          netWorthAggregate,
           // Stage 1 of docs/specs/fx-conversion-completeness.md: the three
           // figures above are the subtotal of what converted, and these two
           // fields say so. They are NOT yet nullable -- that is stage 2, with
           // the frontend and copy work it needs -- but a consumer can now tell
           // a complete total from a partial one, which it could not when a
           // missing rate silently became 1:1.
-          fxComplete: missingRatePairs.length === 0,
+          fxComplete: data.assets.isComplete && data.liabilities.isComplete,
           missingRatePairs,
-          assetsFxComplete: data.assets.missingPairs.length === 0,
-          liabilitiesFxComplete: data.liabilities.missingPairs.length === 0,
+          assetsFxComplete: data.assets.isComplete,
+          liabilitiesFxComplete: data.liabilities.isComplete,
           byAccountType: Object.fromEntries(
             [...data.byAccountType].map(([type, total]) => [
               type,
-              roundMoney(total.knownSubtotal),
+              total.knownSubtotalAt(places),
             ]),
           ),
+          netWorthChange,
+          netWorthChangeFromStart,
+          provisionalCount:
+            data.assetsProvisionalCount + data.liabilitiesProvisionalCount,
+          assetsProvisionalCount: data.assetsProvisionalCount,
+          liabilitiesProvisionalCount: data.liabilitiesProvisionalCount,
         };
       });
   }
@@ -1135,14 +1540,23 @@ export class NetWorthService {
     missingRatePairs: string[];
     assetsFxComplete: boolean;
     liabilitiesFxComplete: boolean;
+    provisionalCount: number;
+    assetsProvisionalCount: number;
+    liabilitiesProvisionalCount: number;
   } | null> {
-    await this.ensurePopulated(userId);
+    const userToday = await withScopedDb(this.dataSource, (m) =>
+      userTodayYMD(m, userId),
+    );
+    await this.ensurePopulated(userId, userToday);
 
     const jointIds = jointScope?.accounts.map((a) => a.accountId) ?? [];
+    // Never past the reader's month: a joint owner ahead of the reader has a
+    // month the reader has not reached, and it is not the latest net worth.
     const latestRows: { month: string | Date }[] = await this.scopedQuery(
       `SELECT MAX(month) AS month FROM monthly_account_balances
-        WHERE user_id = $1 OR account_id = ANY($2::UUID[])`,
-      [userId, jointIds],
+        WHERE (user_id = $1 OR account_id = ANY($2::UUID[]))
+          AND month <= DATE_TRUNC('month', $3::DATE)`,
+      [userId, jointIds, userToday],
     );
     const latestMonth = latestRows[0]?.month;
     if (!latestMonth) return null;
@@ -1153,6 +1567,8 @@ export class NetWorthService {
       monthStr,
       monthStr,
       jointScope,
+      undefined,
+      userToday,
     );
     const latest = months[months.length - 1];
     if (!latest) return null;
@@ -1164,6 +1580,9 @@ export class NetWorthService {
       missingRatePairs: latest.missingRatePairs,
       assetsFxComplete: latest.assetsFxComplete,
       liabilitiesFxComplete: latest.liabilitiesFxComplete,
+      provisionalCount: latest.provisionalCount,
+      assetsProvisionalCount: latest.assetsProvisionalCount,
+      liabilitiesProvisionalCount: latest.liabilitiesProvisionalCount,
     };
   }
 
@@ -1174,6 +1593,8 @@ export class NetWorthService {
     accountIds?: string[],
     displayCurrency?: string,
     options?: SeriesFetchOptions,
+    /** The reader's day, when the caller already resolved it. */
+    userTodayArg?: string,
   ): Promise<
     {
       month: string;
@@ -1184,7 +1605,10 @@ export class NetWorthService {
       missingRatePairs: string[];
     }[]
   > {
-    await this.ensurePopulated(userId);
+    const userToday =
+      userTodayArg ??
+      (await withScopedDb(this.dataSource, (m) => userTodayYMD(m, userId)));
+    await this.ensurePopulated(userId, userToday);
 
     const pref = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(UserPreference).findOne({ where: { userId } }),
@@ -1192,7 +1616,7 @@ export class NetWorthService {
     const defaultCurrency = displayCurrency || preferredCurrency(pref);
 
     const start = startDate || "1990-01-01";
-    const end = endDate || new Date().toISOString().slice(0, 10);
+    const end = endDate || userToday;
 
     let accountFilter: string;
     const params: unknown[] = [userId, start, end];
@@ -1240,6 +1664,9 @@ export class NetWorthService {
       }
     }
 
+    // A chart's series: each month read once at the currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
     return this.computeWithRateFill(
       () =>
         this.foldMonthlyInvestments(
@@ -1249,6 +1676,8 @@ export class NetWorthService {
           currencies,
           start,
           end,
+          places,
+          userToday,
         ),
       (months) =>
         months.map((m) => ({
@@ -1273,6 +1702,8 @@ export class NetWorthService {
     currencies: Set<string>,
     start: string,
     end: string,
+    places: number,
+    userToday?: string,
   ): Promise<
     {
       month: string;
@@ -1302,6 +1733,7 @@ export class NetWorthService {
       defaultCurrency,
       start,
       end,
+      userToday,
     );
 
     const monthMap = new Map<string, FxAggregate>();
@@ -1403,13 +1835,10 @@ export class NetWorthService {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, aggregate]) => ({
         month,
-        // 4dp money precision, not whole units: the value carries into the
-        // period-result P&L and TWR, so the grosze must survive the fold and be
-        // rounded only for display at the surface.
-        value: roundMoney(aggregate.knownSubtotal),
-        securitiesValue: roundMoney(
-          securitiesMap.get(month)?.knownSubtotal ?? 0,
-        ),
+        // The currency's places, never whole units: the grosze survive, and
+        // a chart that wants whole units rounds at its own surface.
+        value: aggregate.knownSubtotalAt(places),
+        securitiesValue: securitiesMap.get(month)?.knownSubtotalAt(places) ?? 0,
         fxComplete: aggregate.isComplete,
         missingRatePairs: aggregate.missingPairs,
       }));
@@ -1628,6 +2057,40 @@ export class NetWorthService {
   }
 
   /**
+   * `getDailyInvestments` as the Portfolio Value report and the dashboard read
+   * it: each day's `value` and `securitiesValue` rounded once at the display
+   * currency's places from the day's own aggregates
+   * (`docs/specs/report-rounding-and-aggregation.md` section 6), not from the
+   * four-place figures the period result is worked out from.
+   */
+  async getDailyInvestmentsReport(
+    userId: string,
+    startDate?: string,
+    endDate?: string,
+    accountIds?: string[],
+    displayCurrency?: string,
+  ): Promise<DailyInvestmentValue[]> {
+    const loaded = await this.loadDailyInvestments(
+      userId,
+      { startDate, endDate, accountIds, displayCurrency },
+      false,
+    );
+    return this.readDailyAtPlaces(loaded);
+  }
+
+  /** Each day of `loaded` (those in `keep`, when given) read once at its currency's places. */
+  private async readDailyAtPlaces(
+    loaded: DailyInvestmentsWithPositions,
+    keep?: ReadonlySet<string>,
+  ): Promise<DailyInvestmentValue[]> {
+    return dailyInvestmentsAtPlaces(
+      loaded,
+      await reportPlacesOf(this.dataSource, loaded.currency),
+      keep,
+    );
+  }
+
+  /**
    * The daily series sampled for a long-range chart: the window's first day,
    * each month-end strictly inside it, and its last day
    * (`monthEndSampleDates`).
@@ -1643,6 +2106,9 @@ export class NetWorthService {
    *
    * "All time" (no `startDate`) opens where the period result's `all` window
    * does: the day before the scope's first investment transaction.
+   *
+   * A chart's series, so each point is read once at the display currency's
+   * places, as `getDailyInvestmentsReport` reads a day.
    */
   async getSampledInvestments(
     userId: string,
@@ -1667,7 +2133,7 @@ export class NetWorthService {
         end,
       );
     }
-    const { series } = await this.loadDailyInvestments(
+    const loaded = await this.loadDailyInvestments(
       userId,
       {
         startDate,
@@ -1678,11 +2144,12 @@ export class NetWorthService {
       },
       false,
     );
+    const { series } = loaded;
     if (series.length === 0) return series;
     const keep = new Set(
       monthEndSampleDates(series[0].date, series[series.length - 1].date),
     );
-    return series.filter((point) => keep.has(point.date));
+    return this.readDailyAtPlaces(loaded, keep);
   }
 
   /**
@@ -1779,6 +2246,8 @@ export class NetWorthService {
       series: [],
       positions: [],
       securities: new Map(),
+      currency: defaultCurrency,
+      readings: [],
     };
 
     let accountFilter: string;
@@ -1814,6 +2283,7 @@ export class NetWorthService {
     const start =
       startDate ||
       (await this.resolveInvestmentInception(
+        userId,
         investAccounts.map((a) => a.id),
         end,
       ));
@@ -1931,7 +2401,7 @@ export class NetWorthService {
       (result) => result.series,
       options,
     );
-    return { ...folded, securities: securityMap };
+    return { ...folded, securities: securityMap, currency: defaultCurrency };
   }
 
   /** The day-by-day fold of `getDailyInvestments`, at one rate index. */
@@ -1950,7 +2420,11 @@ export class NetWorthService {
       /** Also record what each day was folded from; see `DailyPositions`. */
       collectPositions?: boolean;
     },
-  ): { series: DailyInvestmentValue[]; positions: DailyPositions[] } {
+  ): {
+    series: DailyInvestmentValue[];
+    positions: DailyPositions[];
+    readings: DailyInvestmentReading[];
+  } {
     const {
       dates,
       invTxs,
@@ -1971,6 +2445,7 @@ export class NetWorthService {
 
     const result: DailyInvestmentValue[] = [];
     const positions: DailyPositions[] = [];
+    const readings: DailyInvestmentReading[] = [];
 
     for (const dateStr of dates) {
       // Process investment transactions up to this date
@@ -2076,7 +2551,7 @@ export class NetWorthService {
       // Everything above is the invested part; everything below is cash. The
       // aggregate is snapshotted here rather than accumulated twice, so the two
       // figures are one walk over one set of positions.
-      const securitiesSubtotal = dayValue.knownSubtotal;
+      const securitiesValue = FxAggregate.sum([dayValue]);
 
       // Add cash balances for INVESTMENT_CASH and standalone accounts. The walk
       // is over the accounts in scope, not over the maps the query returned: an
@@ -2108,6 +2583,7 @@ export class NetWorthService {
       }
       if (dayPositions) positions.push(dayPositions);
 
+      readings.push({ value: dayValue, securitiesValue });
       result.push({
         date: dateStr,
         // Carried at the money pipeline's 4dp precision, never whole units:
@@ -2118,7 +2594,7 @@ export class NetWorthService {
         // The securities-only subtotal of the very same fold, rounded the same
         // way `value` is, so `value - securitiesValue` is the cash the walk
         // above added and the two cannot disagree about a position.
-        securitiesValue: roundMoney(securitiesSubtotal),
+        securitiesValue: roundMoney(securitiesValue.knownSubtotal),
         fxComplete: dayValue.isComplete,
         missingRatePairs: dayValue.missingPairs,
         pricesComplete: unpricedSecurityIds.size === 0,
@@ -2128,7 +2604,7 @@ export class NetWorthService {
       });
     }
 
-    return { series: result, positions };
+    return { series: result, positions, readings };
   }
 
   /**
@@ -2188,7 +2664,7 @@ export class NetWorthService {
       opts.startDate ||
       (granularity === "monthEnd"
         ? await this.sampledInceptionStart(userId, scopeIds, end)
-        : await this.resolveInvestmentInception(scopeIds, end));
+        : await this.resolveInvestmentInception(userId, scopeIds, end));
 
     const brokerageIds = investAccounts
       .filter(
@@ -2293,6 +2769,10 @@ export class NetWorthService {
     const acctCurrency = new Map<string, string>();
     for (const a of investAccounts) acctCurrency.set(a.id, a.currency_code);
 
+    // Each point is read once at the currency's places, its bands apportioned
+    // from its total (docs/specs/report-rounding-and-aggregation.md rule 6,
+    // section 6).
+    const places = await reportPlacesOf(this.dataSource, defaultCurrency);
     return this.computeWithRateFill(
       async () =>
         this.foldInvestmentBreakdown(
@@ -2300,6 +2780,7 @@ export class NetWorthService {
           {
             granularity,
             limit,
+            places,
             defaultCurrency,
             sampleDates,
             invTxs,
@@ -2322,6 +2803,7 @@ export class NetWorthService {
     input: {
       granularity: InvestmentBreakdownGranularity;
       limit: number;
+      places: number;
       defaultCurrency: string;
       sampleDates: string[];
       invTxs: ReplayTransactionRow[];
@@ -2336,6 +2818,7 @@ export class NetWorthService {
     const {
       granularity,
       limit,
+      places,
       defaultCurrency,
       sampleDates,
       invTxs,
@@ -2353,8 +2836,8 @@ export class NetWorthService {
 
     const ungrouped: Array<{
       date: string;
-      valuesBySec: Map<string, number>;
-      cash: number;
+      valuesBySec: Map<string, FxAggregate>;
+      cash: FxAggregate;
       /** Scoped cash accounts with no balance for this point; see the point. */
       unknownCashAccountIds: string[];
       /** Securities held at this point that nothing could price; see the point. */
@@ -2395,7 +2878,7 @@ export class NetWorthService {
         txIdx++;
       }
 
-      const valuesBySec = new Map<string, number>();
+      const valuesBySec = new Map<string, FxAggregate>();
       // What this point alone is short of, so the reader learns WHICH security
       // and WHICH pair over WHICH dates rather than that "something" was
       // missing somewhere in the range (#1389). The whole-response
@@ -2431,7 +2914,9 @@ export class NetWorthService {
           pointMissingPairs.add(`${secCurrency}->${defaultCurrency}`);
           continue;
         }
-        valuesBySec.set(secId, (valuesBySec.get(secId) ?? 0) + value);
+        const held = valuesBySec.get(secId) ?? new FxAggregate();
+        held.addConverted(value);
+        valuesBySec.set(secId, held);
       }
 
       // Cash maps are keyed by the sample date itself: day strings for daily,
@@ -2470,7 +2955,7 @@ export class NetWorthService {
       ungrouped.push({
         date: sampleDate,
         valuesBySec,
-        cash: cashAggregate.knownSubtotal,
+        cash: cashAggregate,
         unknownCashAccountIds: [...unknownCashAccountIds].sort(),
         unpricedSecurityIds: [...unpricedSecurityIds].sort(),
         missingRatePairs: [...pointMissingPairs].sort(),
@@ -2481,6 +2966,7 @@ export class NetWorthService {
       ungrouped,
       securityMap,
       limit,
+      places,
     );
     return {
       granularity,
@@ -2564,14 +3050,20 @@ export class NetWorthService {
     );
     return first
       ? addDaysYMD(first, -1)
-      : this.resolveInvestmentInception(scopeIds, end);
+      : this.resolveInvestmentInception(userId, scopeIds, end);
   }
 
+  /**
+   * The scope's accounts are `userId`'s own (both callers filter on
+   * `a.user_id`), so an account with no rows falls back to the day it was
+   * created on `userId`'s calendar, as `resolveStartDate` does (#2649).
+   */
   private async resolveInvestmentInception(
+    userId: string,
     accountIds: string[],
     end: string,
   ): Promise<string> {
-    const rows: Array<{ earliest: string | Date | null }> =
+    const rows: Array<{ first_d: string | null; created_at: string | null }> =
       await this.scopedQuery(
         `WITH scoped AS (
             SELECT a.id, a.created_at FROM accounts a WHERE a.id = ANY($1::UUID[])
@@ -2590,18 +3082,17 @@ export class NetWorthService {
                AND it.status != 'VOID'
              GROUP BY it.account_id
           )
-          SELECT MIN(
-                   COALESCE(LEAST(ft.d, fi.d), s.created_at::DATE)
-                 )::TEXT AS earliest
+          SELECT TO_CHAR(LEAST(ft.d, fi.d), 'YYYY-MM-DD') AS first_d,
+                 TO_CHAR(s.created_at, ${UTC_INSTANT_TEXT_FORMAT}) AS created_at
             FROM scoped s
             LEFT JOIN first_tx ft ON ft.account_id = s.id
             LEFT JOIN first_inv fi ON fi.account_id = s.id`,
         [accountIds],
       );
-
-    const earliest = rows?.[0]?.earliest;
-    if (!earliest) return end;
-    const inception = this.toDateString(earliest);
+    const inception = await withScopedDb(this.dataSource, (m) =>
+      earliestOwnerDay(m, userId, rows ?? []),
+    );
+    if (!inception) return end;
     return inception > end ? end : inception;
   }
 
@@ -2724,35 +3215,48 @@ export class NetWorthService {
   /**
    * Rank securities by peak contribution, keep the top `limit` as their own
    * bands, roll the remainder into a single "other" band, and append a cash
-   * band when any cash is present. Each band value is rounded to whole units so
-   * the stacked bands add up exactly to the point total shown to the user.
+   * band when any cash is present. Each point's total is rounded once at
+   * `places`, the currency's own, and so is its securities subtotal; the
+   * security and "other" bands are apportioned from the securities subtotal
+   * (`FxAggregate.apportionUnits`, largest remainder) and the cash band is the
+   * total less it, so the stacked bands add up exactly to the total shown, no
+   * band is more than one unit off its own value
+   * (docs/specs/report-rounding-and-aggregation.md rule 6), and the total less
+   * the cash band is the securities' own rounding, the invested value the
+   * daily series reports for the same day (INV-PORTRESULT-002).
    */
   private groupSecurityBreakdown(
     ungrouped: Array<{
       date: string;
-      valuesBySec: Map<string, number>;
-      cash: number;
+      valuesBySec: Map<string, FxAggregate>;
+      cash: FxAggregate;
       unknownCashAccountIds: string[];
       unpricedSecurityIds: string[];
       missingRatePairs: string[];
     }>,
     securityMap: Map<string, Security>,
     limit: number,
+    places: number,
   ): {
     series: InvestmentBreakdownSeries[];
     points: InvestmentBreakdownPoint[];
   } {
     const peak = new Map<string, number>();
     for (const pt of ungrouped) {
-      for (const [secId, val] of pt.valuesBySec) {
+      for (const [secId, agg] of pt.valuesBySec) {
+        const val = agg.unroundedSubtotal;
         if (Math.abs(val) > Math.abs(peak.get(secId) ?? 0)) {
           peak.set(secId, val);
         }
       }
     }
 
+    // A band that reads as nothing at the currency's places all window long is
+    // not drawn: half a unit at `places` (half a cent for USD, half a yen for
+    // JPY, half a satoshi for a coin).
+    const halfUnit = 0.5 * 10 ** -places;
     const rankedSecIds = [...peak.entries()]
-      .filter(([, v]) => Math.abs(v) >= 0.005)
+      .filter(([, v]) => Math.abs(v) >= halfUnit)
       .sort((a, b) => {
         const diff = Math.abs(b[1]) - Math.abs(a[1]);
         if (diff !== 0) return diff;
@@ -2765,7 +3269,9 @@ export class NetWorthService {
     const topIds = rankedSecIds.slice(0, limit);
     const otherIds = new Set(rankedSecIds.slice(limit));
     const hasOther = otherIds.size > 0;
-    const hasCash = ungrouped.some((pt) => Math.abs(pt.cash) >= 0.005);
+    const hasCash = ungrouped.some(
+      (pt) => Math.abs(pt.cash.unroundedSubtotal) >= halfUnit,
+    );
 
     const series: InvestmentBreakdownSeries[] = topIds.map((secId) => {
       const sec = securityMap.get(secId);
@@ -2781,35 +3287,46 @@ export class NetWorthService {
     if (hasCash)
       series.push({ key: "cash", type: "cash", symbol: null, name: "" });
 
+    const unit = 10 ** places;
     const points: InvestmentBreakdownPoint[] = ungrouped.map((pt) => {
-      const values: Record<string, number> = {};
-      let total = 0;
-      // Each band and the cash band carry 4dp money precision, not whole units:
-      // the bands stack into `total`, so rounding each one lost grosze from the
-      // stacked total. Whole-unit rounding is a presentation step at the chart.
-      for (const secId of topIds) {
-        const v = roundMoney(pt.valuesBySec.get(secId) ?? 0);
-        values[secId] = v;
-        total += v;
-      }
+      // The bands as aggregates, in the order the series lists them; a
+      // security below the cutoff joins "other" before anything is rounded.
+      const bands: Array<[string, FxAggregate]> = topIds.map((secId) => [
+        secId,
+        pt.valuesBySec.get(secId) ?? new FxAggregate(),
+      ]);
       if (hasOther) {
-        let otherSum = 0;
-        for (const secId of otherIds)
-          otherSum += pt.valuesBySec.get(secId) ?? 0;
-        const v = roundMoney(otherSum);
-        values.other = v;
-        total += v;
+        const other = FxAggregate.sum(
+          [...otherIds].flatMap((secId) => {
+            const agg = pt.valuesBySec.get(secId);
+            return agg ? [agg] : [];
+          }),
+        );
+        bands.push(["other", other]);
       }
+      // Cash is not apportioned with the securities: a unit it gave up or
+      // took would move the invested value (the total less the cash band) a
+      // unit off the securities' own rounding.
+      const securities = FxAggregate.sum(bands.map(([, agg]) => agg));
+      const units = FxAggregate.apportionUnits(
+        bands.map(([, agg]) => agg),
+        places,
+      );
+      const securityUnits = securities.unitsAt(places);
+      const totalUnits = hasCash
+        ? FxAggregate.sum([securities, pt.cash]).unitsAt(places)
+        : securityUnits;
+      const values: Record<string, number> = {};
+      bands.forEach(([key], i) => {
+        values[key] = units[i] === 0 ? 0 : units[i] / unit;
+      });
       if (hasCash) {
-        const v = roundMoney(pt.cash);
-        values.cash = v;
-        total += v;
+        const cashUnits = Number(totalUnits - securityUnits);
+        values.cash = cashUnits === 0 ? 0 : cashUnits / unit;
       }
       return {
         date: pt.date,
-        // Rounded once after summing the 4dp bands so float drift does not leak
-        // into the stacked total.
-        total: roundMoney(total),
+        total: totalUnits === 0n ? 0 : Number(totalUnits) / unit,
         values,
         cashComplete: pt.unknownCashAccountIds.length === 0,
         unknownCashAccountIds: pt.unknownCashAccountIds,
@@ -2827,6 +3344,10 @@ export class NetWorthService {
     account: Account,
   ): Promise<void> {
     const openingBalance = Number(account.openingBalance) || 0;
+    const zone = await withScopedDb(this.dataSource, (m) =>
+      userDayTimezone(m, userId),
+    );
+    const userToday = todayInTimezoneOrUtc(zone);
 
     const [{ earliest }] = await this.scopedQuery<EarliestRow>(
       `SELECT MIN(transaction_date) as earliest
@@ -2836,7 +3357,7 @@ export class NetWorthService {
       [account.id],
     );
 
-    let startDate = this.resolveStartDate(account, earliest);
+    let startDate = this.resolveStartDate(account, earliest, zone);
 
     // For ASSET with dateAcquired, ensure we start from the earlier of dateAcquired or first tx
     if (account.accountType === AccountType.ASSET && account.dateAcquired) {
@@ -2851,7 +3372,7 @@ export class NetWorthService {
         FROM transactions
         WHERE account_id = $1
           AND ${ledgerMovementPredicate("")}
-          AND transaction_date <= CURRENT_DATE
+          AND transaction_date <= $4::DATE
         GROUP BY 1
       )
       SELECT m.month::DATE as month,
@@ -2861,12 +3382,12 @@ export class NetWorthService {
              )) as balance
       FROM generate_series(
         DATE_TRUNC('month', $3::DATE)::TIMESTAMP,
-        DATE_TRUNC('month', CURRENT_DATE)::TIMESTAMP,
+        DATE_TRUNC('month', $4::DATE)::TIMESTAMP,
         '1 month'::INTERVAL
       ) m(month)
       LEFT JOIN monthly_tx_sums mts ON mts.month = m.month::DATE
       ORDER BY m.month`,
-      [account.id, openingBalance, startDate],
+      [account.id, openingBalance, startDate, userToday],
     );
 
     // Determine dateAcquired month for ASSET zeroing
@@ -2905,6 +3426,10 @@ export class NetWorthService {
     account: Account,
   ): Promise<void> {
     const openingBalance = Number(account.openingBalance) || 0;
+    const zone = await withScopedDb(this.dataSource, (m) =>
+      userDayTimezone(m, userId),
+    );
+    const userToday = todayInTimezoneOrUtc(zone);
 
     // Find earliest date from both regular and investment transactions
     const [{ earliest }] = await this.scopedQuery<EarliestRow>(
@@ -2929,7 +3454,7 @@ export class NetWorthService {
     const startDate =
       dates.length > 0
         ? dates.sort()[0]
-        : account.createdAt.toISOString().substring(0, 10);
+        : todayInTimezoneOrUtc(zone, account.createdAt);
 
     // Compute cost-basis via cumulative transaction sums
     const costRows = await this.scopedQuery<MonthlyBalanceRow>(
@@ -2939,7 +3464,7 @@ export class NetWorthService {
         FROM transactions
         WHERE account_id = $1
           AND ${ledgerMovementPredicate("")}
-          AND transaction_date <= CURRENT_DATE
+          AND transaction_date <= $4::DATE
         GROUP BY 1
       )
       SELECT m.month::DATE as month,
@@ -2949,12 +3474,12 @@ export class NetWorthService {
              )) as balance
       FROM generate_series(
         DATE_TRUNC('month', $3::DATE)::TIMESTAMP,
-        DATE_TRUNC('month', CURRENT_DATE)::TIMESTAMP,
+        DATE_TRUNC('month', $4::DATE)::TIMESTAMP,
         '1 month'::INTERVAL
       ) m(month)
       LEFT JOIN monthly_tx_sums mts ON mts.month = m.month::DATE
       ORDER BY m.month`,
-      [account.id, openingBalance, startDate],
+      [account.id, openingBalance, startDate, userToday],
     );
 
     const costByMonth = new Map<string, number>();
@@ -2966,7 +3491,7 @@ export class NetWorthService {
     }
 
     // Load investment transactions for holdings replay (exclude future-dated)
-    const today = formatDateYMDLocal(new Date());
+    const today = userToday;
     const invTxs = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(InvestmentTransaction).find({
         where: {
@@ -3022,6 +3547,7 @@ export class NetWorthService {
             account.currencyCode,
             months[0],
             months[months.length - 1],
+            userToday,
           )
         : new Map();
 
@@ -3315,6 +3841,7 @@ export class NetWorthService {
     defaultCurrency: string,
     startDate: string,
     endDate: string,
+    today?: string,
   ): Promise<RateIndex> {
     return buildRateIndex(
       (sql, params) => this.scopedQuery(sql, params),
@@ -3323,6 +3850,7 @@ export class NetWorthService {
       startDate,
       endDate,
       this.monthEndDate(endDate),
+      today,
     );
   }
 
@@ -3349,9 +3877,17 @@ export class NetWorthService {
     return convertAtDate(amount, from, to, monthEnd, rateIndex, this.logger);
   }
 
+  /**
+   * Where an account's snapshots begin: its first ledger row, an asset's
+   * acquisition date, else the day it was created on the OWNER's calendar
+   * (`zone`, from `userDayTimezone`), never the UTC date of `created_at`: an
+   * account opened on a western evening would otherwise start the next day,
+   * after the owner's today, and drop out of their current month (#2649).
+   */
   private resolveStartDate(
     account: Account,
     earliest: DateColumn | null,
+    zone: string,
   ): string {
     if (earliest) {
       return this.toDateString(earliest);
@@ -3359,7 +3895,7 @@ export class NetWorthService {
     if (account.accountType === AccountType.ASSET && account.dateAcquired) {
       return this.toDateString(account.dateAcquired);
     }
-    return account.createdAt.toISOString().substring(0, 10);
+    return todayInTimezoneOrUtc(zone, account.createdAt);
   }
 
   private toDateString(value: string | Date): string {

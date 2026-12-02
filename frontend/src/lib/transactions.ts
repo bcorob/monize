@@ -17,15 +17,19 @@ import {
   BulkUpdateResult,
   BulkDeleteData,
   BulkDeleteResult,
+  ReportBulkPreview,
   MonthlyTotal,
   FxFeeMonthlyTotal,
+  FxFeeTotals,
   GroupedTotal,
   RecurringChargeInfo,
   StaleUnreconciledSummary,
   RegisterFilterOptions,
   TransactionExportRow,
+  DeletedTransactionsQuery,
+  PaginatedDeletedTransactions,
 } from '@/types/transaction';
-import { invalidateBalanceCaches } from './apiCache';
+import { dedupe, invalidateBalanceCaches } from './apiCache';
 import { API_MAX_PAGE_LIMIT } from './api-page-limits';
 
 /** Convert array filter params to comma-separated strings for the API. */
@@ -70,7 +74,10 @@ function buildFilterParams(params?: {
   return result;
 }
 
+export type IncomeExpenseSide = 'income' | 'expense';
+
 export interface TransactionsGetAllParams {
+  reportSide?: IncomeExpenseSide;
   accountId?: string;
   accountIds?: string[];
   startDate?: string;
@@ -116,6 +123,7 @@ export type TransactionsRegisterFilterParams = Omit<
 function buildRegisterFilterParams(params?: TransactionsRegisterFilterParams) {
   return {
     ...buildFilterParams(params),
+    reportSide: params?.reportSide,
     startDate: params?.startDate,
     endDate: params?.endDate,
     search: params?.search,
@@ -136,6 +144,13 @@ export const transactionsApi = {
   create: async (data: CreateTransactionData): Promise<Transaction> => {
     const response = await apiClient.post<Transaction>('/transactions', data);
     invalidateBalanceCaches();
+    return response.data;
+  },
+
+  // The audit of deleted transactions. Never cached: a delete must show on the
+  // next read, and nothing here invalidates it.
+  getDeleted: async (params?: DeletedTransactionsQuery): Promise<PaginatedDeletedTransactions> => {
+    const response = await apiClient.get<PaginatedDeletedTransactions>('/transactions/deleted', { params });
     return response.data;
   },
 
@@ -267,6 +282,15 @@ export const transactionsApi = {
     return response.data;
   },
 
+  // Confirm a provisional (estimated) amount as it stands. No amount and no
+  // balance moves, but every balance surface's provisional count does, so the
+  // cached balance reads are dropped as after any other write to a leg.
+  confirmAmount: async (id: string): Promise<Transaction> => {
+    const response = await apiClient.post<Transaction>(`/transactions/${id}/confirm-amount`);
+    invalidateBalanceCaches();
+    return response.data;
+  },
+
   // Update transaction status
   updateStatus: async (id: string, status: TransactionStatus): Promise<Transaction> => {
     const response = await apiClient.patch<Transaction>(`/transactions/${id}/status`, {
@@ -306,6 +330,23 @@ export const transactionsApi = {
     });
     return response.data;
   },
+
+  /**
+   * The date of the user's first transaction (YYYY-MM-DD), or `null` with none:
+   * how far back a report's list of earlier years reaches. The unfiltered
+   * summary's own `firstTransactionDate`, asked once and kept for ten minutes.
+   */
+  getFirstTransactionDate: async (): Promise<string | null> =>
+    dedupe(
+      'transactions:first-date',
+      async () => {
+        const response = await apiClient.get<TransactionSummary>('/transactions/summary', {
+          timeout: 60000,
+        });
+        return response.data.firstTransactionDate ?? null;
+      },
+      600_000,
+    ),
 
   // Get totals grouped by category or payee under the same filters as the summary
   getGroupedTotals: async (params: {
@@ -412,6 +453,7 @@ export const transactionsApi = {
 
   // Get monthly transaction totals (for category/payee bar chart)
   getMonthlyTotals: async (params?: {
+    reportSide?: IncomeExpenseSide;
     accountIds?: string[];
     startDate?: string;
     endDate?: string;
@@ -424,6 +466,7 @@ export const transactionsApi = {
   }): Promise<MonthlyTotal[]> => {
     const apiParams = {
       ...buildFilterParams(params),
+      reportSide: params?.reportSide,
       startDate: params?.startDate,
       endDate: params?.endDate,
       search: params?.search,
@@ -445,6 +488,24 @@ export const transactionsApi = {
       '/transactions/fx-fee-summary',
       { params: { accountId }, timeout: 60000 },
     );
+    return response.data;
+  },
+
+  // The Foreign Currency Fees report's totals across accounts, each column,
+  // the grand total and each average read once on the server.
+  getFxFeeTotals: async (
+    accountIds: readonly string[],
+    currencyCodes?: readonly string[],
+  ): Promise<FxFeeTotals> => {
+    const response = await apiClient.get<FxFeeTotals>('/transactions/fx-fee-totals', {
+      params: {
+        accountIds: accountIds.join(','),
+        ...(currencyCodes && currencyCodes.length > 0
+          ? { currencyCodes: currencyCodes.join(',') }
+          : {}),
+      },
+      timeout: 60000,
+    });
     return response.data;
   },
 
@@ -611,6 +672,11 @@ export const transactionsApi = {
       { transactionIds, reconciledDate },
     );
     invalidateBalanceCaches();
+    return response.data;
+  },
+
+  previewReportBulk: async (action: 'update' | 'delete', data: BulkUpdateData): Promise<ReportBulkPreview> => {
+    const response = await apiClient.post<ReportBulkPreview>(`/transactions/bulk-${action}/preview`, data);
     return response.data;
   },
 

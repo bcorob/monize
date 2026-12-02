@@ -278,6 +278,52 @@ describe('SecurityPerformanceReport', () => {
     expect(screen.getByText('Annualized Return')).toBeInTheDocument();
   });
 
+  it("reads a security held in two accounts as the exact sum of the two (issue #2414)", async () => {
+    // 1.0007 + 1.0143 is 2.0149999999999997 in doubles, which read $2.01; the
+    // exact sum, 2.015, reads $2.02.
+    const [base] = mockHoldings;
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({
+      holdings: [
+        { ...base, marketValue: 1.0007, costBasis: 0.5 },
+        { ...base, id: 'h-2', accountId: 'acc-2', marketValue: 1.0143, costBasis: 0.5 },
+      ],
+    });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    const card = (await screen.findByText('Current Value')).parentElement as HTMLElement;
+    expect(card.textContent).toContain('$2.02');
+  });
+
+  it('reads the total return as the exact difference of value and cost (issue #2414)', async () => {
+    // 1.0050 - 0.5000 is 0.5049999999999999 in doubles, which read $0.50; the
+    // exact 0.505 reads $0.51.
+    const [base] = mockHoldings;
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({
+      holdings: [{ ...base, marketValue: 1.005, costBasis: 0.5 }],
+    });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    const card = (await screen.findByText('Total Return')).parentElement as HTMLElement;
+    expect(card.textContent).toContain('$0.51');
+    expect(card.textContent).not.toContain('$0.50');
+  });
+
   it('renders price chart with price data', async () => {
     mockGetSecurities.mockResolvedValue(mockSecurities);
     mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
@@ -298,6 +344,47 @@ describe('SecurityPerformanceReport', () => {
       expect(screen.getByText('Price History - AAPL')).toBeInTheDocument();
     });
     expect(screen.getByTestId('area-chart')).toBeInTheDocument();
+  });
+
+  it('draws a calendar period from the close before it opens, and steps it back', async () => {
+    window.localStorage.setItem(
+      'reports.security-performance.range',
+      JSON.stringify({ dateRange: '1m', startDate: '', endDate: '' }),
+    );
+    mockGetSecurities.mockResolvedValue(mockSecurities);
+    mockGetPortfolioSummary.mockResolvedValue({ holdings: mockHoldings });
+    mockGetSecurityPrices.mockResolvedValue([]);
+    mockGetTransactions.mockResolvedValue({ data: [], pagination: { hasMore: false } });
+
+    render(<SecurityPerformanceReport />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: SELECT_PLACEHOLDER })).toBeInTheDocument();
+    });
+    await selectSecurity('AAPL - Apple Inc.');
+
+    // 1M is this calendar month, measured from the last close of the previous one.
+    const now = new Date();
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const lastOfPrevious = new Date(now.getFullYear(), now.getMonth(), 0);
+    await waitFor(() =>
+      expect(mockGetSecurityPrices).toHaveBeenLastCalledWith('s-1', {
+        startDate: ymd(lastOfPrevious),
+        endDate: ymd(now),
+      }),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Previous period' }));
+    });
+    const lastOfTwoBack = new Date(now.getFullYear(), now.getMonth() - 1, 0);
+    await waitFor(() =>
+      expect(mockGetSecurityPrices).toHaveBeenLastCalledWith('s-1', {
+        startDate: ymd(lastOfTwoBack),
+        endDate: ymd(lastOfPrevious),
+      }),
+    );
+    window.localStorage.removeItem('reports.security-performance.range');
   });
 
   it('switches to transactions view', async () => {

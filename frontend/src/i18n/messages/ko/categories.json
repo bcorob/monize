@@ -16,7 +16,10 @@
     "summaryTotal": "전체 카테고리",
     "summaryIncome": "수입 카테고리",
     "summaryExpense": "지출 카테고리",
-    "summaryTopLevel": "최상위"
+    "summaryTopLevel": "최상위",
+    "eyebrow": "카테고리 목록",
+    "filterTransfers": "이체 ({count})",
+    "summaryTransfer": "이체 카테고리"
   },
   "empty": {
     "heading": "카테고리가 없습니다",
@@ -69,7 +72,8 @@
     "iconNone": "아이콘 없음",
     "descriptionLabel": "설명 (선택 사항)",
     "submitCreate": "카테고리 만들기",
-    "submitUpdate": "카테고리 업데이트"
+    "submitUpdate": "카테고리 업데이트",
+    "typeTransfer": "이체"
   },
   "list": {
     "emptyHeading": "카테고리를 찾을 수 없음",
@@ -83,15 +87,17 @@
     "badgeExpense": "지출",
     "systemBadge": "(시스템)",
     "inheritedColorTitle": "상위에서 상속됨",
-    "viewTransactionsTitle": "이 카테고리의 거래 보기"
+    "viewTransactionsTitle": "이 카테고리의 거래 보기",
+    "badgeTransfer": "이체"
   },
   "deleteDialog": {
     "title": "\"{name}\" 삭제",
     "checkingUsage": "사용 여부 확인 중...",
-    "usedBy": "이 카테고리는 {count, plural, one {# 항목} other {# 항목}}(거래 및/또는 예정된 청구서 및 입금)에서 사용 중입니다.",
+    "usedBy": "이 카테고리는 {count, plural, other {#개 항목}}에서 사용 중입니다: 거래, 예약된 청구 및 입금, 예산, 규칙, 보고서 등.",
     "reassignLabel": "재할당:",
     "leaveUncategorized": "미분류로 남기기",
     "safeToDelete": "이 카테고리는 사용되지 않습니다. 안전하게 삭제할 수 있습니다.",
+    "usageUnknown": "이 카테고리가 어디에서 사용되는지 확인하지 못했습니다. 아직 사용 중이면 삭제가 거부되며 아무것도 변경되지 않습니다.",
     "cannotUndo": "이 작업은 실행 취소할 수 없습니다."
   },
   "validation": {

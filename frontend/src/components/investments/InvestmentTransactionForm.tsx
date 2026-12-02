@@ -8,6 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
@@ -54,10 +55,14 @@ import {
 } from '@/lib/format';
 import { getErrorCode, getErrorMessage } from '@/lib/errors';
 import {
+  actionTakesChargeLines,
+  actionTakesIncomeCategory,
   baseInvestmentAction,
+  cashDistributionGross,
   redemptionTotalWithInterest,
   supportsAccruedInterest,
 } from '@/lib/investment-actions';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { exchangeRatesApi } from '@/lib/exchange-rates';
 import { useDateFormat } from '@/hooks/useDateFormat';
@@ -70,6 +75,10 @@ import {
   useTransactionSubmitMode,
 } from '@/hooks/useTransactionSubmitMode';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { accountSelectOption } from '@/lib/account-utils';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { useForeignCurrencyLabel } from '@/hooks/useMainAccountName';
+import { RecentInvestmentTransactionsPopover } from './RecentInvestmentTransactionsPopover';
 
 const logger = createLogger('InvestmentTxForm');
 
@@ -133,6 +142,12 @@ interface InvestmentTransactionFormProps {
   accounts: Account[];
   allAccounts?: Account[];  // All accounts for funding dropdown (if not provided, uses accounts)
   transaction?: InvestmentTransaction;
+  /**
+   * A row to copy into a NEW entry (the register's Duplicate). The form is in
+   * create mode: the source row is never written, the date is today and the
+   * status starts unreconciled. Ignored when `transaction` is set.
+   */
+  duplicateFrom?: InvestmentTransaction;
   defaultAccountId?: string;
   /**
    * The day a new trade is filed under, `YYYY-MM-DD`.
@@ -171,9 +186,14 @@ interface InvestmentTransactionFormFieldsProps
   defaultAction?: InvestmentFormAction;
 }
 
-/** How a security reads in the Security field and its list. */
-const securityOptionLabel = (s: Pick<Security, 'symbol' | 'name' | 'currencyCode'>): string =>
-  `${s.symbol} - ${s.name} (${s.currencyCode})`;
+/**
+ * How a security reads in the Security field and its list: symbol and name,
+ * with its currency when that is not the reader's default.
+ */
+const securityOptionLabel = (
+  s: Pick<Security, 'symbol' | 'name' | 'currencyCode'>,
+  foreignCurrencyLabel: (label: string, currencyCode: string) => string,
+): string => foreignCurrencyLabel(`${s.symbol} - ${s.name}`, s.currencyCode);
 
 /**
  * What a "+ Create" typed into the Security field prefills the new security
@@ -256,10 +276,45 @@ function deriveSplitOldSharesDefault(
   return deriveSplitNewSharesDefault(storedQuantity) === undefined ? undefined : 1;
 }
 
+/**
+ * What a new entry copies from an existing row, shared by Duplicate and the
+ * history button's quick-fill so the two cannot copy different things.
+ *
+ * Left out on purpose: the account and the date (each caller decides those),
+ * the status (a copy starts unreconciled), the exchange rate (it belongs to the
+ * source's trade date, so the new date's rate is looked up, INV-FX-001) and the
+ * bond series (the form re-derives it from the new date). A transfer leg comes
+ * back as the create-only 'TRANSFER', the one way a new transfer is entered.
+ */
+function copiedFieldsFrom(source: InvestmentTransaction) {
+  const isTransferLeg = source.action === 'TRANSFER_IN' || source.action === 'TRANSFER_OUT';
+  const amountOnly = actionIn(source.action, amountOnlyActions);
+  const isSplitRow = source.action === 'SPLIT';
+  return {
+    action: (isTransferLeg ? 'TRANSFER' : source.action) as InvestmentFormAction,
+    securityId: source.securityId || source.security?.id || '',
+    fundingAccountId: isTransferLeg ? '' : source.fundingAccountId || '',
+    quantity: amountOnly ? undefined : (source.quantity ?? undefined),
+    // An amount-only action keeps its amount in the price field. A copy takes
+    // what its source deposited, the net: the source's fees and taxes are its
+    // own lines, which a new entry does not inherit and no field here shows,
+    // so copying the gross would deposit more than the source did.
+    price: amountOnly ? (source.totalAmount ?? undefined) : (source.price ?? undefined),
+    commission: amountOnly ? undefined : (source.commission ?? undefined),
+    accruedInterest: supportsAccruedInterest(source.action)
+      ? source.accruedInterest
+      : undefined,
+    description: source.description || '',
+    splitNewShares: isSplitRow ? deriveSplitNewSharesDefault(source.quantity) : undefined,
+    splitOldShares: isSplitRow ? deriveSplitOldSharesDefault(source.quantity) : undefined,
+  };
+}
+
 function InvestmentTransactionFormFields({
   accounts,
   allAccounts,
   transaction,
+  duplicateFrom: duplicateFromProp,
   defaultAccountId,
   defaultDate,
   onSuccess,
@@ -271,11 +326,16 @@ function InvestmentTransactionFormFields({
   defaultAction,
 }: InvestmentTransactionFormFieldsProps) {
   const t = useTranslations('investments');
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   // Status strings are shared with the cash register's form.
   const tStatus = useTranslations('transactions');
   // Embedded inside a split transaction: the parent owns account, date and
   // status; the backend refuses direct changes to them.
   const isEmbedded = !!transaction?.transactionSplitId;
+  // Editing wins over duplicating; a duplicate is otherwise a create.
+  const duplicateFrom = transaction ? undefined : duplicateFromProp;
+  // The row whose security the form opens on, whether edited or copied.
+  const initSource = transaction ?? duplicateFrom;
   const actionLabels: Record<InvestmentAction, string> = {
     BUY: t('transactionForm.actionBuy'),
     SELL: t('transactionForm.actionSell'),
@@ -299,6 +359,7 @@ function InvestmentTransactionFormFields({
   const { defaultCurrency, formatCurrency, formatShareQuantity, formatPrice, formatNumber } =
     useNumberFormat();
   const { formatDate } = useDateFormat();
+  const userToday = useFinancialToday();
   const [isLoading, setIsLoading] = useState(false);
   // What the submit button does once a *new* transaction has been created.
   // Kept under its own key: entering a batch of trades and entering a batch of
@@ -307,6 +368,11 @@ function InvestmentTransactionFormFields({
     INVESTMENT_TRANSACTION_SUBMIT_MODE_KEY,
   );
   const canCreateAnother = !transaction && !!onCreateAnother;
+  // The history button fills a fresh entry; an edit or a duplicate already
+  // carries a row of its own, as in the cash form.
+  const canQuickFill = !transaction && !duplicateFrom;
+  const [showRecentPopover, setShowRecentPopover] = useState(false);
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
   const [securities, setSecurities] = useState<Security[]>([]);
   const [securitiesLoaded, setSecuritiesLoaded] = useState(false);
   // The new-security dialog, opened from the Security field's "+ Create";
@@ -397,9 +463,12 @@ function InvestmentTransactionFormFields({
           // known to react-hook-form from the first render.
           destinationAccountId: '',
           quantity: transaction.quantity ?? 0,
-          // For amount-only actions, use totalAmount as the price field value
+          // An amount-only action keeps its amount in the price field: the
+          // gross, which is what the server derives the net from by taking the
+          // row's charges off it. Loading the stored total (the net) here would
+          // take the charges off a second time on the next save.
           price: actionIn(transaction.action, amountOnlyActions)
-            ? (transaction.totalAmount ?? 0)
+            ? cashDistributionGross(transaction)
             : (transaction.price ?? 0),
           commission: transaction.commission ?? 0,
           accruedInterest: transaction.accruedInterest ?? 0,
@@ -424,23 +493,36 @@ function InvestmentTransactionFormFields({
               ? deriveSplitOldSharesDefault(transaction.quantity)
               : undefined,
         }
-      : {
-          accountId: defaultAccountId || '',
-          action: defaultAction ?? 'BUY',
-          transactionDate:
-            defaultDate ||
-            getRememberedTransactionDate(LAST_INVESTMENT_TRANSACTION_DATE_KEY),
-          fundingAccountId: '',
-          destinationAccountId: '',
-          quantity: undefined,
-          price: undefined,
-          commission: undefined,
-          exchangeRate: undefined,
-          description: '',
-          status: TransactionStatus.UNRECONCILED,
-          splitNewShares: undefined,
-          splitOldShares: undefined,
-        },
+      : duplicateFrom
+        ? {
+            ...copiedFieldsFrom(duplicateFrom),
+            // A transfer is entered from its source: the OUT leg's account is
+            // the source, the IN leg's the destination; the other side is read
+            // from the paired leg once it loads.
+            accountId: duplicateFrom.action === 'TRANSFER_IN' ? '' : duplicateFrom.accountId,
+            destinationAccountId:
+              duplicateFrom.action === 'TRANSFER_IN' ? duplicateFrom.accountId : '',
+            transactionDate: userToday,
+            exchangeRate: undefined,
+            status: TransactionStatus.UNRECONCILED,
+          }
+        : {
+            accountId: defaultAccountId || '',
+            action: defaultAction ?? 'BUY',
+            transactionDate:
+              defaultDate ||
+              getRememberedTransactionDate(LAST_INVESTMENT_TRANSACTION_DATE_KEY, userToday),
+            fundingAccountId: '',
+            destinationAccountId: '',
+            quantity: undefined,
+            price: undefined,
+            commission: undefined,
+            exchangeRate: undefined,
+            description: '',
+            status: TransactionStatus.UNRECONCILED,
+            splitNewShares: undefined,
+            splitOldShares: undefined,
+          },
   });
 
   useFormDirtyNotify(isDirty, onDirtyChange);
@@ -484,6 +566,10 @@ function InvestmentTransactionFormFields({
     watchedSplitOldShares > 0 ? watchedSplitNewShares / watchedSplitOldShares : 0;
 
   const allAccountsSource = allAccounts || accounts;
+  const accountsById = useMemo(
+    () => new Map(allAccountsSource.map((a) => [a.id, a])),
+    [allAccountsSource],
+  );
 
   // Derive currency from selected account
   const accountCurrency = useMemo(() => {
@@ -651,6 +737,14 @@ function InvestmentTransactionFormFields({
     onConversionStateChange?.(needsConversion);
   }, [needsConversion, onConversionStateChange]);
 
+  // The fees and taxes a stored distribution carries. No field shows them yet,
+  // so they are the row's own and never the hidden commission field's, which
+  // may still hold what was typed for another action.
+  const storedDistributionCharges =
+    transaction && actionIn(transaction.action, amountOnlyActions)
+      ? Number(transaction.commission) || 0
+      : 0;
+
   // Calculate total amount
   const totalAmount = useMemo(() => {
     if (actionIn(watchedAction, quantityPriceActions)) {
@@ -665,13 +759,17 @@ function InvestmentTransactionFormFields({
         ? redemptionTotalWithInterest(proceeds, watchedAccruedInterest)
         : proceeds;
     }
-    return watchedPrice; // For amount-only actions, price is used as the amount
+    // An amount-only action: the amount typed is what the distribution paid,
+    // and the total is what arrives, that amount less the fees and taxes the
+    // row already carries (none on a new one).
+    return roundToDecimals(watchedPrice - storedDistributionCharges, 4);
   }, [
     watchedAction,
     watchedQuantity,
     watchedPrice,
     watchedCommission,
     watchedAccruedInterest,
+    storedDistributionCharges,
   ]);
 
   // Set when the person types the rate (or the converted total it derives
@@ -784,9 +882,26 @@ function InvestmentTransactionFormFields({
   );
 
   /**
-   * The user typed the total, so the total is the fact and the price follows
-   * it -- the inverse of the `totalAmount` memo above, at the price column's
-   * own ten decimals (INV-TRADE-001).
+   * Set while the commission on screen is one `handleTotalAmountChange` wrote
+   * as the remainder of a typed total, so a later total that no longer leaves
+   * a remainder takes it back out instead of treating it as the person's fee.
+   */
+  const commissionFromTotal = useRef(false);
+
+  /**
+   * The user typed the total, so the total is the fact (INV-TRADE-001).
+   *
+   * When the person typed the price as well, quantity x price is what the
+   * shares cost and the remainder is the commission, the way a broker's
+   * confirmation reads (#2267): 10 x 100 for a total of 1,005 is a 5 fee, not
+   * a price of 100.50. A buy's total above the shares, or a sale's below
+   * them, is that remainder; the typed price is kept as typed, so a keystroke
+   * that passed through a smaller total does not lose it.
+   *
+   * Otherwise (no typed price, a total that leaves no remainder, or a
+   * redemption whose total carries the engine's accrued interest) the price
+   * follows the total -- the inverse of the `totalAmount` memo above, at the
+   * price column's own ten decimals.
    *
    * Nothing to derive without shares to divide by, and a total smaller than
    * the commission would imply a negative price, which is not a price; both
@@ -795,17 +910,37 @@ function InvestmentTransactionFormFields({
   const handleTotalAmountChange = (value: number | undefined) => {
     if (value === undefined || value === null) return;
     if (!watchedQuantity) return;
+    const base = baseInvestmentAction(watchedAction);
+    const buySide = base === 'BUY' || base === 'REINVEST';
+    const basis = typedPriceBasis.current;
+    const typedPrice =
+      basis?.kind === 'price' && basis.value > 0 && !supportsAccruedInterest(watchedAction)
+        ? basis.value
+        : null;
+    if (typedPrice !== null) {
+      const subtotal = roundToDecimals(watchedQuantity * typedPrice, 4);
+      const remainder = roundToDecimals(buySide ? value - subtotal : subtotal - value, 4);
+      if (remainder >= 0) {
+        commissionFromTotal.current = true;
+        if (watchedPrice !== typedPrice) {
+          setValue('price', typedPrice, { shouldDirty: true, shouldValidate: true });
+        }
+        setValue('commission', remainder, { shouldDirty: true, shouldValidate: true });
+        return;
+      }
+    }
+    const commission = commissionFromTotal.current ? 0 : watchedCommission;
     const proceeds = supportsAccruedInterest(watchedAction)
       ? value - watchedAccruedInterest
       : value;
-    const base = baseInvestmentAction(watchedAction);
-    const gross =
-      base === 'BUY' || base === 'REINVEST'
-        ? proceeds - watchedCommission
-        : proceeds + watchedCommission;
+    const gross = buySide ? proceeds - commission : proceeds + commission;
     if (!(gross > 0)) return;
+    if (commissionFromTotal.current) {
+      commissionFromTotal.current = false;
+      setValue('commission', 0, { shouldDirty: true, shouldValidate: true });
+    }
     priceEditedByPerson.current = true;
-    typedPriceBasis.current = { kind: 'total', value };
+    if (typedPrice === null) typedPriceBasis.current = { kind: 'total', value };
     setValue('price', roundToDecimals(gross / watchedQuantity, 10), {
       shouldDirty: true,
       shouldValidate: true,
@@ -825,8 +960,8 @@ function InvestmentTransactionFormFields({
     const loadSecurities = async () => {
       try {
         const data = await investmentsApi.getSecurities();
-        if (transaction?.security && !data.some((s) => s.id === transaction.security!.id)) {
-          data.push(transaction.security);
+        if (initSource?.security && !data.some((s) => s.id === initSource.security!.id)) {
+          data.push(initSource.security);
         }
         setSecurities(data);
       } catch (error) {
@@ -1015,20 +1150,93 @@ function InvestmentTransactionFormFields({
         .filter((h) => Number(h.quantity) >= 0.0001 && h.security)
         .map((h) => ({
           value: h.securityId,
-          label: securityOptionLabel(h.security),
+          label: securityOptionLabel(h.security, foreignCurrencyLabel),
         })),
-    [transferSourceHoldings],
+    [transferSourceHoldings, foreignCurrencyLabel],
   );
 
-  // Re-sync form values when editing and securities are loaded
+  // Re-sync form values when editing (or duplicating) and securities are loaded
   useEffect(() => {
-    if (transaction && securities.length > 0) {
-      const securityId = transaction.securityId || transaction.security?.id;
+    if (initSource && securities.length > 0) {
+      const securityId = initSource.securityId || initSource.security?.id;
       if (securityId) {
         setValue('securityId', securityId);
       }
     }
-  }, [transaction, securities, setValue]);
+  }, [initSource, securities, setValue]);
+
+  // A duplicated transfer leg names one side of the pair; the other side is
+  // the paired leg's account. Read once, into whichever side the copy lacks.
+  useEffect(() => {
+    if (
+      !duplicateFrom?.linkedTransactionId ||
+      (duplicateFrom.action !== 'TRANSFER_IN' && duplicateFrom.action !== 'TRANSFER_OUT')
+    ) {
+      return;
+    }
+    let cancelled = false;
+    investmentsApi
+      .getTransaction(duplicateFrom.linkedTransactionId)
+      .then((linked) => {
+        if (cancelled) return;
+        setValue(
+          duplicateFrom.action === 'TRANSFER_OUT' ? 'destinationAccountId' : 'accountId',
+          linked.accountId,
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) logger.error('Failed to load the duplicated transfer\'s paired leg:', error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [duplicateFrom, setValue]);
+
+  /**
+   * Fill the entry from a row picked in the history popover beside the
+   * account, as the cash form's history does: the row's action, security,
+   * amounts, funding account and memo; never the account or the date on
+   * screen, which are the entry's own (the account is what the list was
+   * scoped to, and the source row's date is when THAT trade happened). Only
+   * an empty account is filled, from the picked row. Status
+   * starts unreconciled. A transfer leg becomes a new Transfer from the
+   * account on screen, its destination left to choose.
+   */
+  const selectedSecurity = securities.find((s) => s.id === watchedSecurityId);
+  const selectedSecurityLabel = selectedSecurity
+    ? securityOptionLabel(selectedSecurity, foreignCurrencyLabel)
+    : undefined;
+
+  const handleQuickFill = (source: InvestmentTransaction) => {
+    const copied = copiedFieldsFrom(source);
+    if (source.security && !securities.some((s) => s.id === source.security!.id)) {
+      setSecurities((prev) => [...prev, source.security!]);
+    }
+    const dirty = { shouldDirty: true, shouldValidate: true } as const;
+    // With no account chosen the list spans every account, so the picked row
+    // names one; a transfer's IN leg names the destination, not the source.
+    if (!getValues('accountId') && source.action !== 'TRANSFER_IN') {
+      setValue('accountId', source.accountId, dirty);
+    }
+    setValue('action', copied.action, dirty);
+    setValue('securityId', copied.securityId, dirty);
+    setValue('fundingAccountId', copied.fundingAccountId, { shouldDirty: true });
+    setValue('quantity', copied.quantity, dirty);
+    setValue('price', copied.price, dirty);
+    setValue('commission', copied.commission, dirty);
+    setValue('accruedInterest', copied.accruedInterest, dirty);
+    setValue('splitNewShares', copied.splitNewShares, dirty);
+    setValue('splitOldShares', copied.splitOldShares, dirty);
+    setValue('description', copied.description, { shouldDirty: true });
+    setValue('status', TransactionStatus.UNRECONCILED, { shouldDirty: true });
+    // What the person had typed belonged to the entry being replaced, the
+    // exchange rate included: the new row's pair and date are looked up again.
+    rateEditedRef.current = false;
+    priceEditedByPerson.current = false;
+    interestEditedByPerson.current = false;
+    typedPriceBasis.current = null;
+    commissionFromTotal.current = false;
+  };
 
   const handleSecurityCreated = async (data: CreateSecurityData) => {
     try {
@@ -1273,7 +1481,25 @@ function InvestmentTransactionFormFields({
             : data.price,
         commission: actionIn(action, quantityOnlyActions) || isSplit
           ? undefined
-          : data.commission,
+          : actionIn(action, amountOnlyActions)
+            // The server takes a distribution's charges off the amount. No
+            // field shows them, so a stored distribution resends its own and
+            // anything else sends none: a commission typed for another action
+            // must not come off this deposit unseen.
+            ? storedDistributionCharges
+            : data.commission,
+        // A row edited into an action that takes no fees or taxes, or no
+        // income category, gives up the ones it held; the server refuses the
+        // change otherwise, and no field here could remove them. Only for a
+        // row that holds some: a field with nothing to remove is not sent, so
+        // a server of the previous release, which knows neither field and
+        // refuses an unknown one, still takes the edit during a rollout.
+        ...(transaction?.charges?.length && !actionTakesChargeLines(action)
+          ? { charges: [] }
+          : {}),
+        ...(transaction?.incomeCategoryId && !actionTakesIncomeCategory(action)
+          ? { incomeCategoryId: null }
+          : {}),
         // What the trade came to, sent as the fact it is: the server stores it
         // as given and derives the price from it, so the figure the user
         // approved on screen is the figure in the ledger. Only the actions
@@ -1393,19 +1619,71 @@ function InvestmentTransactionFormFields({
   return (
     <>
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-      {/* Account Selection */}
-      <Select
-        label={transferMode ? t('transactionForm.fromAccount') : t('transactionForm.brokerageAccount')}
-        error={errors.accountId?.message}
-        options={[
-          { value: '', label: t('transactionForm.selectAccount') },
-          ...brokerageAccounts.map((a) => ({
-            value: a.id,
-            label: `${a.name} (${a.currencyCode})`,
-          })),
-        ]}
-        {...register('accountId')}
-      />
+      {/* Account Selection, with the history of what was entered in it */}
+      <div className="flex items-stretch space-x-2">
+        <div className="flex-1 min-w-0">
+          <AccountSelect
+            label={transferMode ? t('transactionForm.fromAccount') : t('transactionForm.brokerageAccount')}
+            error={errors.accountId?.message}
+            value={watchedAccountId || ''}
+            options={[
+              { value: '', label: t('transactionForm.selectAccount') },
+              ...brokerageAccounts.map((a) =>
+                accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+              ),
+            ]}
+            {...register('accountId')}
+          />
+        </div>
+        {canQuickFill && (
+          // mt-6 clears the select's label line, as the cash form's history
+          // button clears the Payee label; the row's stretch gives the height.
+          <Button
+            ref={historyButtonRef}
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => setShowRecentPopover((open) => !open)}
+            aria-label={
+              watchedSecurityId
+                ? t('transactionForm.ariaHistoryForSecurity')
+                : t('transactionForm.ariaHistory')
+            }
+            aria-haspopup="dialog"
+            aria-expanded={showRecentPopover}
+            title={t('transactionForm.historyTitle')}
+            className="flex-shrink-0 mt-6 px-2.5"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className="h-5 w-5"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-13a.75.75 0 00-1.5 0v5c0 .2.08.39.22.53l3 3a.75.75 0 101.06-1.06L10.75 9.69V5z"
+                clipRule="evenodd"
+              />
+            </svg>
+          </Button>
+        )}
+        {canQuickFill && showRecentPopover && (
+          <RecentInvestmentTransactionsPopover
+            anchorRef={historyButtonRef}
+            accountId={watchedAccountId || undefined}
+            securityId={watchedSecurityId || undefined}
+            securityLabel={selectedSecurityLabel}
+            accountNameFor={(id) => accountsById.get(id)?.name}
+            onSelect={(row) => {
+              handleQuickFill(row);
+              setShowRecentPopover(false);
+            }}
+            onClose={() => setShowRecentPopover(false)}
+          />
+        )}
+      </div>
 
       {/* Date and Transaction Type */}
       <div className="grid grid-cols-2 gap-4">
@@ -1428,14 +1706,12 @@ function InvestmentTransactionFormFields({
 
       {/* Funding Account - for Buy/Sell to specify where funds come from/go to */}
       {canHaveFundingAccount && (
-        <Select
+        <AccountSelect
           label={baseInvestmentAction(watchedAction) === 'BUY' ? t('transactionForm.fundsFrom') : t('transactionForm.fundsTo')}
+          value={watchedFundingAccountId || ''}
           options={[
             { value: '', label: t('transactionForm.linkedCashDefault') },
-            ...fundingAccounts.map((a) => ({
-              value: a.id,
-              label: a.name,
-            })),
+            ...fundingAccounts.map((a) => accountSelectOption(a, a.name)),
           ]}
           {...register('fundingAccountId')}
         />
@@ -1443,14 +1719,14 @@ function InvestmentTransactionFormFields({
 
       {/* Destination Cash Account - for Dividend/Interest/Capital Gain */}
       {canHaveCashDestination && (
-        <Select
+        <AccountSelect
           label={t('transactionForm.depositTo')}
+          value={watchedFundingAccountId || ''}
           options={[
             { value: '', label: t('transactionForm.linkedCashDefault') },
-            ...cashDestinationAccountsList.map((a) => ({
-              value: a.id,
-              label: `${a.name} (${a.currencyCode})`,
-            })),
+            ...cashDestinationAccountsList.map((a) =>
+              accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+            ),
           ]}
           {...register('fundingAccountId')}
         />
@@ -1463,7 +1739,7 @@ function InvestmentTransactionFormFields({
           uncontrolled select would silently drop a value not yet in its
           options (the cause of the blank "To Account" on TRANSFER_IN). */}
       {transferMode && (
-        <Select
+        <AccountSelect
           label={t('transactionForm.toAccount')}
           error={errors.destinationAccountId?.message}
           value={watchedDestinationAccountId || ''}
@@ -1475,10 +1751,9 @@ function InvestmentTransactionFormFields({
           }
           options={[
             { value: '', label: t('transactionForm.selectAccount') },
-            ...destinationAccounts.map((a) => ({
-              value: a.id,
-              label: `${a.name} (${a.currencyCode})`,
-            })),
+            ...destinationAccounts.map((a) =>
+              accountSelectOption(a, foreignCurrencyLabel(a.name, a.currencyCode)),
+            ),
           ]}
         />
       )}
@@ -1509,11 +1784,11 @@ function InvestmentTransactionFormFields({
               ? transferSecurityOptions
               : securities.map((s) => ({
                   value: s.id,
-                  label: securityOptionLabel(s),
+                  label: securityOptionLabel(s, foreignCurrencyLabel),
                 }))
           }
           value={watchedSecurityId || ''}
-          initialDisplayValue={transaction?.security ? securityOptionLabel(transaction.security) : ''}
+          initialDisplayValue={initSource?.security ? securityOptionLabel(initSource.security, foreignCurrencyLabel) : ''}
           onChange={(securityId) =>
             setValue('securityId', securityId, { shouldDirty: true, shouldValidate: true })
           }
@@ -1636,7 +1911,10 @@ function InvestmentTransactionFormFields({
             label={t('transactionForm.commissionFees')}
             prefix={currencySymbol}
             value={watchedCommission || undefined}
-            onChange={(value) => setValue('commission', value, { shouldValidate: true })}
+            onChange={(value) => {
+              commissionFromTotal.current = false;
+              setValue('commission', value, { shouldValidate: true });
+            }}
             error={errors.commission?.message}
             allowNegative={false}
           />
@@ -2067,6 +2345,8 @@ export function InvestmentTransactionForm(props: InvestmentTransactionFormProps)
     <InvestmentTransactionFormFields
       {...props}
       key={restart?.n ?? 0}
+      // "Create & New" after a duplicate starts a blank entry, not a second copy.
+      duplicateFrom={restart ? undefined : props.duplicateFrom}
       defaultAccountId={restart?.accountId ?? defaultAccountId}
       defaultAction={restart?.action}
       onCreateAnother={onCreateAndNew ? handleCreateAnother : undefined}

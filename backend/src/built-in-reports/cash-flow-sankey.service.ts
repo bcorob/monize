@@ -1,8 +1,10 @@
+import { assetValueChangeExclusionSql } from "../common/asset-value-change-filter.util";
 import {
   Injectable,
   InternalServerErrorException,
   Logger,
 } from "@nestjs/common";
+import { categoryTypeOfOrUndefined } from "../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { Category } from "../categories/entities/category.entity";
@@ -117,12 +119,7 @@ export function categorizedRowsQuery(scope: SankeyQueryScope): BuiltQuery {
         AND ${INVESTMENT_EXCLUSION}
         AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
         AND COALESCE(ts.amount, t.amount) <> 0
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-        )
+        AND ${assetValueChangeExclusionSql("t", "ts")}
       GROUP BY 1, 2, 3, 4
     `,
   };
@@ -151,7 +148,9 @@ export function wholeTransferLegsQuery(scope: SankeyQueryScope): BuiltQuery {
         ${ownRateSql("$4", "t", ownTransferLegs(scope.userId, "$1"))} AS own_rate,
         cp.managed_purpose AS counterpart_managed_purpose,
         SUM(CASE WHEN t.amount > 0 THEN t.amount ELSE 0 END) AS inflow,
-        SUM(CASE WHEN t.amount < 0 THEN t.amount ELSE 0 END) AS outflow
+        SUM(CASE WHEN t.amount < 0 THEN t.amount ELSE 0 END) AS outflow,
+        COUNT(*) FILTER (WHERE t.amount_is_provisional = true AND t.amount > 0) AS provisional_inflow_count,
+        COUNT(*) FILTER (WHERE t.amount_is_provisional = true AND t.amount < 0) AS provisional_outflow_count
       FROM transactions t
       LEFT JOIN accounts a ON a.id = t.account_id
       LEFT JOIN transactions lt ON lt.id = t.linked_transaction_id
@@ -230,6 +229,9 @@ interface RawTransferRow {
   own_rate: string | null;
   inflow: string;
   outflow: string;
+  /** Whole legs only: absent on a split's transfer lines, never provisional. */
+  provisional_inflow_count?: string;
+  provisional_outflow_count?: string;
 }
 
 const toNumber = (value: unknown): number => {
@@ -260,6 +262,7 @@ export class CashFlowSankeyService {
   ): Promise<CashFlowSankeyResponse> {
     const depth: SankeyDepth = options.depth === 2 ? 2 : 1;
     const currency = await this.currencyService.getDefaultCurrency(userId);
+    const places = await this.currencyService.getReportPlaces(currency);
     const scopeAccountIds = await this.resolveScope(userId, options.accountIds);
 
     const scope: SankeyQueryScope = {
@@ -307,6 +310,8 @@ export class CashFlowSankeyService {
         ownRate: toOwnRate(row.own_rate),
         inflow: toNumber(row.inflow),
         outflow: toNumber(row.outflow),
+        provisionalInflowCount: toNumber(row.provisional_inflow_count),
+        provisionalOutflowCount: toNumber(row.provisional_outflow_count),
       }),
     );
 
@@ -339,6 +344,7 @@ export class CashFlowSankeyService {
         startDate: effectiveStart,
         endDate,
         currency,
+        places,
         scopeAccountIds,
         depth,
         categories: categories.map((c) => ({
@@ -346,7 +352,7 @@ export class CashFlowSankeyService {
           name: c.name,
           parentId: c.parentId,
           color: c.color,
-          isIncome: c.isIncome,
+          categoryType: categoryTypeOfOrUndefined(c),
         })),
         categorized,
         transfers,

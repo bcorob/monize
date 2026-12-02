@@ -78,6 +78,12 @@ export interface EstimatedMonth {
    * three; `balance`: what a transfer's destination owes raised it (issue #2164).
    */
   basis: 'seasonal' | 'recent' | 'balance';
+  /**
+   * A foreign-currency bill's estimate in the biller's currency, the figure
+   * `amount` (in the account's) is converted from (issue #2458); absent
+   * otherwise.
+   */
+  originalAmount?: number;
 }
 
 /**
@@ -100,6 +106,13 @@ export interface EstimateFloor {
 export interface ScheduleAmountEstimate {
   status: ScheduleAmountEstimateStatus;
   currencyCode: string;
+  /**
+   * A foreign-currency bill's currency, each month's `originalAmount`'s
+   * (issue #2458); null otherwise, absent from an older server.
+   */
+  originalCurrencyCode?: string | null;
+  /** The rate `originalAmount` was converted at, account units per biller unit. */
+  exchangeRate?: number | null;
   months: Record<string, EstimatedMonth>;
   /** `null` when withheld: a delegate is not told how often the owner paid. */
   paymentCount: number | null;
@@ -147,6 +160,8 @@ export interface ScheduledTransaction {
   exchangeRate: number;
   description: string | null;
   referenceNumber: string | null;
+  /** Where the bill is paid: an absolute http(s) address, or null. */
+  paymentWebsite?: string | null;
   frequency: FrequencyType;
   /** The rule when `frequency` is `CUSTOM`, else null (docs/specs/custom-recurrence.md). */
   customRecurrence?: CustomRecurrence | null;
@@ -244,6 +259,14 @@ export interface ScheduledTransaction {
   splits?: ScheduledTransactionSplit[];
   overrideCount?: number;
   nextOverride?: ScheduledTransactionOverride | null;
+  // Read-only, server-resolved: the next occurrence is posted automatically
+  // once due, by the schedule's setting or that occurrence's own choice. Read
+  // it through `nextOccurrenceAutoPosts`; absent on an older backend.
+  nextOccurrenceAutoPosts?: boolean;
+  // Read-only, on the single-bill read only: the bill auto-posts, or an
+  // upcoming occurrence's override opts in. Absent elsewhere and on an older
+  // backend: read the bill's `autoPost` then.
+  anyOccurrenceAutoPosts?: boolean;
   futureOverrides?: ScheduledTransactionOverride[];
   createdAt: string;
   updatedAt: string;
@@ -272,6 +295,8 @@ export interface CreateScheduledTransactionData {
   exchangeRate?: number;
   description?: string | null;
   referenceNumber?: string | null;
+  /** A bare domain is stored with https; "" or null clears it. */
+  paymentWebsite?: string | null;
   frequency: FrequencyType;
   /** Required when `frequency` is `CUSTOM`; null clears it. */
   customRecurrence?: CustomRecurrence | null;
@@ -351,6 +376,10 @@ export interface ScheduledTransactionOverride {
   investmentQuantity: number | null;
   investmentPrice: number | null;
   investmentTotalAmount: number | null;
+  // This occurrence's auto-post choice: null follows the schedule, true posts
+  // it automatically, false leaves it for manual posting. Absent from an
+  // older server's response, which reads as null.
+  autoPost?: boolean | null;
   // Read-only, server-resolved effective total this override would post today
   // when it carries investment splits (issue #1167 F5-2) -- its base splits
   // re-summed at current FX, so the forecast projects what posting would book
@@ -381,6 +410,7 @@ export interface CreateScheduledTransactionOverrideData {
   investmentQuantity?: number | null;
   investmentPrice?: number | null;
   investmentTotalAmount?: number | null;
+  autoPost?: boolean | null;
 }
 
 export interface UpdateScheduledTransactionOverrideData {
@@ -395,6 +425,7 @@ export interface UpdateScheduledTransactionOverrideData {
   investmentQuantity?: number | null;
   investmentPrice?: number | null;
   investmentTotalAmount?: number | null;
+  autoPost?: boolean | null;
 }
 
 export interface OverrideCheckResult {
@@ -546,6 +577,12 @@ export interface ScheduledOccurrence {
    * Absent on an older backend, which never estimates.
    */
   estimated?: boolean;
+  /**
+   * This occurrence is posted automatically once due, by the schedule's setting
+   * or its own override's choice. Absent on an older backend: read the
+   * schedule's `autoPost` then.
+   */
+  autoPosts?: boolean;
   accountId: string;
   transferAccountId: string | null;
   isTransfer: boolean;

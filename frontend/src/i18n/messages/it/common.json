@@ -20,6 +20,7 @@
     "englishOnly": "Le note di rilascio qui sotto sono solo in inglese. Monize, comprese le visite guidate, segue le tue impostazioni della lingua."
   },
   "transferPayee": "{direction, select, to {Trasferimento a {name}} other {Trasferimento da {name}}}",
+  "transferBadge": "Trasferimento",
   "save": "Salva",
   "cancel": "Annulla",
   "delete": "Elimina",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Personalizzato",
     "startDate": "Data inizio",
-    "endDate": "Data fine"
+    "endDate": "Data fine",
+    "previousPeriod": "Periodo precedente",
+    "nextPeriod": "Periodo successivo",
+    "choosePeriod": "Periodo: {period}. Scegline un altro",
+    "periods": "Periodi",
+    "startYear": "Anno inizio",
+    "endYear": "Anno fine"
   },
   "colorPicker": {
     "custom": "Personalizzato:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Crea \"{value}\"",
     "deleteOption": "Elimina «{value}»"
+  },
+  "iconSelect": {
+    "filter": "Cerca...",
+    "noMatches": "Nessuna corrispondenza"
   },
   "passwordInput": {
     "show": "Mostra input",
@@ -258,6 +269,10 @@
     "explanation": "Totale parziale: non è stato possibile includere {count, plural, one {# importo} other {# importi}}, quindi la cifra mostrata li esclude. Nessun tasso verso {displayCurrency} è disponibile per {currencies}.",
     "explanationExcluded": "Totale parziale: non è stato possibile calcolare {count, plural, one {# importo} other {# importi}}, quindi la cifra mostrata li esclude."
   },
+  "provisionalTotal": {
+    "srSuffix": "(include importi stimati)",
+    "explanation": "Include importi stimati: {count, plural, one {# importo di questa cifra è una stima} other {# importi di questa cifra sono stime}} fatte da Monize al tasso di cambio storico per l'altro lato di un trasferimento tra valute. Ognuno resta una stima finché il file di quel conto non viene importato o l'importo non viene confermato. Cerca is:provisional nelle transazioni per elencarli."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Importo non disponibile",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Include {count, plural, one {# transazione pianificata scaduta} other {# transazioni pianificate scadute}}"
+  },
+  "recordInUse": {
+    "intro": "Non può essere eliminato finché questi elementi lo usano. Apri un elemento per vederlo:",
+    "kinds": {
+      "transactions": "{count, plural, one {# transazione} other {# transazioni}}",
+      "scheduledTransactions": "{count, plural, one {# transazione pianificata} other {# transazioni pianificate}}",
+      "warranties": "{count, plural, one {# garanzia} other {# garanzie}}",
+      "emailReceiptParsers": "{count, plural, one {# profilo ricevute e-mail} other {# profili ricevute e-mail}}",
+      "loanOverpaymentPayee": "{count, plural, one {# conto di prestito (beneficiario dei pagamenti extra)} other {# conti di prestito (beneficiario dei pagamenti extra)}}",
+      "sharedPeople": "{count, plural, one {# persona di spese condivise} other {# persone di spese condivise}}",
+      "sharedPostings": "{count, plural, one {# registrazione di spese condivise} other {# registrazioni di spese condivise}}",
+      "rules": "{count, plural, one {# regola} other {# regole}}",
+      "subcategories": "{count, plural, one {# sottocategoria} other {# sottocategorie}}",
+      "budgetLines": "{count, plural, one {# riga di budget} other {# righe di budget}}",
+      "budgetPeriods": "{count, plural, one {# periodo di budget} other {# periodi di budget}}",
+      "payrollDeductionRules": "{count, plural, one {# regola di trattenuta in busta paga} other {# regole di trattenuta in busta paga}}",
+      "loanFees": "{count, plural, one {# commissione del prestito} other {# commissioni del prestito}}",
+      "loanAccounts": "{count, plural, one {# conto di prestito} other {# conti di prestito}}",
+      "customReports": "{count, plural, one {# report personalizzato} other {# report personalizzati}}",
+      "monteCarloScenarios": "{count, plural, one {# scenario Monte Carlo} other {# scenari Monte Carlo}}",
+      "investmentReports": "{count, plural, one {# report di investimento} other {# report di investimento}}",
+      "holdings": "{count, plural, one {# posizione} other {# posizioni}}",
+      "investmentTransactions": "{count, plural, one {# transazione di investimento} other {# transazioni di investimento}}",
+      "gemStrategies": "{count, plural, one {# strategia GEM} other {# strategie GEM}}",
+      "securityDocuments": "{count, plural, one {# documento del titolo} other {# documenti del titolo}}",
+      "bankSyncLinks": "{count, plural, one {# collegamento di sincronizzazione bancaria} other {# collegamenti di sincronizzazione bancaria}}",
+      "sharedIntegrations": "{count, plural, one {# integrazione per spese condivise} other {# integrazioni per spese condivise}}",
+      "linkedAccounts": "{count, plural, one {# conto collegato} other {# conti collegati}}",
+      "securities": "{count, plural, one {# titolo} other {# titoli}}"
+    },
+    "title": "Impossibile eliminare \"{name}\"",
+    "close": "Chiudi"
   }
 }

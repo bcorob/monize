@@ -17,6 +17,11 @@ import {
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
 import { TransactionSplit } from "./entities/transaction-split.entity";
 import { TransactionSplitService } from "./transaction-split.service";
+import {
+  categoryFits,
+  fitCategory,
+  holderOfRow,
+} from "../categories/category-fit";
 import { Category } from "../categories/entities/category.entity";
 import {
   brokerageExclusionForEntity,
@@ -37,7 +42,15 @@ import { todayYMD } from "../common/date-utils";
 import { applyTransactionSearch } from "./apply-transaction-search";
 import { tr } from "../i18n/translate";
 import { withScopedDb } from "../common/db/scoped-db";
-import { lockTransactionRows } from "../common/db/locks";
+import {
+  lockCategoryOwnerShared,
+  lockTransactionRows,
+} from "../common/db/locks";
+import {
+  type CategoryPartner,
+  findCategoryPartner,
+  writeCategoryPartner,
+} from "./transfer-category-partner";
 import { deletionBalanceEffect } from "../common/deletion-balance.util";
 import { MONEY_SCALE, sumMoney } from "../common/round.util";
 import { investmentCashLegLockedError } from "./void-status-transition.util";
@@ -45,6 +58,8 @@ import {
   assertReconciledIdsMutable,
   assertReconciledRowsMutable,
 } from "./reconciled-lock.util";
+
+import { ReportPosting, reportSelectionChanged } from "./report-bulk-preview";
 
 export interface BulkDeleteResult {
   deleted: number;
@@ -61,6 +76,24 @@ export interface BulkUpdateResult {
    */
   splitLinesUpdated?: number;
 }
+
+/** What a bulk category write does to each selected row. */
+interface BulkCategoryPlan {
+  /** Category rows the category does not fit: they keep theirs. */
+  readonly refusedIds: readonly string[];
+  /** The other side of each selected transfer row the category reaches. */
+  readonly partners: readonly CategoryPartner[];
+  /** A Transfer category: no split parent's category line takes it. */
+  readonly skipsCategoryLines: boolean;
+  readonly categoryName: string | null;
+}
+
+const EMPTY_CATEGORY_PLAN: BulkCategoryPlan = {
+  refusedIds: [],
+  partners: [],
+  skipsCategoryLines: false,
+  categoryName: null,
+};
 
 /** One changed split line, as returned by bulkRecategorizeCategorySplits. */
 interface ChangedSplitLine {
@@ -113,6 +146,7 @@ export class TransactionBulkUpdateService {
   async bulkUpdate(
     userId: string,
     dto: BulkUpdateDto,
+    readReportPostings?: (m: EntityManager) => Promise<ReportPosting[]>,
   ): Promise<BulkUpdateResult> {
     const updateFields = this.extractUpdateFields(dto);
     const isUpdatingTags = "tagIds" in dto;
@@ -125,19 +159,15 @@ export class TransactionBulkUpdateService {
       );
     }
 
-    // H4: Validate ownership of categoryId and payeeId before applying
+    // H4: Validate ownership of categoryId and payeeId before applying, so a
+    // category that is not the person's refuses even an empty selection. The
+    // category's fit to each row is decided inside the write's transaction
+    // below, and its ownership again with it.
     if ("categoryId" in dto && dto.categoryId) {
       const categoryId = dto.categoryId;
-      const cat = await withScopedDb(this.dataSource, (m) =>
-        m.getRepository(Category).findOne({
-          where: { id: categoryId, userId },
-        }),
+      await withScopedDb(this.dataSource, (m) =>
+        fitCategory(m, userId, categoryId, "transfer"),
       );
-      if (!cat) {
-        throw new NotFoundException(
-          tr("errors.transactions.categoryNotFound", "Category not found"),
-        );
-      }
     }
     if ("payeeId" in dto && dto.payeeId) {
       const payeeId = dto.payeeId;
@@ -157,7 +187,14 @@ export class TransactionBulkUpdateService {
     const isUpdatingStatus = "status" in dto;
 
     // Step 1: Get eligible transaction IDs
-    const allIds = await this.resolveTransactionIds(userId, dto);
+    if (dto.reportCategoryScope && !readReportPostings)
+      throw reportSelectionChanged();
+    const reportPostings = readReportPostings
+      ? await withScopedDb(this.dataSource, readReportPostings)
+      : undefined;
+    const allIds = reportPostings
+      ? [...new Set(reportPostings.map((row) => row.transactionId))]
+      : await this.resolveTransactionIds(userId, dto);
     if (allIds.length === 0) {
       return { updated: 0, skipped: 0, skippedReasons: [] };
     }
@@ -187,6 +224,7 @@ export class TransactionBulkUpdateService {
 
     const splitParentIdSet = new Set(splitParentIds);
     let changedLines: ChangedSplitLine[] = [];
+    let partnerWrites: BulkUpdateSnapshot = { before: [], after: [] };
     let snapshot: BulkUpdateSnapshot = { before: [], after: [] };
     // Rows whose status is being changed: the selection plus any transfer
     // counterpart pulled in with it. Declared out here so the post-commit
@@ -197,8 +235,27 @@ export class TransactionBulkUpdateService {
     const counterpartAccountIds = new Set<string>();
     const touchedSecurityIds = new Set<string>();
 
+    // Rows the category does not fit (an ordinary row given a Transfer
+    // category), skipped with a reason; and the other side of each transfer
+    // row the category reaches (INV-CATEGORY-001, INV-CATEGORY-002).
+    let categoryPlan: BulkCategoryPlan = EMPTY_CATEGORY_PLAN;
+
     // Balance changes and the batch update commit in a single transaction.
     await withScopedDb(this.dataSource, async (m) => {
+      // First, before any row lock: the category is the person's, read under
+      // the shared category-owner lock, which comes before every row lock
+      // (`common/db/locks.ts`) since category rows may be written with it.
+      let category: Category | null = null;
+      if (isUpdatingCategory) {
+        if (dto.categoryId) await lockCategoryOwnerShared(m, userId);
+        category = await fitCategory(
+          m,
+          userId,
+          dto.categoryId ?? null,
+          "transfer",
+        );
+      }
+
       // Lock every row this batch could write before anything reads the
       // statuses the VOID crossing is decided on.
       //
@@ -211,10 +268,17 @@ export class TransactionBulkUpdateService {
       // alone, leaving the 100.00 in savings with no outflow (A26-M09). So the
       // superset is discovered structurally (every mirror leg and split-parent
       // leg, whatever its status), locked, and only then is the crossing read.
-      const lockSet = isUpdatingStatus
-        ? await this.discoverStatusLockSet(m, userId, eligibleIds)
-        : { parentIds: [], rowIds: [] };
-      if (isUpdatingStatus) {
+      const lockReportRows = Boolean(readReportPostings);
+      const lockSet =
+        isUpdatingStatus || lockReportRows
+          ? await this.discoverStatusLockSet(
+              m,
+              userId,
+              eligibleIds,
+              isUpdatingCategory,
+            )
+          : { parentIds: [], rowIds: [] };
+      if (isUpdatingStatus || lockReportRows) {
         // First lock of the transaction: advisory before row locks
         // (`common/db/locks.ts`). The embedded investment rows a crossing
         // parent carries are rebuilt under the holdings advisory lock, and
@@ -345,6 +409,39 @@ export class TransactionBulkUpdateService {
         ...mirrorTargets.owningSplitParentIds,
       ]);
 
+      // Which selected rows the category fits, and the other side of each
+      // transfer row it reaches, decided on rows locked for this write
+      // (INV-CATEGORY-001, INV-CATEGORY-002), before the first write.
+      if (isUpdatingCategory) {
+        categoryPlan = await this.planCategoryWrite(
+          m,
+          userId,
+          category,
+          eligibleIds,
+          splitParentIdSet,
+        );
+      }
+
+      // Re-read before the first mutation, after planCategoryWrite has locked
+      // the parents. A line may have moved off the clicked side since selection.
+      if (reportPostings && readReportPostings) {
+        const current = await readReportPostings(m);
+        const postingKey = (row: ReportPosting) =>
+          row.transactionId + "/" + (row.splitId ?? "");
+        const currentKeys = new Set(current.map(postingKey));
+        if (
+          current.length !== reportPostings.length ||
+          reportPostings.some((row) => !currentKeys.has(postingKey(row)))
+        ) {
+          throw new ConflictException(
+            tr(
+              "errors.transactions.bulkUpdateConcurrentChange",
+              "These transactions changed while the update was running. Reload and try again.",
+            ),
+          );
+        }
+      }
+
       // WP1b: read the pre-write values of exactly the fields this run changes,
       // before ANY update runs -- including the counterpart and propagated rows
       // a status change writes, or undo cannot restore them. The split-line
@@ -404,8 +501,14 @@ export class TransactionBulkUpdateService {
           // When the run sets a category, split parents must not receive it
           // (their category_id stays NULL -- invariant I1), so their UPDATE
           // drops categoryId below.
+          // Nor do the rows the category does not fit: they keep theirs and
+          // take the other fields.
+          const keepsCategory = new Set([
+            ...splitParentIds,
+            ...categoryPlan.refusedIds,
+          ]);
           const fullFieldIds = isUpdatingCategory
-            ? eligibleIds.filter((id) => !splitParentIdSet.has(id))
+            ? eligibleIds.filter((id) => !keepsCategory.has(id))
             : eligibleIds;
           if (fullFieldIds.length > 0) {
             await m
@@ -417,18 +520,29 @@ export class TransactionBulkUpdateService {
               .execute();
           }
 
-          if (isUpdatingCategory && splitParentIds.length > 0) {
-            const splitParentFields = { ...nonStatusFields };
-            delete splitParentFields.categoryId;
-            if (Object.keys(splitParentFields).length > 0) {
+          if (isUpdatingCategory && keepsCategory.size > 0) {
+            const keptCategoryFields = { ...nonStatusFields };
+            delete keptCategoryFields.categoryId;
+            if (Object.keys(keptCategoryFields).length > 0) {
               await m
                 .createQueryBuilder()
                 .update(Transaction)
-                .set(splitParentFields as Partial<Transaction>)
-                .where("id IN (:...ids)", { ids: splitParentIds })
+                .set(keptCategoryFields as Partial<Transaction>)
+                .where("id IN (:...ids)", { ids: [...keepsCategory] })
                 .andWhere("userId = :userId", { userId })
                 .execute();
             }
+          }
+
+          // One category per transfer: the other side of every selected
+          // transfer row follows, when it holds another (INV-CATEGORY-002).
+          if (isUpdatingCategory) {
+            partnerWrites = await this.writeCategoryPartners(
+              m,
+              userId,
+              categoryPlan.partners,
+              dto.categoryId ?? null,
+            );
           }
         }
 
@@ -497,12 +611,18 @@ export class TransactionBulkUpdateService {
       // Step 4d: Recategorize the split parents' category-kind lines, joined
       // to this transaction. The restriction set is computed with the same
       // expansion the selection uses, so update and selection cannot drift.
-      if (isUpdatingCategory && splitParentIds.length > 0) {
-        const restriction = await this.resolveCategoryRestriction(
-          m,
-          userId,
-          dto,
-        );
+      if (
+        isUpdatingCategory &&
+        splitParentIds.length > 0 &&
+        !categoryPlan.skipsCategoryLines
+      ) {
+        const restriction = reportPostings
+          ? {
+              splitIds: reportPostings.flatMap((row) =>
+                row.splitId ? [row.splitId] : [],
+              ),
+            }
+          : await this.resolveCategoryRestriction(m, userId, dto);
         changedLines = await this.splitService.bulkRecategorizeCategorySplits(
           userId,
           splitParentIds,
@@ -511,17 +631,18 @@ export class TransactionBulkUpdateService {
         );
       }
 
-      snapshot = this.buildSnapshots(
+      const built = this.buildSnapshots(
         parentSnapshot,
         updateFields,
         isUpdatingCategory,
-        splitParentIdSet,
+        new Set([...splitParentIdSet, ...categoryPlan.refusedIds]),
         isUpdatingTags,
         dto.tagIds,
         changedLines,
         dto.categoryId ?? null,
         new Set(snapshotIds.filter((id) => !eligibleIds.includes(id))),
       );
+      snapshot = built;
     });
 
     // Step 5: Trigger net worth recalc for affected accounts (after commit).
@@ -551,13 +672,67 @@ export class TransactionBulkUpdateService {
       Object.keys(updateFields).some((k) => k !== "categoryId") ||
       isUpdatingTags;
     const changedParentIds = new Set(changedLines.map((l) => l.transactionId));
+    // With a Transfer category every split parent's category lines are
+    // skipped for that reason, not for a filter that matched none.
     const skippedSplitParents =
-      isUpdatingCategory && !parentLevelChangesApply
+      isUpdatingCategory &&
+      !parentLevelChangesApply &&
+      !categoryPlan.skipsCategoryLines
         ? splitParentIds.filter((id) => !changedParentIds.has(id))
         : [];
-    const updated = eligibleIds.length - skippedSplitParents.length;
+    const transferSkippedParents =
+      isUpdatingCategory &&
+      !parentLevelChangesApply &&
+      categoryPlan.skipsCategoryLines
+        ? splitParentIds
+        : [];
+    const skippedRefusedRows =
+      isUpdatingCategory && !parentLevelChangesApply
+        ? categoryPlan.refusedIds
+        : [];
+    const skippedIds = new Set([
+      ...skippedSplitParents,
+      ...transferSkippedParents,
+      ...skippedRefusedRows,
+    ]);
+    const updated = eligibleIds.length - skippedIds.size;
 
     const skippedReasons: string[] = [...classifySkippedReasons];
+    const transferName = categoryPlan.categoryName ?? "";
+    if (categoryPlan.refusedIds.length === 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnCategoryRowsOne",
+          `1 transaction kept its category: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { name: transferName },
+        ),
+      );
+    } else if (categoryPlan.refusedIds.length > 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnCategoryRows",
+          `${categoryPlan.refusedIds.length} transactions kept their category: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { count: categoryPlan.refusedIds.length, name: transferName },
+        ),
+      );
+    }
+    if (categoryPlan.skipsCategoryLines && splitParentIds.length === 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnSplitLinesOne",
+          `1 split transaction kept its split lines' categories: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { name: transferName },
+        ),
+      );
+    } else if (categoryPlan.skipsCategoryLines && splitParentIds.length > 1) {
+      skippedReasons.push(
+        tr(
+          "errors.transactions.bulkTransferCategoryOnSplitLines",
+          `${splitParentIds.length} split transactions kept their split lines' categories: ${transferName} is a Transfer category; it can go only on a transfer`,
+          { count: splitParentIds.length, name: transferName },
+        ),
+      );
+    }
     if (skippedSplitParents.length === 1) {
       skippedReasons.push(
         tr(
@@ -578,17 +753,31 @@ export class TransactionBulkUpdateService {
     // WP1b: record the undo entry AFTER the transaction committed (record
     // swallows its own failures, which is only safe outside a transaction --
     // see derived-state-writers.guard.spec.ts). Skipped parents received no
-    // write, so they are excluded from the snapshot.
+    // write, so they are excluded from the snapshot. The other sides of
+    // transfers were written, and are kept even when one is a line of a
+    // skipped parent: its record carries that parent's id.
     if (updated > 0) {
-      const skippedSet = new Set(skippedSplitParents);
       const keep = (row: Record<string, unknown>) =>
-        !skippedSet.has(row.id as string);
-      void this.actionHistoryService.record(userId, {
+        !skippedIds.has(row.id as string);
+      // Awaited: Undo takes the newest entry, so a quick Undo must find this
+      // one and not reach an older entry (a transfer's create). `record`
+      // swallows its own failures.
+      await this.actionHistoryService.record(userId, {
         entityType: "bulk_transaction",
         entityId: null,
         action: "bulk_update",
-        beforeData: { transactions: snapshot.before.filter(keep) },
-        afterData: { transactions: snapshot.after.filter(keep) },
+        beforeData: {
+          transactions: [
+            ...snapshot.before.filter(keep),
+            ...partnerWrites.before,
+          ],
+        },
+        afterData: {
+          transactions: [
+            ...snapshot.after.filter(keep),
+            ...partnerWrites.after,
+          ],
+        },
         description: `Bulk updated ${updated} transaction${updated === 1 ? "" : "s"}`,
         descriptionKey: "bulkUpdatedTransactions",
         descriptionParams: { count: updated },
@@ -597,7 +786,7 @@ export class TransactionBulkUpdateService {
 
     const result: BulkUpdateResult = {
       updated,
-      skipped: classifySkipped + skippedSplitParents.length,
+      skipped: classifySkipped + skippedIds.size,
       skippedReasons,
     };
     if (changedLines.length > 0) {
@@ -609,9 +798,20 @@ export class TransactionBulkUpdateService {
   async bulkDelete(
     userId: string,
     dto: BulkDeleteDto,
+    readReportPostings?: (m: EntityManager) => Promise<ReportPosting[]>,
   ): Promise<BulkDeleteResult> {
-    const allIds = await this.resolveTransactionIds(userId, dto);
-    if (allIds.length === 0) {
+    if (dto.reportCategoryScope && !readReportPostings)
+      throw reportSelectionChanged();
+    const selectedIds = readReportPostings
+      ? [
+          ...new Set(
+            (await withScopedDb(this.dataSource, readReportPostings)).map(
+              (p) => p.transactionId,
+            ),
+          ),
+        ]
+      : await this.resolveTransactionIds(userId, dto);
+    if (selectedIds.length === 0) {
       return { deleted: 0 };
     }
 
@@ -630,14 +830,74 @@ export class TransactionBulkUpdateService {
           "transaction.linkedTransactionId",
           "transaction.isSplit",
         ])
-        .where("transaction.id IN (:...ids)", { ids: allIds })
+        .where("transaction.id IN (:...ids)", { ids: selectedIds })
         .andWhere("transaction.userId = :userId", { userId })
         .getMany(),
     );
 
+    if (readReportPostings && transactions.length !== selectedIds.length) {
+      throw reportSelectionChanged();
+    }
     if (transactions.length === 0) {
       return { deleted: 0 };
     }
+
+    // The receiving leg of a split transfer is one line of its split, so
+    // deleting it removes that line only (`removeSplit`, the single delete's
+    // path, kenlasko/monize#2366). Not so when the parent is selected too:
+    // deleting the parent wins and takes the whole split, so those legs stay in
+    // the selection below.
+    const selectedIdSet = new Set(transactions.map((t) => t.id));
+    const legSplits = await withScopedDb(this.dataSource, (m) =>
+      m.find(TransactionSplit, {
+        where: { linkedTransactionId: In([...selectedIdSet]) },
+      }),
+    );
+    // A parent whose every line is a selected leg loses all of them: removing
+    // the lines one by one would collapse it at the second-last removal and the
+    // last line would be gone, so that split is deleted whole, as when its
+    // parent is selected. With fewer lines selected, a collapse can only follow
+    // the last removal of that parent, so no later removal meets a missing line.
+    const parentIdsToCheck = [
+      ...new Set(
+        legSplits
+          .map((split) => split.transactionId)
+          .filter((id) => !selectedIdSet.has(id)),
+      ),
+    ];
+    const allLines =
+      parentIdsToCheck.length > 0
+        ? await withScopedDb(this.dataSource, (m) =>
+            m.find(TransactionSplit, {
+              where: { transactionId: In(parentIdsToCheck) },
+            }),
+          )
+        : [];
+    const fullyCovered = new Set(
+      parentIdsToCheck.filter((parentId) =>
+        allLines
+          .filter((line) => line.transactionId === parentId)
+          .every(
+            (line) =>
+              line.linkedTransactionId !== null &&
+              selectedIdSet.has(line.linkedTransactionId),
+          ),
+      ),
+    );
+    const lineRemovals = legSplits
+      .filter(
+        (split) =>
+          !selectedIdSet.has(split.transactionId) &&
+          !fullyCovered.has(split.transactionId),
+      )
+      // Parent then line id: the same order on every run.
+      .sort(
+        (x, y) =>
+          x.transactionId.localeCompare(y.transactionId) ||
+          x.id.localeCompare(y.id),
+      );
+    const lineLegIds = new Set(lineRemovals.map((s) => s.linkedTransactionId));
+    const allIds = selectedIds.filter((id) => !lineLegIds.has(id));
 
     // Every account whose balance this delete touches, including accounts
     // reached only through a linked transfer leg or a split counterpart.
@@ -655,17 +915,42 @@ export class TransactionBulkUpdateService {
 
     // Balance adjustments and both delete passes commit atomically.
     let deleted = 0;
+    let lineDeleted = 0;
     const touchedSecurityIds = new Set<string>();
     await withScopedDb(this.dataSource, async (m) => {
-      const transactionIdsSet = new Set(transactions.map((t) => t.id));
+      // Each removal locks, checks the reconciled lock and re-totals inside this
+      // transaction, so a refusal anywhere below rolls every line back too.
+      // An Income vs Expenses posting cannot be a receiving transfer leg.
+      // If one appeared since the register read, refuse before removing a line.
+      if (readReportPostings && lineRemovals.length)
+        throw reportSelectionChanged();
+      if (lineRemovals.length > 0) {
+        const parents = await m.find(Transaction, {
+          where: {
+            id: In([...new Set(lineRemovals.map((s) => s.transactionId))]),
+            userId,
+          },
+        });
+        const parentById = new Map(parents.map((p) => [p.id, p]));
+        for (const split of lineRemovals) {
+          const parent = parentById.get(split.transactionId);
+          if (!parent) continue;
+          affectedAccountIds.add(parent.accountId);
+          await this.splitService.removeSplit(parent, split.id, userId);
+          lineDeleted++;
+        }
+      }
+      if (allIds.length === 0) return;
+      const transactionIdsSet = new Set(allIds);
 
       // A split-transfer leg links to its split PARENT, not to a mirror leg.
       // Queuing that link as "the other leg" deleted the parent, cascaded its
       // split rows and left every sibling leg standing with its money: a
       // -100.00 split to B (60.00) and C (40.00), bulk-deleted from B's
       // register, left C at 40.00 with nothing on the other side (A26-H05). So
-      // a selected leg brings its parent's whole set, the way the single
-      // delete does (`removeTransferFromSplitInTransaction`).
+      // a selected leg whose parent is selected too brings the parent's
+      // whole set. A leg alone never reaches here: it was routed to
+      // `removeSplit` above (kenlasko/monize#2366).
       const legParents = await m.find(TransactionSplit, {
         select: { transactionId: true },
         where: { linkedTransactionId: In([...transactionIdsSet]) },
@@ -726,6 +1011,17 @@ export class TransactionBulkUpdateService {
         userId,
       );
       const locked = new Map([...lockedParents, ...lockedRest]);
+      if (readReportPostings) {
+        const current = new Set(
+          (await readReportPostings(m)).map((p) => p.transactionId),
+        );
+        if (
+          current.size !== selectedIdSet.size ||
+          selectedIds.some((id) => !current.has(id) || !locked.has(id))
+        ) {
+          throw reportSelectionChanged();
+        }
+      }
 
       // Every linked leg and split counterpart this delete removes was locked
       // above and lives in `locked`, so its account joins the net-worth
@@ -844,7 +1140,7 @@ export class TransactionBulkUpdateService {
       touchedSecurityIds,
     );
 
-    return { deleted };
+    return { deleted: deleted + lineDeleted };
   }
 
   private extractUpdateFields(dto: BulkUpdateDto): Partial<Transaction> {
@@ -857,6 +1153,7 @@ export class TransactionBulkUpdateService {
       fields.payeeName = dto.payeeName ?? null;
     }
     if ("categoryId" in dto) {
+      // category-fit-ok: bulkUpdate fits it per row (planCategoryWrite)
       fields.categoryId = dto.categoryId ?? null;
     }
     if ("description" in dto) {
@@ -1146,6 +1443,128 @@ export class TransactionBulkUpdateService {
   }
 
   /**
+   * Which selected rows the category fits, and the other side of each
+   * transfer row it reaches (`docs/specs/transfer-categories.md` section
+   * 4.1, "Bulk update"). A Transfer category is written to each selected
+   * transfer row; each selected category row (an ordinary row) keeps its
+   * category and is reported, as is each split parent's set of category
+   * lines. The category is checked for ownership in the same read.
+   */
+  private async planCategoryWrite(
+    m: EntityManager,
+    userId: string,
+    category: Category | null,
+    eligibleIds: readonly string[],
+    splitParentIds: ReadonlySet<string>,
+  ): Promise<BulkCategoryPlan> {
+    const readRows = async () =>
+      (await m.query(
+        `SELECT id, is_transfer AS "isTransfer",
+                linked_transaction_id AS "linkedTransactionId"
+           FROM transactions WHERE id = ANY($1) AND user_id = $2`,
+        [eligibleIds, userId],
+      )) as { id: string; isTransfer: boolean; linkedTransactionId: string }[];
+    const partnersOf = async (
+      rows: Awaited<ReturnType<typeof readRows>>,
+    ): Promise<CategoryPartner[]> => {
+      const found: CategoryPartner[] = [];
+      for (const row of rows) {
+        if (splitParentIds.has(row.id)) continue;
+        const partner = await findCategoryPartner(m, userId, row);
+        if (partner) found.push(partner);
+      }
+      return found;
+    };
+    // The rows a category write reaches are locked before their kind is read
+    // for it, in the protocol's order: split parents (the selected ones and
+    // those whose transfer line a selected row links) first, then every other
+    // row ascending. The unlocked read only says which rows those are.
+    const discovered = await partnersOf(await readRows());
+    const parents = new Set([
+      ...splitParentIds,
+      ...discovered.flatMap((p) => (p.kind === "line" ? [p.parentId] : [])),
+    ]);
+    await lockTransactionRows(m, [...parents], userId);
+    await lockTransactionRows(
+      m,
+      [
+        ...eligibleIds,
+        ...discovered.flatMap((p) => (p.kind === "leg" ? [p.id] : [])),
+      ].filter((id) => !parents.has(id)),
+      userId,
+    );
+    const rows = await readRows();
+    const refusedIds: string[] = [];
+    for (const row of rows) {
+      if (splitParentIds.has(row.id)) continue;
+      if (category && !categoryFits(category, holderOfRow(row))) {
+        refusedIds.push(row.id);
+      }
+    }
+    const refused = new Set(refusedIds);
+    const partners = await partnersOf(
+      rows.filter((row) => !refused.has(row.id)),
+    );
+    const transferCategory =
+      category !== null && !categoryFits(category, "category");
+    return {
+      refusedIds,
+      partners,
+      skipsCategoryLines: transferCategory,
+      categoryName: category?.name ?? null,
+    };
+  }
+
+  /**
+   * Set the other side of each transfer row to the category, and return the
+   * undo snapshot of what changed: the other leg as a row, a split's transfer
+   * line as its parent's changed line.
+   */
+  private async writeCategoryPartners(
+    m: EntityManager,
+    userId: string,
+    partners: readonly CategoryPartner[],
+    categoryId: string | null,
+  ): Promise<BulkUpdateSnapshot> {
+    const before: Record<string, unknown>[] = [];
+    const after: Record<string, unknown>[] = [];
+    for (const partner of partners) {
+      const written = await writeCategoryPartner(
+        m,
+        userId,
+        partner,
+        categoryId,
+      );
+      if (!written) continue;
+      const rowId = partner.kind === "leg" ? partner.id : partner.parentId;
+      const [row] = (await m.query(
+        `SELECT account_id AS "accountId" FROM transactions WHERE id = $1`,
+        [rowId],
+      )) as { accountId: string }[];
+      if (partner.kind === "leg") {
+        before.push({
+          id: rowId,
+          accountId: row?.accountId,
+          categoryId: written.before.categoryId,
+        });
+        after.push({ id: rowId, accountId: row?.accountId, categoryId });
+      } else {
+        before.push({
+          id: rowId,
+          accountId: row?.accountId,
+          splits: [{ id: partner.id, categoryId: written.before.categoryId }],
+        });
+        after.push({
+          id: rowId,
+          accountId: row?.accountId,
+          splits: [{ id: partner.id, categoryId }],
+        });
+      }
+    }
+    return { before, after };
+  }
+
+  /**
    * Assemble the before/after snapshots for the Action History record. Split
    * parents never carry `categoryId` in either side (undo/redo must not write a
    * parent category onto a split -- invariant I1); their changed lines ride
@@ -1223,9 +1642,9 @@ export class TransactionBulkUpdateService {
 
   /**
    * For transfer transactions in the batch, apply payee and description
-   * updates to their linked counterparts so both sides stay in sync.
-   * Category is NOT synced because each side of a transfer may use
-   * different categories (e.g. "Transfer In" vs "Transfer Out").
+   * updates to their linked counterparts so both sides stay in sync. The
+   * category follows by its own rule, one category per transfer, in
+   * `writeCategoryPartners` (INV-CATEGORY-002).
    */
   private async syncLinkedTransfers(
     m: EntityManager,
@@ -1447,11 +1866,17 @@ export class TransactionBulkUpdateService {
    * leg of each selected split parent. The crossing is decided later, on the
    * locked rows; this set only has to contain whatever that decision can pick.
    * Split parents come back apart from the rest so they can be locked first.
+   *
+   * `withOwningParents`, when the same batch sets a category: the split parent
+   * whose transfer line a selected row links is among the parents too, since
+   * the category write reaches that line (INV-CATEGORY-002) and a parent is
+   * locked before any of its legs.
    */
   private async discoverStatusLockSet(
     m: EntityManager,
     userId: string,
     eligibleIds: string[],
+    withOwningParents = false,
   ): Promise<{ parentIds: string[]; rowIds: string[] }> {
     const rows = await m
       .getRepository(Transaction)
@@ -1460,7 +1885,7 @@ export class TransactionBulkUpdateService {
       .where("t.id IN (:...ids)", { ids: eligibleIds })
       .andWhere("t.userId = :userId", { userId })
       .getMany();
-    const parentIds = rows.filter((t) => t.isSplit).map((t) => t.id);
+    const selectedParentIds = rows.filter((t) => t.isSplit).map((t) => t.id);
 
     // A split-transfer leg's link names its split PARENT, which the expansion
     // never writes (see expandTransferCounterparts), so only a plain leg's
@@ -1472,10 +1897,18 @@ export class TransactionBulkUpdateService {
       transferLegIds.length > 0
         ? await m.find(TransactionSplit, {
             where: { linkedTransactionId: In(transferLegIds) },
-            select: ["id", "linkedTransactionId"],
+            select: ["id", "linkedTransactionId", "transactionId"],
           })
         : [];
     const splitLegIds = new Set(owningSplits.map((s) => s.linkedTransactionId));
+    const parentIds = [
+      ...new Set([
+        ...selectedParentIds,
+        ...(withOwningParents
+          ? owningSplits.map((split) => split.transactionId)
+          : []),
+      ]),
+    ];
     const mirrorIds = rows
       .filter(
         (t) => t.isTransfer && t.linkedTransactionId && !splitLegIds.has(t.id),
@@ -1483,10 +1916,10 @@ export class TransactionBulkUpdateService {
       .map((t) => t.linkedTransactionId as string);
 
     const parentLegIds =
-      parentIds.length > 0
+      selectedParentIds.length > 0
         ? (
             await m.find(TransactionSplit, {
-              where: { transactionId: In(parentIds) },
+              where: { transactionId: In(selectedParentIds) },
               select: ["id", "linkedTransactionId"],
             })
           )
@@ -1803,6 +2236,11 @@ export class TransactionBulkUpdateService {
           if (hasTransfer) {
             const method = hasCondition ? "orWhere" : "where";
             hasCondition = true;
+            // shortcut: whole transfer rows only, although the register also
+            // lists a split by its transfer line (INV-REPORT-006). Selecting it
+            // here would let a filter-mode recategorization rewrite the split's
+            // hidden category lines (docs/specs/split-bulk-update.md I2); widen
+            // once the maintainer decides what a bulk edit of such a split does.
             qb[method]("transaction.isTransfer = true");
           }
           if (uniqueCategoryIds.length > 0) {

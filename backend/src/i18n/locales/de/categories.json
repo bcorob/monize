@@ -367,6 +367,16 @@
         "tips": "Trinkgeld",
         "vacationPay": "Urlaubsgeld"
       }
+    },
+    "transfers": {
+      "name": "Überweisungen",
+      "sub": {
+        "betweenOwnAccounts": "Zwischen eigenen Konten",
+        "cashWithdrawals": "Bargeldabhebungen",
+        "creditCardPayments": "Kreditkartenzahlungen",
+        "investmentContributions": "Anlagebeiträge",
+        "savingsContributions": "Sparbeiträge"
+      }
     }
   }
 }

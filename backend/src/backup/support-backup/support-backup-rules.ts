@@ -78,6 +78,7 @@ export const RULES: Record<string, TableRules> = {
     number_format: keep,
     theme: keep,
     color_theme: keep,
+    ui_style: keep,
     timezone: konst("UTC"),
     notification_email: keep,
     two_factor_enabled: keep,
@@ -123,7 +124,7 @@ export const RULES: Record<string, TableRules> = {
     description: drop,
     icon: keep,
     color: keep,
-    is_income: keep,
+    category_type: keep,
     auto_sign: keep,
     is_system: keep,
     created_at: keep,
@@ -306,6 +307,7 @@ export const RULES: Record<string, TableRules> = {
     external_id: drop, // the API caller's key, often a bank's own row id
     created_at: keep,
     updated_at: keep,
+    amount_is_provisional: keep, // a flag; the amount itself is scaled
   },
   transaction_splits: {
     id: keep,
@@ -335,6 +337,7 @@ export const RULES: Record<string, TableRules> = {
     exchange_rate: keep, // public FX rate
     description: drop,
     reference_number: drop,
+    payment_website: drop, // a public URL names the biller the masked payee hides
     frequency: keep,
     next_due_date: keep,
     start_date: keep,
@@ -396,6 +399,8 @@ export const RULES: Record<string, TableRules> = {
     investment_quantity: scaleQty,
     investment_price: keep,
     investment_total_amount: scale,
+    // This occurrence's auto-post choice: a flag, nothing to mask.
+    auto_post: keep,
     created_at: keep,
     updated_at: keep,
   },
@@ -499,6 +504,7 @@ export const RULES: Record<string, TableRules> = {
     volume: keep,
     source: keep,
     quoted_at: keep, // when the quote was struck; price_date beside it is kept too
+    refreshed_at: keep, // when a refresh last wrote the row
     created_at: keep,
   },
   security_documents: {
@@ -546,6 +552,24 @@ export const RULES: Record<string, TableRules> = {
     // Derived from the series code, so keeping it would name the bond the masked
     // symbol hides (the same reason securities.bond_program_id is dropped).
     bond_instrument_id: drop,
+    // A foreign key to the user's own (masked) category.
+    income_category_id: keep,
+    created_at: keep,
+    updated_at: keep,
+  },
+  // A row's fees and taxes. The amounts scale like the commission they sum
+  // to, which `reconcile` then recomputes from the scaled lines so the two
+  // still agree to the last place (INV-CHARGE-001).
+  investment_transaction_charges: {
+    id: keep,
+    user_id: keep,
+    investment_transaction_id: keep,
+    kind: keep,
+    amount: scale,
+    category_id: keep,
+    memo: drop,
+    sort_order: keep,
+    needs_review: keep,
     created_at: keep,
     updated_at: keep,
   },

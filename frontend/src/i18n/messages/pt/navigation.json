@@ -35,12 +35,6 @@
   "more": "Mais",
   "loggedOut": "Sessão terminada com sucesso",
   "logoutNotConfirmed": "Sessão terminada apenas neste dispositivo — o servidor não confirmou. Veja o aviso no ecrã de início de sessão.",
-  "search": {
-    "placeholder": "Pesquisar transações...",
-    "label": "Pesquisar transações",
-    "open": "Abrir pesquisa",
-    "submit": "Pesquisar"
-  },
   "backups": "Cópias de segurança",
   "sharedExpenses": "Despesas partilhadas",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Todas as transações de {name}",
     "searchTransactions": "Pesquisar transações para \"{query}\"",
     "searchHelp": "Pesquisar ajuda",
-    "keyboardShortcuts": "Atalhos de teclado"
-  }
+    "keyboardShortcuts": "Atalhos de teclado",
+    "quickAdd": {
+      "amount": "Adição rápida: {amount}",
+      "payee": "Adição rápida: {amount} {payee}",
+      "category": "Adição rápida: {amount} {category}",
+      "payeeCategory": "Adição rápida: {amount} {payee}, {category}",
+      "transfer": "Adição rápida: {amount} de {from} para {to}"
+    },
+    "trigger": "Pesquisar ou ir para"
+  },
+  "quickAdd": "Adição rápida",
+  "accountButton": "{name}, definições"
 }

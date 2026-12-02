@@ -127,8 +127,12 @@
       "deletedTransaction": "取引 {payee} {amount} を削除しました",
       "convertedToTransfer": "取引 {payee} {amount} を振替に変換",
       "convertedToTransaction": "振替 {payee} {amount} を取引に変換",
+      "confirmedTransactionAmount": "{payee} {amount} の見積金額を確認",
       "bulkUpdatedTransactions": "{count, plural, one {# 件の取引} other {# 件の取引}}を一括更新しました",
       "createdTransfer": "{from} から {to} への {amount} の振替を作成しました",
+      "editedTransfer": "振替を編集しました",
+      "changedTransferStatus": "振替のステータスを変更しました",
+      "deletedTransfer": "振替を削除しました",
       "createdInvestmentTransaction": "{action} 取引を作成しました",
       "updatedInvestmentTransaction": "{action} 取引を更新しました",
       "deletedInvestmentTransaction": "{action} 取引を削除しました",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "ルール「{name}」を {count, plural, other {# 件}}の取引に対して実行しました"
     },
     "undonePrefix": "元に戻しました: {description}",
-    "redonePrefix": "やり直しました: {description}"
+    "redonePrefix": "やり直しました: {description}",
+    "deletedTransactionsLink": "削除済みの取引"
   },
   "pageHeader": {
     "helpAriaLabel": "このページのヘルプ",
-    "helpTooltip": "このページのヘルプ"
+    "helpTooltip": "このページのヘルプ",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize を読み込んでいます",

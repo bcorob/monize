@@ -251,6 +251,9 @@ const mockSummary = {
   totalBudgeted: 5200,
   totalSpent: 3100,
   totalIncome: 6000,
+  categoryIncome: 6000,
+  transferFunding: 0,
+  outsideTransferIncome: 0,
   remaining: 2100,
   percentUsed: 59.62,
   categoryBreakdown: [
@@ -311,6 +314,28 @@ describe('BudgetEditPage', () => {
     await waitFor(() => {
       expect(screen.getByText('Groceries')).toBeInTheDocument();
     });
+  });
+
+  it('draws a partial line as unknown, with no progress bar (audit #2365 p)', async () => {
+    mockGetSummary.mockResolvedValue({
+      ...mockSummary,
+      categoryBreakdown: [
+        {
+          ...mockSummary.categoryBreakdown[0],
+          spent: 20,
+          percentUsed: 2,
+          valuationComplete: false,
+          missingRatePairs: ['QQQ->USD'],
+        },
+      ],
+    });
+    render(<BudgetEditPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Groceries')).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/2% used/)).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('unknown-amount').length).toBeGreaterThanOrEqual(1);
   });
 
   it('shows expenses heading with count', async () => {
@@ -582,12 +607,24 @@ describe('BudgetEditPage', () => {
           },
         ],
       });
-      mockGetSummary.mockResolvedValue({ ...mockSummary, outsideTransferIncome: 300 });
+      mockGetSummary.mockResolvedValue({
+        ...mockSummary,
+        outsideTransferIncome: 300,
+        totalIncome: 2300,
+        categoryIncome: 0,
+        transferFunding: 2300,
+      });
       render(<BudgetEditPage />);
 
       expect(await screen.findByText('Transfers from HISA')).toBeInTheDocument();
       expect(screen.getByText('Transfers from accounts outside this budget')).toBeInTheDocument();
       expect(screen.getByText('$300.00')).toBeInTheDocument();
+      // The period's funding as its three figures (transfer categories, 6.2).
+      expect(screen.getByText('Actual Income')).toBeInTheDocument();
+      expect(screen.getByText('$0.00', { selector: 'dd' })).toBeInTheDocument();
+      expect(screen.getByText('Transfer Funding')).toBeInTheDocument();
+      expect(screen.getByText('Total Budget Funding')).toBeInTheDocument();
+      expect(screen.getAllByText('$2300.00', { selector: 'dd' })).toHaveLength(2);
     });
   });
 

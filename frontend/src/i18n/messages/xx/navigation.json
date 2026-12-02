@@ -36,12 +36,6 @@
   "more": "[XX-More-XX]",
   "loggedOut": "[XX-Logged out successfully-XX]",
   "logoutNotConfirmed": "[XX-Signed out on this device only — the server did not confirm. See the notice on the sign-in screen.-XX]",
-  "search": {
-    "placeholder": "[XX-Search transactions...-XX]",
-    "label": "[XX-Search transactions-XX]",
-    "open": "[XX-Open search-XX]",
-    "submit": "[XX-Search-XX]"
-  },
   "sharedExpenses": "[XX-Shared Expenses-XX]",
   "commandPalette": {
     "title": "[XX-Command palette-XX]",
@@ -79,6 +73,16 @@
     "transactionsFor": "[XX-All transactions for {name}-XX]",
     "searchTransactions": "[XX-Search transactions for “{query}”-XX]",
     "searchHelp": "[XX-Search help-XX]",
-    "keyboardShortcuts": "[XX-Keyboard shortcuts-XX]"
-  }
+    "keyboardShortcuts": "[XX-Keyboard shortcuts-XX]",
+    "quickAdd": {
+      "amount": "[XX-Quick add: {amount}-XX]",
+      "payee": "[XX-Quick add: {amount} {payee}-XX]",
+      "category": "[XX-Quick add: {amount} {category}-XX]",
+      "payeeCategory": "[XX-Quick add: {amount} {payee}, {category}-XX]",
+      "transfer": "[XX-Quick add: {amount} {from} to {to}-XX]"
+    },
+    "trigger": "[XX-Search or jump to-XX]"
+  },
+  "quickAdd": "[XX-Quick Add-XX]",
+  "accountButton": "[XX-{name}, settings-XX]"
 }

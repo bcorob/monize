@@ -1,6 +1,11 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from "@nestjs/common";
 import { tr } from "../i18n/translate";
-import { In, DataSource, EntityManager, Not } from "typeorm";
+import { In, DataSource, EntityManager } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { returnedRows } from "../common/db/query-result";
 import { Cron } from "@nestjs/schedule";
@@ -13,8 +18,15 @@ import {
   FetchSyncJob,
   FetchSyncService,
 } from "../common/jobs/fetch-sync.service";
+import {
+  afterWakeSettles,
+  WakeSettleService,
+} from "../common/jobs/wake-settle.service";
 import { markHoldingAccountsDirty } from "./holding-accounts-dirty.util";
-import { isPricedByQuoteProvider } from "./provider-priced.util";
+import {
+  isPricedByQuoteProvider,
+  isRefreshEligible,
+} from "./provider-priced.util";
 import {
   QuoteProvider,
   QuoteProviderName,
@@ -210,25 +222,6 @@ function orderProvidersByDefault(
   );
 }
 
-/**
- * A security linked to a bond instrument is never eligible: the bond engine is
- * its only automatic price source (`isPricedByQuoteProvider`, INV-BOND-005).
- * Otherwise a security is eligible for scheduled price refresh when
- * skipPriceUpdates is false. The flag is the user's own switch (the security
- * form's "disable automatic price updates"), and imports set it on the
- * securities whose symbol they invented. A per-security provider override or
- * MSN Instrument ID does not override it: choosing one clears the flag at
- * write time (`SecuritiesService.update`), so a security that still carries
- * the flag is one the user has asked not to be fetched.
- */
-function isRefreshEligible(s: {
-  skipPriceUpdates: boolean;
-  bondProgramId?: string | null;
-}): boolean {
-  if (!isPricedByQuoteProvider(s)) return false;
-  return !s.skipPriceUpdates;
-}
-
 export interface PriceUpdateResult {
   symbol: string;
   success: boolean;
@@ -336,6 +329,7 @@ export class SecurityPriceService {
     private netWorthService: NetWorthService,
     private providers: QuoteProviderRegistry,
     private readonly fetchSync: FetchSyncService,
+    @Optional() private readonly wakeSettle?: WakeSettleService,
   ) {}
 
   /**
@@ -1090,7 +1084,8 @@ export class SecurityPriceService {
       const rows: unknown = await m.query(
         `INSERT INTO security_prices
            (security_id, price_date, open_price, high_price, low_price,
-            close_price, adjusted_close, volume, source, quoted_at)
+            close_price, adjusted_close, volume, source, quoted_at,
+            refreshed_at)
          SELECT $1::UUID, $2::DATE, $3::NUMERIC, $4::NUMERIC, $5::NUMERIC,
                 $6::NUMERIC,
                 CASE WHEN EXISTS (
@@ -1098,7 +1093,7 @@ export class SecurityPriceService {
                         WHERE adj.security_id = $1::UUID
                           AND adj.adjusted_close IS NOT NULL
                      ) THEN $6::NUMERIC ELSE NULL END,
-                $7::BIGINT, $8::VARCHAR, $9::TIMESTAMPTZ
+                $7::BIGINT, $8::VARCHAR, $9::TIMESTAMPTZ, NOW()
           WHERE NOT EXISTS (${BOND_LINKED_SQL})
          ON CONFLICT (security_id, price_date) DO UPDATE SET
            close_price    = EXCLUDED.close_price,
@@ -1108,7 +1103,8 @@ export class SecurityPriceService {
            low_price   = COALESCE(EXCLUDED.low_price,   security_prices.low_price),
            volume      = COALESCE(EXCLUDED.volume,      security_prices.volume),
            source      = EXCLUDED.source,
-           quoted_at   = COALESCE(EXCLUDED.quoted_at,   security_prices.quoted_at)
+           quoted_at   = COALESCE(EXCLUDED.quoted_at,   security_prices.quoted_at),
+           refreshed_at = EXCLUDED.refreshed_at
          WHERE ${PROVIDER_MAY_REPLACE_SQL}
          RETURNING id`,
         [
@@ -1340,13 +1336,23 @@ export class SecurityPriceService {
    * marker: an outage of the quote providers must stay visible.
    */
   async getLastUpdateTime(): Promise<Date | null> {
+    // `refreshed_at`, not `created_at`: a same-day refresh updates the row in
+    // place, so `created_at` stays at the day's first write and the page said
+    // "6 hours ago" after a refresh a minute earlier (#2385). Rows no provider
+    // wrote (manual, transaction-derived, older than the column) still count
+    // by their `created_at`.
     const latest = await withScopedDb(this.dataSource, (m) =>
-      m.getRepository(SecurityPrice).findOne({
-        where: { source: Not(BOND_ENGINE_PRICE_SOURCE) },
-        order: { createdAt: "DESC" },
-      }),
+      m
+        .getRepository(SecurityPrice)
+        .createQueryBuilder("sp")
+        .where("sp.source <> :bondEngine", {
+          bondEngine: BOND_ENGINE_PRICE_SOURCE,
+        })
+        .orderBy("COALESCE(sp.refreshed_at, sp.created_at)", "DESC")
+        .limit(1)
+        .getOne(),
     );
-    return latest?.createdAt ?? null;
+    return latest ? (latest.refreshedAt ?? latest.createdAt) : null;
   }
 
   // ─── Historical backfill ─────────────────────────────────────────────────
@@ -1834,7 +1840,9 @@ export class SecurityPriceService {
    */
   @Cron("0 17 * * 1-5", { timeZone: "America/New_York" })
   async scheduledPriceRefresh(): Promise<void> {
-    await this.runScheduledPriceRefresh({});
+    await afterWakeSettles(this.wakeSettle, "Scheduled price refresh", () =>
+      this.runScheduledPriceRefresh({}),
+    );
   }
 
   /**
@@ -1849,7 +1857,11 @@ export class SecurityPriceService {
    */
   @Cron("0 17 * * 0,6", { timeZone: "America/New_York" })
   async scheduledWeekendCryptoRefresh(): Promise<void> {
-    await this.runScheduledPriceRefresh({ securityType: "CRYPTO" });
+    await afterWakeSettles(
+      this.wakeSettle,
+      "Scheduled cryptocurrency price refresh",
+      () => this.runScheduledPriceRefresh({ securityType: "CRYPTO" }),
+    );
   }
 
   /** The body both closing crons share, over the securities `scope` selects. */

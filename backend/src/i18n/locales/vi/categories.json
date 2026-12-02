@@ -367,6 +367,16 @@
         "tips": "Tiền tip",
         "vacationPay": "Lương nghỉ phép"
       }
+    },
+    "transfers": {
+      "name": "Chuyển khoản",
+      "sub": {
+        "betweenOwnAccounts": "Giữa các tài khoản của mình",
+        "cashWithdrawals": "Rút tiền mặt",
+        "creditCardPayments": "Thanh toán thẻ tín dụng",
+        "investmentContributions": "Đóng góp đầu tư",
+        "savingsContributions": "Đóng góp tiết kiệm"
+      }
     }
   }
 }

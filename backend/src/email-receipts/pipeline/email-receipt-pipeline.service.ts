@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { categoryIdForCategoryRow } from "../../categories/category-row-gate";
 import { DataSource, EntityManager, QueryDeepPartialEntity } from "typeorm";
 import { AiActionsService } from "../../ai/actions/ai-actions.service";
 import type { PendingAiAction } from "../../ai/actions/ai-action.types";
@@ -640,7 +641,8 @@ export class EmailReceiptPipelineService {
         definition,
         receipt.subject,
         sources.forSource(definition.source),
-        payee?.defaultCategoryId ?? null,
+        // A stored Transfer default is skipped (INV-CATEGORY-001).
+        await categoryIdForCategoryRow(m, userId, payee?.defaultCategoryId),
       );
       // A component never looks for a bank transaction and never opens a
       // request (linked receipts spec 2.1); a person's own link is a command
@@ -886,7 +888,11 @@ export class EmailReceiptPipelineService {
       matchKind = match.matchKind;
     }
 
-    const categoryNames = await loadQualifiedCategoryNames(m, userId);
+    // A receipt's items land on split category lines: Income and Expense only
+    // (INV-CATEGORY-001), so a Transfer category is never offered or matched.
+    const categoryNames = await loadQualifiedCategoryNames(m, userId, {
+      holder: "category",
+    });
 
     // What the user already filed an item of the same name under comes first;
     // the profile's rules, then the AI, cover what history does not.
@@ -1329,11 +1335,16 @@ export class EmailReceiptPipelineService {
     action: PendingAiAction,
   ): Promise<boolean> {
     try {
-      await this.actions.confirm(userId, {
-        actionId: action.actionId,
-        signature: action.signature,
-        descriptor: action.descriptor as unknown as Record<string, unknown>,
-      });
+      // The pipeline applies it, not the assistant: recorded as an import.
+      await this.actions.confirm(
+        userId,
+        {
+          actionId: action.actionId,
+          signature: action.signature,
+          descriptor: action.descriptor as unknown as Record<string, unknown>,
+        },
+        "import",
+      );
       return true;
     } catch (error) {
       this.logger.warn(

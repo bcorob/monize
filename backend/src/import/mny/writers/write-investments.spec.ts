@@ -66,6 +66,8 @@ interface Doubles {
   securities: Record<string, jest.Mock>;
   investments: Record<string, jest.Mock>;
   transactions: Record<string, jest.Mock>;
+  /** The charge lines: one FEE line per row that states a commission. */
+  charges: Record<string, jest.Mock>;
   query: jest.Mock;
 }
 
@@ -94,6 +96,9 @@ function doubles(
     insert: jest.fn().mockResolvedValue(undefined),
   } as unknown as Record<string, jest.Mock>;
   const transactions = {
+    insert: jest.fn().mockResolvedValue(undefined),
+  } as unknown as Record<string, jest.Mock>;
+  const charges = {
     insert: jest.fn().mockResolvedValue(undefined),
   } as unknown as Record<string, jest.Mock>;
   const query = jest.fn(async (sql: string, params: unknown[] = []) => {
@@ -132,12 +137,20 @@ function doubles(
     getRepository: jest.fn((entity: { name?: string }) => {
       if (entity?.name === "Security") return securities;
       if (entity?.name === "InvestmentTransaction") return investments;
+      if (entity?.name === "InvestmentTransactionCharge") return charges;
       return transactions;
     }),
     query,
   } as unknown as EntityManager;
 
-  return { manager, securities, investments, transactions, query } as Doubles;
+  return {
+    manager,
+    securities,
+    investments,
+    transactions,
+    charges,
+    query,
+  } as Doubles;
 }
 
 const baseInput = {
@@ -208,6 +221,18 @@ describe("writeSecurities", () => {
     });
   });
 
+  it("writes the security type a source supplies", async () => {
+    const { manager, securities } = doubles();
+
+    await writeSecurities(manager, "user-1", [
+      security({ securityType: "ETF" }),
+    ]);
+
+    expect(securities.insert.mock.calls[0][0][0]).toMatchObject({
+      securityType: "ETF",
+    });
+  });
+
   it("carries the placeholder-symbol flag through so quotes are not fetched", async () => {
     const { manager, securities } = doubles();
 
@@ -259,6 +284,27 @@ describe("writeInvestments", () => {
       totalAmount: 1009.99,
       linkedTransactionId: null,
     });
+  });
+
+  it("writes the cash leg at its currency's own places when the source names them", async () => {
+    const coin = doubles();
+    await writeInvestments(coin.manager, "user-1", {
+      ...baseInput,
+      moneyPlaces: new Map([["BTC", 8]]),
+      transactions: [
+        investment({ cashAmount: -0.123456789, currencyCode: "BTC" }),
+      ],
+    });
+    expect(coin.transactions.insert.mock.calls[0][0][0].amount).toBe(
+      -0.12345679,
+    );
+
+    const fiat = doubles();
+    await writeInvestments(fiat.manager, "user-1", {
+      ...baseInput,
+      transactions: [investment({ cashAmount: -0.123456789 })],
+    });
+    expect(fiat.transactions.insert.mock.calls[0][0][0].amount).toBe(-0.1235);
   });
 
   it("puts the trade's Money classification on the cash leg it writes", async () => {
@@ -812,6 +858,37 @@ describe("writeInvestments", () => {
     // duplicate the user sees in the register.
     const FUNDING_ROW = "bbbbbbbb-0000-0000-0000-000000000001";
     const SPLIT_LEG = "cccccccc-0000-0000-0000-000000000001";
+
+    it("writes the file's commission as one FEE line, after the row it belongs to (INV-CHARGE-001)", async () => {
+      const { manager, investments, charges } = doubles();
+      const order: string[] = [];
+      investments.insert.mockImplementation(async () => {
+        order.push("investment");
+      });
+      charges.insert.mockImplementation(async () => {
+        order.push("charges");
+      });
+
+      await writeInvestments(manager, "user-1", {
+        ...baseInput,
+        transactions: [investment({})],
+      });
+
+      const row = investments.insert.mock.calls[0][0][0];
+      expect(order).toEqual(["investment", "charges"]);
+      expect(charges.insert.mock.calls[0][0]).toEqual([
+        {
+          userId: "user-1",
+          investmentTransactionId: row.id,
+          kind: "FEE",
+          amount: row.commission,
+          categoryId: null,
+          memo: null,
+          sortOrder: 0,
+          needsReview: false,
+        },
+      ]);
+    });
 
     it("adopts the funding row instead of writing a cash leg", async () => {
       const { manager, transactions, investments } = doubles();

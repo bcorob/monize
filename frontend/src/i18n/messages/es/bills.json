@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "No se pudo valorar una o más programaciones",
     "summaryDueNow": "Vence ahora",
     "loadingText": "Cargando transacciones planificadas...",
-    "chartUnavailable": "Gráfico temporalmente no disponible"
+    "chartUnavailable": "Gráfico temporalmente no disponible",
+    "eyebrow": "Recurrentes"
   },
   "viewTabs": {
     "filterLabel": "Tipo de programación",
@@ -58,7 +59,9 @@
     "untitledTransaction": "Transacción",
     "tooltipEstimated": "(estimado)",
     "unavailableUnknownEstimates": "Esta previsión aún no se puede mostrar: se desconoce el importe estimado de una factura incluida, y un saldo previsto se basa en cada día anterior. Introduzca el importe de esa ocurrencia o desactive Estimar en la factura.",
-    "unknownEstimateItem": "{name}: {reason}"
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanCredits": "Esta previsión aún no se puede mostrar: tras su próxima ocurrencia, la parte de un pago de préstamo que va al préstamo depende del saldo del préstamo, que un saldo proyectado no puede calcular aquí. Afectados: {names}.",
+    "unavailableCrossCurrencyCredits": "Esta previsión aún no se puede mostrar: una parte de un pago va a una cuenta en otra moneda, y el importe que llega se fija cuando el pago se registra, por lo que no se puede proyectar de antemano. Afectados: {names}."
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "Exportar",
     "exportTitle": "Exportar facturas y depósitos a CSV",
     "exported": "{count, plural, one {Se exportó # programación} other {Se exportaron # programaciones}}"
+  },
+  "outlook": {
+    "title": "Los próximos catorce días",
+    "stripLabel": "Facturas y depósitos programados para los próximos catorce días: ingresos sobre la línea, gastos bajo ella",
+    "today": "Hoy",
+    "nextUpOn": "Próximo, {date}",
+    "daysLabel": "Los próximos catorce días, una ficha por día"
   }
 }

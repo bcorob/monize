@@ -9,9 +9,10 @@ import {
   RateIndexLogger,
   RateIndexQuery,
 } from "../common/time-series/rate-index.util";
-import { FIAT_MONEY_DECIMALS, sumMoney } from "../common/round.util";
+import { FxAggregate } from "../common/fx-aggregate";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { preferredCurrency } from "../common/default-currency.util";
+import { reportPlacesOf } from "../common/report-figure";
 import { TransferLegs, transferRateSql } from "./transfer-rate-sql";
 
 export interface RawCategoryAggregate extends RawRateBasis {
@@ -105,8 +106,10 @@ export function wholeGroups<T extends RawRateBasis>(
  * The row's own rate into the reporting currency, when it carries one that
  * reaches it (INV-FX-002): a foreign entry whose original currency IS the
  * reporting currency settled at `exchange_rate` account-currency units per
- * reporting unit. A stored 1 between two different codes is the column's
- * default, not a rate, and falls back to the market rate like an absent one.
+ * reporting unit, 1 included: `normalizeFxEntry` refuses a foreign entry
+ * without a positive rate, so a 1 beside an original currency is a rate
+ * somebody recorded (issue #2344). The column's default 1 sits only on rows
+ * with no foreign entry, which never reach this branch.
  *
  * A read whose rows can be transfer legs passes `transferLegs`
  * (`ownTransferLegs`): a leg of the reader's own whose other side posted in
@@ -122,7 +125,6 @@ export function ownRateSql(
           WHEN ${alias}.original_currency_code = ${currencyParam}::text
            AND ${alias}.original_currency_code <> ${alias}.currency_code
            AND ${alias}.exchange_rate > 0
-           AND ${alias}.exchange_rate <> 1
           THEN ${alias}.exchange_rate
         END`;
   if (!transferLegs) return stored;
@@ -185,8 +187,7 @@ export function transactionRateBasis(
     toOwnRate(tx.transferRate) ??
     (tx.originalCurrencyCode === reportingCurrency &&
     tx.originalCurrencyCode !== tx.currencyCode &&
-    rate > 0 &&
-    rate !== 1
+    rate > 0
       ? rate
       : null);
   const date =
@@ -219,6 +220,17 @@ export class ReportCurrencyService {
       }),
     );
     return preferredCurrency(pref);
+  }
+
+  /**
+   * The places a report figure in `currency` leaves the server at
+   * (`reportPlacesFor`): 2 for USD, 0 for JPY, a coin's row's own. Each figure
+   * is rounded once there, from its calculated value
+   * (`docs/specs/report-rounding-and-aggregation.md` section 6). An ISO code is
+   * answered from its minor unit without a read.
+   */
+  getReportPlaces(currency: string): Promise<number> {
+    return reportPlacesOf(this.dataSource, currency);
   }
 
   /**
@@ -317,14 +329,57 @@ export interface DatedAmountRow {
  * on its own date (INV-FX-001), never at today's (issue #2106). A figure is
  * `null` while any part has no admissible rate. The history is loaded once,
  * through `query`, for the days the market-rate parts cover.
+ *
+ * Each figure is the single rounding of its converted parts at `places`
+ * (`convertDatedRowAggregates` carries them unrounded, for a caller that folds
+ * the figures further): summing the parts' readings read two days of
+ * 124.752474 as 249.5050 at four places
+ * (docs/specs/report-rounding-and-aggregation.md rule 2). A report figure
+ * passes the reporting currency's places (`getReportPlaces`, section 6).
  */
 export async function convertDatedRows(
   query: RateIndexQuery,
   rows: readonly DatedAmountRow[],
   reportingCurrency: string,
+  places: number,
   logger?: RateIndexLogger,
 ): Promise<Map<string, Record<string, number | null>>> {
-  const totals = new Map<string, Record<string, number | null>>();
+  return readAggregates(
+    await convertDatedRowAggregates(query, rows, reportingCurrency, logger),
+    places,
+  );
+}
+
+/** Each figure of `aggregates` read once at `places`, `null` kept. */
+export function readAggregates(
+  aggregates: ReadonlyMap<string, Record<string, FxAggregate | null>>,
+  places: number,
+): Map<string, Record<string, number | null>> {
+  return new Map(
+    [...aggregates].map(([key, figures]) => [
+      key,
+      Object.fromEntries(
+        Object.entries(figures).map(([name, agg]) => [
+          name,
+          agg === null ? null : agg.knownSubtotalAt(places),
+        ]),
+      ),
+    ]),
+  );
+}
+
+/**
+ * {@link convertDatedRows}, each figure left as the aggregate of its converted
+ * parts, for a caller that folds the figures into a total of its own (`merge`)
+ * rather than adding their four-place readings.
+ */
+export async function convertDatedRowAggregates(
+  query: RateIndexQuery,
+  rows: readonly DatedAmountRow[],
+  reportingCurrency: string,
+  logger?: RateIndexLogger,
+): Promise<Map<string, Record<string, FxAggregate | null>>> {
+  const totals = new Map<string, Record<string, FxAggregate | null>>();
   if (rows.length === 0) return totals;
   const bases = rows.map((row) =>
     transactionRateBasis(
@@ -352,11 +407,10 @@ export async function convertDatedRows(
       ? new Map()
       : await buildRateIndex(query, foreign, reportingCurrency, first, last);
 
-  // The parts of each figure, summed once at the end in integer units
-  // (`sumMoney`); `null` once a part has no rate.
-  const parts = new Map<string, Record<string, number[] | null>>();
+  // The parts of each figure, accumulated unrounded; `null` once a part has
+  // no rate.
   rows.forEach((row, i) => {
-    const acc = parts.get(row.key) ?? {};
+    const acc = totals.get(row.key) ?? {};
     for (const [name, amount] of Object.entries(row.amounts)) {
       const converted =
         amount === 0
@@ -368,23 +422,16 @@ export async function convertDatedRows(
               rateIndex,
               logger,
             );
-      const held = name in acc ? acc[name] : [];
-      acc[name] =
-        held === null || converted === null ? null : [...held, converted];
+      const held = name in acc ? acc[name] : new FxAggregate();
+      if (held === null || converted === null) {
+        acc[name] = null;
+      } else {
+        held.addConverted(converted);
+        acc[name] = held;
+      }
     }
-    parts.set(row.key, acc);
+    totals.set(row.key, acc);
   });
-  for (const [key, acc] of parts) {
-    totals.set(
-      key,
-      Object.fromEntries(
-        Object.entries(acc).map(([name, values]) => [
-          name,
-          values === null ? null : sumMoney(values, FIAT_MONEY_DECIMALS),
-        ]),
-      ),
-    );
-  }
   return totals;
 }
 
@@ -411,8 +458,10 @@ export class ConversionGaps {
    * #2106): the parts of one group count once, so "amounts left out" still
    * counts what the report shows, not the days it was paid on.
    */
-  record(currency: string, group?: string): void {
-    if (!this.currencies.includes(currency)) {
+  record(currency: string | undefined, group?: string): void {
+    // An intermediate conversion can withhold a row even when its currency
+    // has a reporting rate. Its caller discloses the intermediate pair.
+    if (currency !== undefined && !this.currencies.includes(currency)) {
       this.currencies = [...this.currencies, currency];
     }
     if (group !== undefined) {

@@ -291,13 +291,80 @@ describe("TagsService", () => {
   });
 
   describe("remove()", () => {
+    /** Answers the rules / saved reports count with `count`, everything else with no rows. */
+    const answerBlockers = (count: number) =>
+      mockManager.query.mockImplementation((sql: string) =>
+        Promise.resolve(
+          /^SELECT count/.test(sql.trimStart()) ? [{ count }] : [],
+        ),
+      );
+
     it("removes a tag successfully", async () => {
       tagsRepository.findOne.mockResolvedValue(mockTag);
       tagsRepository.remove.mockResolvedValue(mockTag);
+      answerBlockers(0);
 
       await service.remove(userId, "tag-1");
 
       expect(tagsRepository.remove).toHaveBeenCalledWith(mockTag);
+    });
+
+    it("strips the tag id from the owner's scheduled tag_ids first", async () => {
+      tagsRepository.findOne.mockResolvedValue(mockTag);
+      tagsRepository.remove.mockResolvedValue(mockTag);
+      answerBlockers(0);
+
+      await service.remove(userId, "tag-1");
+
+      expect(mockManager.query).toHaveBeenCalledWith(
+        expect.stringContaining("UPDATE scheduled_transactions"),
+        ["tag-1", userId],
+      );
+      const strip = mockManager.query.mock.calls.findIndex(([sql]) =>
+        String(sql).includes("UPDATE scheduled_transactions"),
+      );
+      expect(mockManager.query.mock.invocationCallOrder[strip]).toBeLessThan(
+        tagsRepository.remove.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("strips and counts by the lowercase id when the route id is uppercase", async () => {
+      tagsRepository.findOne.mockResolvedValue(mockTag);
+      tagsRepository.remove.mockResolvedValue(mockTag);
+      answerBlockers(0);
+
+      await service.remove(userId, "ABC-1");
+
+      expect(mockManager.query).toHaveBeenCalledWith(
+        expect.stringContaining("UPDATE scheduled_transactions"),
+        ["abc-1", userId],
+      );
+      expect(mockManager.query).toHaveBeenCalledWith(
+        expect.stringContaining("FROM custom_reports"),
+        [userId, "%abc-1%"],
+      );
+    });
+
+    it("refuses with 409 naming each kind and count while a rule or a saved report names the tag, writing nothing", async () => {
+      tagsRepository.findOne.mockResolvedValue(mockTag);
+      answerBlockers(2);
+
+      const error = await service.remove(userId, "tag-1").catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse()).toMatchObject({
+        errorCode: "RECORD_IN_USE",
+        errors: [
+          { kind: "rules", count: 2 },
+          { kind: "customReports", count: 2 },
+        ],
+      });
+      expect(tagsRepository.remove).not.toHaveBeenCalled();
+      expect(
+        mockManager.query.mock.calls.some(([sql]) =>
+          String(sql).includes("UPDATE"),
+        ),
+      ).toBe(false);
     });
 
     it("throws NotFoundException when tag does not exist", async () => {
@@ -306,6 +373,22 @@ describe("TagsService", () => {
       await expect(service.remove(userId, "nonexistent")).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it("writes and records nothing when the tag is deleted between the read and the lock", async () => {
+      tagsRepository.findOne
+        .mockResolvedValueOnce(mockTag)
+        .mockResolvedValueOnce(null);
+      answerBlockers(0);
+
+      await expect(service.remove(userId, "tag-1")).rejects.toThrow(
+        NotFoundException,
+      );
+
+      expect(tagsRepository.remove).not.toHaveBeenCalled();
+      expect(
+        (service as any).actionHistoryService.record,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -340,44 +423,81 @@ describe("TagsService", () => {
     });
   });
 
-  describe("getAllTransactionCounts()", () => {
-    it("returns transaction counts keyed by tag ID", async () => {
-      const ttQueryBuilder = {
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        innerJoin: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([
-          { tag_id: "tag-1", count: "5" },
-          { tag_id: "tag-2", count: "3" },
-        ]),
-      };
-      transactionTagsRepository.createQueryBuilder.mockReturnValue(
-        ttQueryBuilder,
+  describe("getDeleteImpact()", () => {
+    it("counts every kind of place the tag is used", async () => {
+      tagsRepository.findOne.mockResolvedValue(mockTag);
+      mockManager.query.mockResolvedValue([
+        {
+          transactions: "4",
+          splits: "3",
+          scheduled: "2",
+          scheduled_splits: "1",
+          securities: "5",
+          rules: "6",
+          reports: "7",
+        },
+      ]);
+
+      await expect(service.getDeleteImpact(userId, "tag-1")).resolves.toEqual({
+        transactions: 4,
+        transactionSplits: 3,
+        scheduledTransactions: 2,
+        scheduledSplits: 1,
+        securities: 5,
+        rules: 6,
+        customReports: 7,
+      });
+    });
+
+    it("binds the lowercase id once for every count", async () => {
+      tagsRepository.findOne.mockResolvedValue(mockTag);
+      mockManager.query.mockResolvedValue([{}]);
+
+      await service.getDeleteImpact(
+        userId,
+        "ABCDEF12-0000-4000-8000-00000000AAAA",
       );
+
+      expect(mockManager.query).toHaveBeenCalledWith(expect.any(String), [
+        "abcdef12-0000-4000-8000-00000000aaaa",
+        "%abcdef12-0000-4000-8000-00000000aaaa%",
+        userId,
+      ]);
+    });
+
+    it("throws NotFoundException when tag does not exist", async () => {
+      tagsRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.getDeleteImpact(userId, "nope")).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe("getAllTransactionCounts()", () => {
+    it("sums every reference per tag ID, schedules' tag_ids included", async () => {
+      mockManager.query
+        .mockResolvedValueOnce([{ id: "tag-1", count: 5 }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { id: "tag-1", count: 1 },
+          { id: "tag-2", count: 3 },
+        ])
+        .mockResolvedValue([]);
 
       const result = await service.getAllTransactionCounts(userId);
 
-      expect(result).toEqual({ "tag-1": 5, "tag-2": 3 });
-      expect(ttQueryBuilder.innerJoin).toHaveBeenCalledWith(
-        Tag,
-        "t",
-        "t.id = tt.tag_id AND t.user_id = :userId",
-        { userId },
+      expect(result).toEqual({ "tag-1": 6, "tag-2": 3 });
+      expect(mockManager.query).toHaveBeenCalledWith(
+        expect.stringContaining("FROM scheduled_transactions"),
+        [userId],
       );
     });
 
-    it("returns empty object when no tags have transactions", async () => {
-      const ttQueryBuilder = {
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        innerJoin: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([]),
-      };
-      transactionTagsRepository.createQueryBuilder.mockReturnValue(
-        ttQueryBuilder,
-      );
+    it("returns empty object when no tags have references", async () => {
+      mockManager.query.mockResolvedValue([]);
 
       const result = await service.getAllTransactionCounts(userId);
 

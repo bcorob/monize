@@ -2,6 +2,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@/test/render";
 import { IncomeBySourceReport } from "./IncomeBySourceReport";
 
+const { exportToCsv } = vi.hoisted(() => ({ exportToCsv: vi.fn() }));
+vi.mock("@/lib/csv-export", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/csv-export")>(),
+  exportToCsv,
+}));
+
 const mockPush = vi.fn();
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
@@ -22,13 +28,13 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 let mockIsValid = true;
 // The selection the mocked range hook reports; a test moves it and re-renders.
 const mockRange = { end: "2025-01-01" };
-vi.mock("@/hooks/useDateRange", () => {
+vi.mock("@/hooks/useReportPeriod", () => {
   const resolvedRange = {
     start: "2024-01-01",
     get end() { return mockRange.end; },
   };
   return {
-    useDateRange: () => ({
+    useReportPeriod: () => ({
       dateRange: "1y",
       setDateRange: vi.fn(),
       startDate: "",
@@ -113,8 +119,9 @@ vi.mock("@/lib/logger", () => ({
 
 // The account filter and the tag controls read these on mount; the report is
 // the unchanged one while no key is chosen.
+const mockGetAllAccounts = vi.fn();
 vi.mock("@/lib/accounts", () => ({
-  accountsApi: { getAll: () => Promise.resolve([]) },
+  accountsApi: { getAll: () => mockGetAllAccounts() },
 }));
 vi.mock("@/lib/tags", () => ({
   tagsApi: { getAll: () => Promise.resolve([]) },
@@ -124,6 +131,7 @@ describe("IncomeBySourceReport", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPush.mockClear();
+    mockGetAllAccounts.mockResolvedValue([]);
     mockIsValid = true;
     mockRange.end = "2025-01-01";
   });
@@ -134,6 +142,21 @@ describe("IncomeBySourceReport", () => {
     expect(document.querySelector(".animate-pulse")).toBeTruthy();
     // Flush the fetcher's resolution so its state update is wrapped in act().
     await act(async () => {});
+  });
+
+  it("shows the net credit in the table without a percentage", async () => {
+    mockGetIncomeBySource.mockResolvedValue({ data: [{ categoryId: "salary", categoryName: "Salary", color: "", total: -50, percentage: null }], totalIncome: -50 });
+    await act(async () => { render(<IncomeBySourceReport />); });
+    const row = screen.getByText("Salary").closest("tr");
+    expect(row).toHaveTextContent("$-50.00");
+    expect(row?.lastElementChild).toHaveTextContent(/^% of Total—$/);
+    fireEvent.click(screen.getByTestId("export-csv"));
+    expect(exportToCsv).toHaveBeenCalledWith("income-by-source", expect.any(Array), [["Salary", -50, ""]]);
+    fireEvent.click(screen.getByTestId("export-pdf"));
+    await waitFor(() => expect(mockExportToPdf).toHaveBeenCalledWith(expect.objectContaining({
+      chartLegend: [expect.objectContaining({ label: "Salary - $-50.00" })],
+      summaryCards: [expect.objectContaining({ value: "$-50.00" })],
+    })));
   });
 
   it("renders empty state when no data returned", async () => {
@@ -223,6 +246,23 @@ describe("IncomeBySourceReport", () => {
     expect(screen.getByText("$2000.00 (20.0%)")).toBeInTheDocument();
   });
 
+  it("reads each share from the server, divided from the unrounded figures (issue #2414)", async () => {
+    // Two receipts of 1.00 EUR at 1.2474 in two categories: each reads 1.25
+    // over 2.49, and 1.25 / 2.49 is 50.2%. The server's share is 50.
+    mockGetIncomeBySource.mockResolvedValue({
+      data: [
+        { categoryId: "cat-1", categoryName: "Salary", total: 1.25, percentage: 50, color: "" },
+        { categoryId: "cat-2", categoryName: "Bonus", total: 1.25, percentage: 50, color: "" },
+      ],
+      totalIncome: 2.49,
+    });
+    render(<IncomeBySourceReport />);
+    await waitFor(() => {
+      expect(screen.getAllByText("$1.25 (50.0%)")).toHaveLength(2);
+    });
+    expect(screen.queryByText(/50\.2%/)).not.toBeInTheDocument();
+  });
+
   it("surfaces a retryable error state when the API fails", async () => {
     mockGetIncomeBySource.mockRejectedValue(new Error("Network error"));
     render(<IncomeBySourceReport />);
@@ -235,6 +275,8 @@ describe("IncomeBySourceReport", () => {
   });
 
   it("navigates to transactions page on category legend click", async () => {
+    mockGetAllAccounts.mockResolvedValue([{ id: 'acct-a', name: 'Checking', accountType: 'CHEQUING' }]);
+    localStorage.setItem('monize-reports-income-by-source-accounts', JSON.stringify(['acct-a']));
     mockGetIncomeBySource.mockResolvedValue({
       data: [
         { categoryId: "cat-1", categoryName: "Salary", total: 5000, color: "" },
@@ -245,9 +287,10 @@ describe("IncomeBySourceReport", () => {
     await waitFor(() => {
       expect(screen.getByText("Salary")).toBeInTheDocument();
     });
+    await waitFor(() => expect(mockGetIncomeBySource.mock.lastCall?.[0].accountIds).toEqual(['acct-a']));
     fireEvent.click(screen.getByText("Salary"));
     expect(mockPush).toHaveBeenCalledWith(
-      "/transactions?categoryId=cat-1&startDate=2024-01-01&endDate=2025-01-01",
+      "/transactions?categoryId=cat-1&accountIds=acct-a&accountStatus=all&startDate=2024-01-01&endDate=2025-01-01",
     );
   });
 
@@ -465,7 +508,7 @@ describe("IncomeBySourceReport", () => {
     expect(inert).not.toHaveAttribute('tabindex');
 
     const expected =
-      "/transactions?categoryId=cat-1&startDate=2024-01-01&endDate=2025-01-01";
+      "/transactions?categoryId=cat-1&accountStatus=all&startDate=2024-01-01&endDate=2025-01-01";
     fireEvent.keyDown(clickable, { key: 'Enter' });
     expect(mockPush).toHaveBeenCalledWith(expected);
 

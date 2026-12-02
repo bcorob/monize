@@ -25,6 +25,10 @@
     "modifiedDateTitle": "[XX-Date modified for this occurrence-XX]",
     "splitBadge": "[XX-Split ({count})-XX]",
     "autoPostBadge": "[XX-On-XX]",
+    "autoPostNextOnBadge": "[XX-Next on-XX]",
+    "autoPostNextOffBadge": "[XX-Next off-XX]",
+    "autoPostNextOnTitle": "[XX-The occurrence on {date} posts automatically, though this bill is otherwise posted by hand. Change it in Edit Occurrence.-XX]",
+    "autoPostNextOffTitle": "[XX-The occurrence on {date} is left for you to post, though this bill otherwise posts automatically. Change it in Edit Occurrence.-XX]",
     "inactiveSuffix": "[XX- — Inactive-XX]",
     "actionTitles": {
       "post": "[XX-Post transaction-XX]",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "[XX-Post {action} {security} on {account}. Adjust quantity / price / total below if this occurrence differs.-XX]",
     "descriptionTransfer": "[XX-Post transfer \"{name}\" from {sourceAccount} to {targetAccount}.-XX]",
     "descriptionRegular": "[XX-Post \"{name}\" to {account}. Modify values below if needed for this posting only.-XX]",
+    "paymentWebsite": "[XX-Payment website: <link>{site}</link>-XX]",
     "transactionDateLabel": "[XX-Transaction Date-XX]",
     "todayButton": "[XX-Today-XX]",
     "quantityLabel": "[XX-Quantity (Shares)-XX]",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "[XX-Total amount is required-XX]"
     },
     "estimatedHint": "[XX-This amount is the estimate for this occurrence. Leave it as it is and the occurrence keeps following the estimate as new payments arrive. {detail}-XX]",
-    "keepEstimate": "[XX-Keep this amount, even when new payments change the estimate-XX]"
+    "keepEstimate": "[XX-Keep this amount, even when new payments change the estimate-XX]",
+    "autoPostLabel": "[XX-Auto-post on due date-XX]",
+    "autoPostNeedsAmount": "[XX-Enter this occurrence's amount to post it automatically. While it follows the estimate, you confirm it by posting it yourself.-XX]"
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "[XX-Select destination account...-XX]",
     "transferAmountLabel": "[XX-Transfer Amount-XX]",
     "transferCategoryLabel": "[XX-Category (optional)-XX]",
-    "transferCategoryNote": "[XX-Optional: categorize this transfer (e.g. a recurring investment contribution) so it appears in the monthly category breakdown. It does not count as income or an expense.-XX]",
+    "transferCategoryNote": "[XX-Optional: categorize this transfer (e.g. a recurring investment contribution). A Transfer category lists it under that category in the monthly category breakdown. It does not count as income or an expense.-XX]",
     "actionLabel": "[XX-Action-XX]",
     "securityLabel": "[XX-Security-XX]",
     "securityPlaceholder": "[XX-Select security...-XX]",
@@ -286,6 +293,8 @@
     "autoPostLabel": "[XX-Auto-post on due date-XX]",
     "tagsLabel": "[XX-Tags-XX]",
     "tagsPlaceholder": "[XX-Select tags...-XX]",
+    "paymentWebsiteLabel": "[XX-Payment Website-XX]",
+    "paymentWebsitePlaceholder": "[XX-billpay.example.com-XX]",
     "createTagLabel": "[XX-Create new tag...-XX]",
     "newTagTitle": "[XX-New Tag-XX]",
     "noPriceHistory": "[XX-No price history yet for this security. Enter the price manually.-XX]",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "[XX-Name is required-XX]",
-    "dueDateRequired": "[XX-Due date is required-XX]"
+    "dueDateRequired": "[XX-Due date is required-XX]",
+    "paymentWebsiteInvalid": "[XX-Enter a web address, such as example.com-XX]"
   },
   "estimate": {
     "thePayee": "[XX-this payee-XX]",

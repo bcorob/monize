@@ -39,7 +39,7 @@ function createCategory(overrides: Partial<Category> = {}): Category {
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-01T00:00:00Z',
     ...overrides,
@@ -887,7 +887,7 @@ describe('TransactionFilterPanel', () => {
       render(<TransactionFilterPanel {...defaultProps} activeFilterCount={5} />);
 
       const badge = screen.getByText('5');
-      expect(badge.className).toContain('rounded-full');
+      expect(badge.className).toContain('rounded-(--ui-radius-pill)');
       expect(badge.className).toContain('bg-blue-100');
     });
   });

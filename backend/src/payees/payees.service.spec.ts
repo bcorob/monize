@@ -11,6 +11,7 @@ import { PayeeAlias } from "./entities/payee-alias.entity";
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { Category } from "../categories/entities/category.entity";
+import { answerCategoryFindOne } from "../test-helpers/category-fit-testing";
 import { ActionHistoryService } from "../action-history/action-history.service";
 import {
   createScopedDbMocks,
@@ -164,7 +165,13 @@ describe("PayeesService", () => {
 
     categoriesRepository = {
       find: jest.fn().mockResolvedValue([]),
-      findOne: jest.fn(),
+      // The backfill's fit check (`fitCategory`): the user's Expense category
+      // unless a test says otherwise.
+      findOne: jest.fn(async (opts?: { where?: { id?: string } }) =>
+        opts?.where?.id
+          ? { id: opts.where.id, name: opts.where.id, categoryType: "expense" }
+          : null,
+      ),
       createQueryBuilder: jest.fn(() => categoryQueryBuilderMock),
     };
 
@@ -213,7 +220,17 @@ describe("PayeesService", () => {
     mockDataSource = dataSource;
     txManager = manager;
     txManager.find.mockResolvedValue([]);
+    // The backfill's category read (`categoryIdForCategoryRow`) goes through
+    // the manager; it answers from the Category repository mock.
+    txManager.findOne.mockImplementation(
+      answerCategoryFindOne(categoriesRepository as { findOne: jest.Mock }),
+    );
+    // No row references the payee (delete's reference count); a test overrides it.
+    txManager.query.mockImplementation(async (sql: string) =>
+      sql.includes("FROM accounts") ? [] : [{ count: 0 }],
+    );
     txManager.update.mockResolvedValue({ affected: 0 });
+    txManager.query.mockResolvedValue([]);
     txManager.create.mockImplementation((_, data) => data);
     txManager.save.mockImplementation((data) => data);
     txManager.createQueryBuilder.mockImplementation(() => ({
@@ -383,6 +400,21 @@ describe("PayeesService", () => {
       const created = payeesRepository.create.mock.calls[0][0];
       expect(created).not.toHaveProperty("contactLookupAt");
       expect(created).not.toHaveProperty("contactLookupSource");
+    });
+
+    describe("getMergeImpact", () => {
+      it("counts the user's rules and reports that name the payee", async () => {
+        payeesRepository.findOne.mockResolvedValue(mockPayee);
+        txManager.query.mockResolvedValue([{ n: "3" }]);
+
+        const result = await service.getMergeImpact(userId, "payee-1");
+
+        expect(result).toEqual({ rules: 3, reports: 3 });
+        expect(txManager.query).toHaveBeenCalledWith(
+          expect.stringContaining("FROM transaction_rules"),
+          [userId, "%payee-1%"],
+        );
+      });
     });
 
     describe("previewCreate", () => {
@@ -699,6 +731,11 @@ describe("PayeesService", () => {
       expect(names(upper)).toEqual(names(lower));
     });
 
+    it("ignores punctuation in the query", async () => {
+      const result = await service.getLlmPayees(userId, { search: "Amazon!" });
+      expect(names(result)).toEqual(["Amazon", "Old Amazonian Books"]);
+    });
+
     it("matches inside the name, not only at its start", async () => {
       const result = await service.getLlmPayees(userId, { search: "shop" });
       expect(names(result)).toEqual(["corner shop"]);
@@ -861,6 +898,45 @@ describe("PayeesService", () => {
       expect(result[1]).toMatchObject({ id: "payee-2", transactionCount: 3 });
     });
 
+    it("leaves usageCount out unless the list asks for it", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee]);
+      payeesRepository.createQueryBuilder.mockReturnValue({
+        ...queryBuilderMock,
+        getRawMany: jest.fn().mockResolvedValue([]),
+      });
+      txManager.query.mockClear();
+
+      const result = await service.findAll(userId);
+
+      expect(result[0]).not.toHaveProperty("usageCount");
+      expect(txManager.query).not.toHaveBeenCalledWith(
+        expect.stringContaining("scheduled_transactions"),
+        [userId],
+      );
+    });
+
+    it("sums every guarded reference into usageCount when asked", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee, mockPayeeNoCategory]);
+      payeesRepository.createQueryBuilder.mockReturnValue({
+        ...queryBuilderMock,
+        getRawMany: jest.fn().mockResolvedValue([]),
+      });
+      // The scheduled-transactions count is the second reference counted.
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM scheduled_transactions")
+          ? [{ id: "payee-2", count: 2 }]
+          : [],
+      );
+
+      const result = await service.findAll(userId, undefined, {
+        withUsage: true,
+      });
+
+      expect(result[0].usageCount).toBe(0);
+      expect(result[1].usageCount).toBe(2);
+      expect(result[1].transactionCount).toBe(0);
+    });
+
     it("should return empty array when no payees exist", async () => {
       payeesRepository.find.mockResolvedValue([]);
 
@@ -935,32 +1011,36 @@ describe("PayeesService", () => {
   // ─── search ──────────────────────────────────────────────────────────
 
   describe("search", () => {
-    it("should search payees with ILIKE pattern", async () => {
-      payeesRepository.find.mockResolvedValue([mockPayee]);
+    const zehrs = { ...mockPayee, id: "payee-2", name: "Zehr's Supermarket" };
 
-      const result = await service.search(userId, "star");
+    it("matches a substring, ignoring case and punctuation", async () => {
+      payeesRepository.find.mockResolvedValue([mockPayee, zehrs]);
 
-      expect(result).toEqual([mockPayee]);
+      expect(await service.search(userId, "STAR")).toEqual([mockPayee]);
+      expect(await service.search(userId, "zehrs")).toEqual([zehrs]);
+      expect(await service.search(userId, "supermarket")).toEqual([zehrs]);
       expect(payeesRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ userId }),
-          take: 10,
+          where: { userId, isActive: true },
+          relations: ["defaultCategory"],
+          order: { name: "ASC" },
         }),
       );
     });
 
     it("should respect custom limit", async () => {
-      payeesRepository.find.mockResolvedValue([]);
+      payeesRepository.find.mockResolvedValue([
+        mockPayee,
+        { ...mockPayee, id: "payee-3", name: "Starlight" },
+      ]);
 
-      await service.search(userId, "test", 5);
+      const result = await service.search(userId, "star", 1);
 
-      expect(payeesRepository.find).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 5 }),
-      );
+      expect(result).toEqual([mockPayee]);
     });
 
     it("should return empty array when no matches found", async () => {
-      payeesRepository.find.mockResolvedValue([]);
+      payeesRepository.find.mockResolvedValue([mockPayee]);
 
       const result = await service.search(userId, "zzz");
 
@@ -971,19 +1051,31 @@ describe("PayeesService", () => {
   // ─── autocomplete ────────────────────────────────────────────────────
 
   describe("autocomplete", () => {
-    it("should return payees matching prefix", async () => {
-      payeesRepository.find.mockResolvedValue([mockPayee]);
+    it("should return payees matching prefix, ignoring case and punctuation", async () => {
+      const zehrs = { ...mockPayee, id: "payee-2", name: "Zehr's Supermarket" };
+      payeesRepository.find.mockResolvedValue([mockPayee, zehrs]);
 
-      const result = await service.autocomplete(userId, "Star");
-
-      expect(result).toEqual([mockPayee]);
+      expect(await service.autocomplete(userId, "star")).toEqual([mockPayee]);
+      expect(await service.autocomplete(userId, "zehrs")).toEqual([zehrs]);
+      expect(await service.autocomplete(userId, "market")).toEqual([]);
       expect(payeesRepository.find).toHaveBeenCalledWith(
         expect.objectContaining({
-          take: 10,
           relations: ["defaultCategory"],
           order: { name: "ASC" },
         }),
       );
+    });
+
+    it("caps the result at ten payees", async () => {
+      payeesRepository.find.mockResolvedValue(
+        Array.from({ length: 12 }, (_, i) => ({
+          ...mockPayee,
+          id: `payee-${i}`,
+          name: `Star ${i}`,
+        })),
+      );
+
+      expect(await service.autocomplete(userId, "star")).toHaveLength(10);
     });
 
     it("should return empty array when no prefix matches", async () => {
@@ -1334,6 +1426,23 @@ describe("PayeesService", () => {
       );
     });
 
+    it("refuses a Transfer category as the payee's default, and writes nothing", async () => {
+      payeesRepository.findOne.mockResolvedValueOnce({
+        ...mockPayee,
+        defaultCategoryId: "cat-1",
+      });
+      categoriesRepository.findOne.mockResolvedValue({
+        id: "cat-9",
+        name: "Savings",
+        categoryType: "transfer",
+      });
+
+      await expect(
+        service.update(userId, "payee-1", { defaultCategoryId: "cat-9" }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockQueryRunner.manager.update).not.toHaveBeenCalled();
+    });
+
     it("should update defaultCategoryId via explicit mapping", async () => {
       // Existing payee already has a loaded relation pointing at the old
       // category -- this is the scenario that exposed the persistence bug.
@@ -1400,6 +1509,80 @@ describe("PayeesService", () => {
       await service.remove(userId, "payee-1");
 
       expect(payeesRepository.remove).toHaveBeenCalledWith(mockPayee);
+      // The row is locked before the references are counted.
+      expect(payeesRepository.findOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lock: { mode: "pessimistic_write" } }),
+      );
+    });
+
+    it("refuses with 409 and counts while a warranty and a rule use the payee, writing nothing", async () => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) => {
+        if (sql.includes("FROM warranties")) return [{ count: 2 }];
+        if (sql.includes("FROM transaction_rules")) return [{ count: 1 }];
+        if (sql.includes("FROM accounts")) return [{ id: "loan-1" }];
+        return [{ count: 0 }];
+      });
+
+      const error = await service
+        .remove(userId, "payee-1")
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      const body = (error as ConflictException).getResponse() as any;
+      expect(body.errorCode).toBe("RECORD_IN_USE");
+      expect(body.errors).toEqual([
+        { kind: "warranties", count: 2 },
+        { kind: "loanOverpaymentPayee", count: 1, ids: ["loan-1"] },
+        { kind: "rules", count: 1 },
+      ]);
+      expect(body.message).toContain("warranties (2)");
+      expect(payeesRepository.remove).not.toHaveBeenCalled();
+      expect(
+        (service as any).actionHistoryService.record,
+      ).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["FROM transactions", "transactions"],
+      ["FROM scheduled_transactions", "scheduledTransactions"],
+      ["FROM email_receipt_parsers", "emailReceiptParsers"],
+      ["FROM shared_people", "sharedPeople"],
+      ["FROM shared_postings", "sharedPostings"],
+    ])("refuses while %s holds a row", async (needle, kind) => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes(needle)
+          ? [{ count: 3 }]
+          : sql.includes("FROM accounts")
+            ? []
+            : [{ count: 0 }],
+      );
+
+      const error = await service
+        .remove(userId, "payee-1")
+        .catch((e: unknown) => e);
+
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        errors: [{ kind, count: 3 }],
+      });
+      expect(payeesRepository.remove).not.toHaveBeenCalled();
+    });
+
+    it("previewDeletePayee reports the same refusal", async () => {
+      payeesRepository.findOne.mockResolvedValue(mockPayee);
+      txManager.query.mockImplementation(async (sql: string) =>
+        sql.includes("FROM warranties")
+          ? [{ count: 1 }]
+          : sql.includes("FROM accounts")
+            ? []
+            : [{ count: 0 }],
+      );
+      jest.spyOn(service, "findByName").mockResolvedValue(mockPayee as any);
+
+      await expect(
+        service.previewDeletePayee(userId, { name: mockPayee.name }),
+      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     it("should throw NotFoundException when payee does not exist", async () => {
@@ -2897,6 +3080,45 @@ describe("PayeesService", () => {
         );
       }
       expect(txManager.remove).toHaveBeenCalledWith(Payee, sourcePayee);
+    });
+
+    it("repoints a rule's condition and actions to the target before deleting the source", async () => {
+      const sourcePayee = { ...mockPayeeNoCategory, id: "payee-2" };
+      payeesRepository.findOne
+        .mockResolvedValueOnce({ ...mockPayee, id: "payee-1" })
+        .mockResolvedValueOnce(sourcePayee);
+      txManager.query.mockImplementation((sql: string) =>
+        sql.includes("FROM transaction_rules")
+          ? [
+              {
+                id: "rule-1",
+                condition: { field: "payeeId", op: "eq", value: "payee-2" },
+                actions: [{ type: "set_payee", payeeId: "payee-2" }],
+              },
+            ]
+          : [],
+      );
+
+      await service.mergePayees(userId, {
+        targetPayeeId: "payee-1",
+        sourcePayeeId: "payee-2",
+        addAsAlias: false,
+      });
+
+      const call = txManager.query.mock.calls.find(
+        ([sql]: [string]) =>
+          typeof sql === "string" && sql.startsWith("UPDATE transaction_rules"),
+      );
+      expect(call[1]).toEqual([
+        JSON.stringify({ field: "payeeId", op: "eq", value: "payee-1" }),
+        JSON.stringify([{ type: "set_payee", payeeId: "payee-1" }]),
+        "rule-1",
+        userId,
+      ]);
+      const index = txManager.query.mock.calls.indexOf(call);
+      expect(txManager.query.mock.invocationCallOrder[index]).toBeLessThan(
+        txManager.remove.mock.invocationCallOrder[0],
+      );
     });
   });
 

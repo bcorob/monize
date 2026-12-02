@@ -367,6 +367,16 @@
         "tips": "Bahşiş",
         "vacationPay": "İzin Ücreti"
       }
+    },
+    "transfers": {
+      "name": "Transferler",
+      "sub": {
+        "betweenOwnAccounts": "Kendi hesaplarım arasında",
+        "cashWithdrawals": "Nakit çekimleri",
+        "creditCardPayments": "Kredi kartı ödemeleri",
+        "investmentContributions": "Yatırım katkıları",
+        "savingsContributions": "Birikim katkıları"
+      }
     }
   }
 }

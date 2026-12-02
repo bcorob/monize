@@ -19,7 +19,7 @@ import { BillPaymentHistoryResponse } from '@/types/built-in-reports';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useChartMonthFormat } from '@/hooks/useChartMonthFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
 import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
 import { exportToCsv } from '@/lib/csv-export';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
@@ -41,6 +41,7 @@ import { chartColors } from '@/lib/chart-colors';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
 import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type BillSortField = 'bill' | 'count' | 'average' | 'total' | 'lastPayment';
 
@@ -156,7 +157,7 @@ export function BillPaymentHistoryReport() {
   const { formatDate } = useDateFormat();
   const formatChartMonth = useChartMonthFormat();
   const chartRef = useRef<HTMLDivElement>(null);
-  const { dateRange, setDateRange, resolvedRange } = useDateRange({ defaultRange: '1y', alignment: 'day' });
+  const { dateRange, setDateRange, resolvedRange, periodNav } = useReportPeriod({ defaultRange: '1y' });
   const [viewType, setViewType] = useState<'overview' | 'byBill'>('overview');
   const { sortField, sortDirection, handleSort } = useSortableTable<BillSortField>(
     'reports.bill-payment-history.sort',
@@ -263,9 +264,10 @@ export function BillPaymentHistoryReport() {
    * rows must get one file, `yyyy-MM-dd` is the form a spreadsheet sorts and
    * every unconverted sibling export writes, and a localized date is ambiguous
    * (`03/04/2026`) and sorts lexicographically wrong. The PDF is a reading
-   * surface and takes the reader's own format. The three figure columns are
-   * already raw numbers and stay that way -- a formatted amount is what
-   * reopened issue #1134 on the sibling report.
+   * surface and takes the reader's own format. The two amount columns follow
+   * the same split: the server's number in the CSV -- a formatted amount is
+   * what reopened issue #1134 on the sibling report -- and the table's own
+   * formatting in the PDF, which printed `1234.5` beside a "$1,235" card.
    */
   const getExportData = (surface: ExportSurface) => {
     if (!billData) return null;
@@ -274,8 +276,8 @@ export function BillPaymentHistoryReport() {
       bp.scheduledTransactionName,
       bp.payeeName || '',
       bp.paymentCount,
-      bp.averagePayment,
-      bp.totalPaid,
+      surface === 'pdf' ? formatCurrency(bp.averagePayment) : bp.averagePayment,
+      surface === 'pdf' ? formatCurrency(bp.totalPaid) : bp.totalPaid,
       bp.lastPaymentDate
         ? surface === 'pdf'
           ? formatDate(bp.lastPaymentDate)
@@ -327,7 +329,7 @@ export function BillPaymentHistoryReport() {
       ) : billData && (
       <>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('billPaymentHistory.totalPaid')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             <PartialTotal total={paidTotal} displayCurrency={reportingCurrency}>
@@ -335,7 +337,7 @@ export function BillPaymentHistoryReport() {
             </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('billPaymentHistory.monthlyAverage')}</div>
           <div className="text-xl font-bold text-blue-600 dark:text-blue-400">
             <PartialTotal total={averageTotal} displayCurrency={reportingCurrency}>
@@ -343,14 +345,14 @@ export function BillPaymentHistoryReport() {
             </PartialTotal>
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('billPaymentHistory.billsPaid')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {billData.summary.uniqueBills}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400">{t('billPaymentHistory.uniqueBills')}</div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} ui-rep-tile p-4`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">{t('billPaymentHistory.totalPayments')}</div>
           <div className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {billData.summary.totalPayments}
@@ -366,12 +368,13 @@ export function BillPaymentHistoryReport() {
       )}
 
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-4 items-center justify-between">
           <DateRangeSelector
             ranges={['6m', '1y', '2y']}
             value={dateRange}
             onChange={setDateRange}
+            periodNav={periodNav}
           />
           <div className={SEGMENTED_GROUP_CLASS} role="group" aria-label={t('reportPage.viewLabel')}>
             {(['overview', 'byBill'] as const).map((view) => (
@@ -397,7 +400,7 @@ export function BillPaymentHistoryReport() {
       {error ? (
         <ReportError onRetry={reload} />
       ) : isLoading ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -406,12 +409,12 @@ export function BillPaymentHistoryReport() {
       ) : !billData ? (
         <ReportError message={t('billPaymentHistory.loadError')} onRetry={reload} />
       ) : billData.billPayments.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <EmptyState title={t('billPaymentHistory.empty')} />
         </div>
       ) : viewType === 'overview' ? (
         /* Monthly Overview Chart */
-        <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div ref={chartRef} className={`${CARD_CLASS} p-6`}>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('billPaymentHistory.monthlyBillPayments')}
           </h3>
@@ -429,7 +432,7 @@ export function BillPaymentHistoryReport() {
         </div>
       ) : (
         /* By Bill Table */
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 overflow-hidden">
+        <div className={`${CARD_CLASS} overflow-hidden`}>
           <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('billPaymentHistory.paymentHistoryByBill')}

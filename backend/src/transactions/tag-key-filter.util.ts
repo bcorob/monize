@@ -1,3 +1,5 @@
+import { BadRequestException } from "@nestjs/common";
+import { tr } from "../i18n/translate";
 import { escapeLikePattern } from "./transaction-search.util";
 
 /**
@@ -72,6 +74,28 @@ export function buildTagKeyFilterClause(
   return { clause: negate ? `NOT ${anyMatch}` : anyMatch, params };
 }
 
+/**
+ * A row (line grain: a split line when `splitAlias.id` is not null, else the
+ * whole transaction) matches when its parent carries a selected tag or the
+ * line itself does. EXISTS, never a join per tag: a join multiplies the row
+ * and SUM then counts it once per matching tag. The subquery aliases derive
+ * from `transactionAlias`, so each call site stays unique.
+ */
+export function tagFilterExistsSql(
+  transactionAlias: string,
+  splitAlias: string,
+  paramName: string,
+): string {
+  const t = transactionAlias;
+  const s = splitAlias;
+  return (
+    `(EXISTS (SELECT 1 FROM transaction_tags ${t}_ftt WHERE ${t}_ftt.transaction_id = ${t}.id ` +
+    `AND ${t}_ftt.tag_id IN (:...${paramName})) ` +
+    `OR (${s}.id IS NOT NULL AND EXISTS (SELECT 1 FROM transaction_split_tags ${t}_fst ` +
+    `WHERE ${t}_fst.transaction_split_id = ${s}.id AND ${t}_fst.tag_id IN (:...${paramName}))))`
+  );
+}
+
 /** True when the op requires a `value` term. */
 export function tagKeyOpNeedsValue(op: TagKeyFilterOp): boolean {
   return op === "contains" || op === "notContains";
@@ -83,3 +107,52 @@ export const TAG_KEY_FILTER_OPS: readonly TagKeyFilterOp[] = [
   "contains",
   "notContains",
 ];
+
+/**
+ * Build a KEY:VALUE tag filter from the `tagKey` / `tagKeyOp` / `tagKeyValue`
+ * query params. Returns undefined when no key is given. Validates the operator
+ * and that contains/notContains carry a term.
+ */
+export function parseTagKeyFilter(
+  tagKey?: string,
+  tagKeyOp?: string,
+  tagKeyValue?: string,
+): TagKeyFilter | undefined {
+  const key = (tagKey ?? "").trim();
+  if (key === "") return undefined;
+  if (key.length > 100) {
+    throw new BadRequestException(
+      tr(
+        "errors.params.maxLength",
+        'The value of "tagKey" must not exceed 100 characters',
+        { param: "tagKey", max: "100" },
+      ),
+    );
+  }
+
+  const op = (tagKeyOp ?? "hasValue").trim() as TagKeyFilterOp;
+  if (!TAG_KEY_FILTER_OPS.includes(op)) {
+    throw new BadRequestException(
+      tr("errors.transactions.invalidTagKeyOp", `Invalid tagKeyOp: ${op}`, {
+        op,
+      }),
+    );
+  }
+
+  let value: string | undefined;
+  if (tagKeyOpNeedsValue(op)) {
+    value = (tagKeyValue ?? "").trim();
+    if (value === "") {
+      throw new BadRequestException(
+        tr(
+          "errors.params.isRequired",
+          'A value for "tagKeyValue" is required',
+          { param: "tagKeyValue" },
+        ),
+      );
+    }
+    value = value.slice(0, 200);
+  }
+
+  return { key, op, value };
+}

@@ -32,7 +32,7 @@
       "spending-by-category": "按分类支出",
       "spending-by-payee": "按收款人支出",
       "monthly-spending-trend": "月度支出趋势",
-      "monthly-category-breakdown": "月度明细",
+      "monthly-category-breakdown": "月度和年度明细",
       "income-vs-expenses": "收入与支出对比",
       "income-by-source": "按来源收入",
       "net-worth": "资产净值走势",
@@ -82,7 +82,7 @@
       "spending-by-category": "通过按分类划分的支出明细，了解您的资金流向。",
       "spending-by-payee": "追踪您在各商家或供应商上的支出情况。",
       "monthly-spending-trend": "查看逐月支出模式，识别趋势。",
-      "monthly-category-breakdown": "按月查看各分类的收入和支出，包含小计、平均值和偏差高亮。",
+      "monthly-category-breakdown": "按月或按年查看各分类的收入和支出，包含小计、平均值和偏差高亮。",
       "income-vs-expenses": "对比收入与支出，追踪储蓄率变化。",
       "income-by-source": "分解收入来源，了解资金的来源。",
       "net-worth": "追踪包含所有账户、资产和负债的总资产净值。",
@@ -157,6 +157,7 @@
     "pdfTitle": "账户余额",
     "colAccount": "账户",
     "colBalance": "余额",
+    "colCurrency": "货币",
     "scopeLabel": "显示",
     "scopeAll": "资产与负债",
     "scopeAssets": "仅资产",
@@ -250,6 +251,7 @@
     "finalScore": "最终评分",
     "categoryImpact": "分类影响",
     "noCategories": "无分类可评估。",
+    "nothingBudgeted": "此期间没有任何预算，因此没有得分。",
     "colCategory": "分类",
     "colGroup": "组别",
     "colPercentUsed": "已用 %",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "未找到预算。创建预算以查看此报告。",
     "noData": "此预算暂无趋势数据。",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "avgBudgeted": "平均预算",
     "avgActual": "平均实际",
     "avgVariance": "平均偏差",
@@ -324,7 +323,7 @@
     "notAvailable": "不适用",
     "monthlyCashFlow": "月度现金流",
     "inflowsByCategory": "按分类流入",
-    "outflowsByCategory": "按分类流出",
+    "outflowsByCategory": "扣除退款后的分类支出",
     "noIncome": "此期间无收入",
     "noExpenses": "此期间无支出",
     "seriesInflows": "流入",
@@ -354,6 +353,7 @@
     "notIncome": "非收入",
     "noNetTagged": "此期间该值没有带标签的净流入。",
     "monthlySummaryTitle": "按月结余（含带标签的转账）：{value}",
+    "yearlySummaryTitle": "按年结余（含带标签的转账）：{value}",
     "fundsExpenses": "支出",
     "fundsPartialNote": "部分金额无法换算（缺少 {currencies} 的汇率），因此结余为小计，且不显示结余 %。",
     "fundsPartialNoteGeneric": "部分金额无法计入，因此结余为小计，且不显示结余 %。",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "未找到预算。创建预算以查看分类表现。",
     "noData": "暂无分类数据。",
-    "months3": "3 个月",
-    "months6": "6 个月",
-    "months12": "12 个月",
     "colCategory": "分类",
     "colAvgBudget": "平均预算",
     "colAvgActual": "平均实际",
@@ -445,6 +442,9 @@
     "labelEndDate": "结束日期",
     "labelMetric": "指标",
     "labelDirection": "方向",
+    "labelCategoryType": "类别类型",
+    "labelTransferMeasure": "转账度量",
+    "transferMeasureBudgetVariance": "转账度量不能与预算差异同时使用",
     "checkboxTransfers": "包含转账",
     "checkboxFavourites": "添加到收藏",
     "sortByPlaceholder": "默认",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "简短描述此报告显示的内容"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "扇区大小表示金额的绝对值。合计时保留各笔金额的正负号。",
     "notFound": "未找到报告",
     "labelTimeframe": "时间范围",
     "useSavedTimeframe": "使用保存的时间范围",
@@ -468,8 +469,13 @@
       "netAmount": "净额",
       "netCashMovement": "净现金变动",
       "unsignedTotal": "分类金额（不计正负）合计",
-      "unsignedAverage": "分类金额（不计正负）平均值"
+      "unsignedAverage": "分类金额（不计正负）平均值",
+      "transfersOutgoing": "转出",
+      "transfersIncoming": "转入",
+      "transfersNet": "转账净额"
     },
+    "unknownKnownPart": "未知（已知 {amount}）",
+    "partialRow": "（部分：缺少汇率）",
     "truncatedNotice": "此报表已达到行数上限，仅显示最早的行，因此数值不完整。请缩小时间范围或筛选条件以查看全部。",
     "toasts": {
       "loadFailed": "加载报告失败",
@@ -704,10 +710,8 @@
     "pdfTitle": "健康评分历史",
     "noBudgets": "未找到预算。创建预算以查看健康评分历史。",
     "noHistory": "暂无健康评分历史。",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "currentScore": "当前评分",
+    "latestScore": "期间内最新得分",
     "average": "平均",
     "best": "最佳",
     "worst": "最差",
@@ -1203,6 +1207,7 @@
     "category": "分类",
     "total": "合计",
     "avgPerMonth": "月均",
+    "avgPerYear": "年均",
     "otherExpenses": "其他支出",
     "otherIncome": "其他收入",
     "income": "收入",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "总转账",
     "transferFrom": "转出自",
     "transferTo": "转入至",
+    "transferCategoryOut": "{name}，转出",
+    "transferCategoryIn": "{name}，转入",
     "overallTotal": "总计",
     "includeCurrentMonth": "包含当月",
+    "includeCurrentYear": "包含当年",
+    "periodLabel": "列",
+    "periodMonthly": "按月",
+    "periodYearly": "按年",
+    "rangeAll": "全部",
     "summaryOnly": "仅显示摘要",
     "csvParentColumn": "父分类"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "你的投资赚取的金额：证券价值的变化，扣除买入、卖出、存入、取出资金和未投资现金，计入股息和利息。",
     "investmentReturnTooltip": "仅针对证券的按时间加权回报率。某一天存入或取出的资金不会影响它，未投资现金既不计入结果，也不计入用于衡量它的基准。",
     "incompleteTooltip": "此时间段内有些天缺少价格、汇率或现金余额，因此依赖每一天数据的数字不会显示。",
+    "pointIncomplete": "此时间点缺少价格或汇率，因此无法计算此数字。图表下方的“所选期间的数据不完整”会列出缺少的内容。",
     "measuredFromClose": "自 {date} 收盘起",
     "notAvailable": "不适用",
     "intradayUnavailableTitle": "此账户组合不支持日内视图",
@@ -1447,12 +1460,10 @@
     "targetLabel": "目标：",
     "targetPrefix": "目标 {rate}%",
     "currentRate": "当前率",
+    "latestRate": "期间内最新比率",
     "averageRate": "平均率",
     "targetRate": "目标率",
     "totalSaved": "总储蓄",
-    "months6": "6 个月",
-    "months12": "12 个月",
-    "months24": "24 个月",
     "monthlyBreakdown": "月度明细",
     "tooltipIncome": "收入：{amount}",
     "tooltipExpenses": "支出：{amount}",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "平均工作日交易"
   },
   "yearOverYear": {
-    "compareLabel": "对比：",
-    "years2": "2 年",
-    "years3": "3 年",
-    "years4": "4 年",
-    "years5": "5 年",
     "income": "收入",
     "expenses": "支出",
     "savings": "储蓄",
@@ -1960,10 +1966,24 @@
       "AVERAGE": "平均金额",
       "BUDGET_VARIANCE": "预算偏差"
     },
+    "transferMeasure": {
+      "NONE": "无（收入和支出）",
+      "OUTGOING": "转出",
+      "INCOMING": "转入",
+      "NET": "转账净额"
+    },
+    "categoryType": {
+      "ALL": "全部",
+      "INCOME": "收入",
+      "EXPENSE": "支出",
+      "UNCATEGORIZED": "未分类"
+    },
     "direction": {
       "INCOME_ONLY": "仅收入",
       "EXPENSES_ONLY": "仅支出",
-      "BOTH": "两者"
+      "BOTH": "两者",
+      "INCOMING": "流入",
+      "OUTGOING": "流出"
     },
     "sortDirection": {
       "ASC": "升序",
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "{symbols} 没有价格：请在证券页面刷新或添加价格。",
     "weightingNoRate": "{pairs} 没有汇率：请在“货币”页面添加。"
   },
+  "provisionalData": {
+    "notice": "包含估算金额：这些数字中有 {count, plural, other {# 笔金额}}是 Monize 按历史汇率为跨币种转账的另一方估算的，在该账户自己的文件导入或金额被确认之前仍是估算值。在交易中搜索 is:provisional 可列出它们。"
+  },
   "sankey": {
     "help": "流入的资金经过中间，流向其被花费的去处、被储蓄或投资的部分以及用于偿还债务的部分。默认情况下，报告涵盖您未关闭的支票、储蓄、现金、信用卡和信用额度账户，这些账户之间的转账不会显示。将某个储蓄账户从账户筛选中移除，即可看到您转入其中的金额。信用卡还款从不算作债务还款：它结清的消费已计为支出。",
     "depthLabel": "细节",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "转出",
     "unknown": "未知",
     "knownPartOnly": "仅绘制可以换算的部分。",
+    "roundingNote": "每一侧的合计只舍入一次，再分配到各个流向，因此图表能够精确对上。所以，这里的某个分类可能与“按分类支出”或“按来源收入”中的同一分类相差一分钱（或您货币的最小单位），因为这些报表会分别对每个分类进行舍入。",
+    "expenseRefund": "{category}（支出退款）",
     "netRefund": "净退款：此子类别收到的金额多于支出。",
     "excludedCount": "{count, plural, other {# 笔金额无法换算，未计入上述数字。}}",
     "noData": "此期间没有收入、支出或转账",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "生成时间：{timestamp}"
+  },
+  "statement": {
+    "item": "项目",
+    "amount": "金额",
+    "share": "占比"
   }
 }

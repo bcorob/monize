@@ -19,14 +19,14 @@ vi.mock('next/navigation', () => ({
 }));
 
 const mockCategoriesApi = {
-  getTransactionCount: vi.fn().mockResolvedValue(0),
+  getUsage: vi.fn().mockResolvedValue({ count: 0, movableCount: 0 }),
   reassignTransactions: vi.fn().mockResolvedValue(undefined),
   delete: vi.fn().mockResolvedValue(undefined),
 };
 
 vi.mock('@/lib/categories', () => ({
   categoriesApi: {
-    getTransactionCount: (...args: any[]) => mockCategoriesApi.getTransactionCount(...args),
+    getUsage: (...args: any[]) => mockCategoriesApi.getUsage(...args),
     reassignTransactions: (...args: any[]) => mockCategoriesApi.reassignTransactions(...args),
     delete: (...args: any[]) => mockCategoriesApi.delete(...args),
   },
@@ -53,7 +53,7 @@ function makeCategory(overrides: Partial<Category> & { id: string; name: string 
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2026-01-01T00:00:00Z',
     transactionCount: 0,
@@ -114,8 +114,8 @@ describe('CategoryList', () => {
   // Rendering categories
   it('renders categories table with data', () => {
     const categories = [
-      makeCategory({ id: 'c1', name: 'Food', isIncome: false, transactionCount: 5 }),
-      makeCategory({ id: 'c2', name: 'Salary', isIncome: true, transactionCount: 12 }),
+      makeCategory({ id: 'c1', name: 'Food', categoryType: 'expense', transactionCount: 5 }),
+      makeCategory({ id: 'c2', name: 'Salary', categoryType: 'income', transactionCount: 12 }),
     ];
 
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
@@ -123,15 +123,40 @@ describe('CategoryList', () => {
     expect(screen.getByText('Salary')).toBeInTheDocument();
   });
 
+  it('marks the table and each row for the UI styles, rows carrying their tree depth', () => {
+    const categories = [
+      makeCategory({ id: 'p', name: 'Food' }),
+      makeCategory({ id: 'c', name: 'Groceries', parentId: 'p' }),
+    ];
+
+    render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
+    expect(screen.getByRole('table')).toHaveClass('ui-list-ledger', 'ui-list-categories');
+    const levels = screen
+      .getAllByRole('row')
+      .filter((row) => row.classList.contains('ui-list-row'))
+      .map((row) => row.getAttribute('data-level'));
+    expect(levels).toEqual(['0', '1']);
+  });
+
   it('shows income/expense badge for each category', () => {
     const categories = [
-      makeCategory({ id: 'c1', name: 'Food', isIncome: false }),
-      makeCategory({ id: 'c2', name: 'Salary', isIncome: true }),
+      makeCategory({ id: 'c1', name: 'Food', categoryType: 'expense' }),
+      makeCategory({ id: 'c2', name: 'Salary', categoryType: 'income' }),
     ];
 
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
     expect(screen.getByText('Expense')).toBeInTheDocument();
     expect(screen.getByText('Income')).toBeInTheDocument();
+  });
+
+  it('marks a Transfer category as one, never as an expense', () => {
+    const categories = [
+      makeCategory({ id: 'c1', name: 'Savings', categoryType: 'transfer' }),
+    ];
+
+    render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
+    expect(screen.getByText('Transfer')).toBeInTheDocument();
+    expect(screen.queryByText('Expense')).not.toBeInTheDocument();
   });
 
   it('displays transaction count for each category', () => {
@@ -143,6 +168,38 @@ describe('CategoryList', () => {
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
     expect(screen.getByText('5')).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
+  });
+
+  it('shows usageCount, not transactionCount, when the list carries it', () => {
+    // Used only by a schedule: no transactions, but a delete would be refused.
+    const categories = [
+      makeCategory({ id: 'c1', name: 'Rent', transactionCount: 0, usageCount: 7 }),
+    ];
+
+    render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
+    expect(screen.getByText('7')).toBeInTheDocument();
+    expect(screen.queryByText('0')).not.toBeInTheDocument();
+  });
+
+  it('sorts by usageCount, not transactionCount', () => {
+    const categories = [
+      makeCategory({ id: 'c1', name: 'Alpha', transactionCount: 9, usageCount: 1 }),
+      makeCategory({ id: 'c2', name: 'Beta', transactionCount: 0, usageCount: 5 }),
+    ];
+    render(
+      <CategoryList
+        categories={categories}
+        onEdit={onEdit}
+        onRefresh={onRefresh}
+        sortField="count"
+        sortDirection="desc"
+      />,
+    );
+    const names = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('button')[0].textContent);
+    expect(names).toEqual(['Beta', 'Alpha']);
   });
 
   it('displays 0 when transactionCount is undefined', () => {
@@ -285,7 +342,7 @@ describe('CategoryList', () => {
 
   // Delete flow
   it('opens delete dialog when delete button is clicked', async () => {
-    mockCategoriesApi.getTransactionCount.mockResolvedValueOnce(0);
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 0, movableCount: 0 });
     const categories = [
       makeCategory({ id: 'c1', name: 'Food', isSystem: false }),
     ];
@@ -318,7 +375,7 @@ describe('CategoryList', () => {
   });
 
   it('deletes category and calls onRefresh on confirm when onDelete not provided', async () => {
-    mockCategoriesApi.getTransactionCount.mockResolvedValueOnce(0);
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 0, movableCount: 0 });
     const categories = [
       makeCategory({ id: 'c1', name: 'Food', isSystem: false }),
     ];
@@ -337,7 +394,7 @@ describe('CategoryList', () => {
     fireEvent.click(confirmButton);
 
     await waitFor(() => {
-      expect(mockCategoriesApi.delete).toHaveBeenCalledWith('c1');
+      expect(mockCategoriesApi.delete).toHaveBeenCalledWith('c1', undefined);
     });
 
     await waitFor(() => {
@@ -345,8 +402,71 @@ describe('CategoryList', () => {
     });
   });
 
+  it('reassigns and deletes in one DELETE request when the category has transactions', async () => {
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 4, movableCount: 4 });
+    const categories = [
+      makeCategory({ id: 'c1', name: 'Food', isSystem: false }),
+    ];
+
+    render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => {
+      expect(screen.getByText('Delete "Food"')).toBeInTheDocument();
+    });
+    const deleteButtons = screen.getAllByText('Delete');
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockCategoriesApi.delete).toHaveBeenCalledWith('c1', null);
+    });
+    expect(mockCategoriesApi.reassignTransactions).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the list after a delete that reassigned rows, so the target count updates', async () => {
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 4, movableCount: 4 });
+    const onDeleteFn = vi.fn();
+    render(
+      <CategoryList
+        categories={[makeCategory({ id: 'c1', name: 'Food', isSystem: false })]}
+        onEdit={onEdit}
+        onRefresh={onRefresh}
+        onDelete={onDeleteFn}
+      />,
+    );
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => expect(screen.getByText('Delete "Food"')).toBeInTheDocument());
+    const deleteButtons = screen.getAllByText('Delete');
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+
+    await waitFor(() => expect(onDeleteFn).toHaveBeenCalledWith('c1'));
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it('shows what still uses the category, linked, when the delete is refused with 409', async () => {
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 0, movableCount: 0 });
+    mockCategoriesApi.delete.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          errorCode: 'RECORD_IN_USE',
+          errors: [{ kind: 'subcategories', count: 2 }, { kind: 'budgetLines', count: 1 }, { kind: 'payrollDeductionRules', count: 1 }],
+        },
+      },
+    });
+    render(<CategoryList categories={[makeCategory({ id: 'c1', name: 'Food', isSystem: false })]} onEdit={onEdit} onRefresh={onRefresh} />);
+    fireEvent.click(screen.getByText('Delete'));
+    await waitFor(() => expect(screen.getByText('Delete "Food"')).toBeInTheDocument());
+    const deleteButtons = screen.getAllByText('Delete');
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+
+    expect(await screen.findByText('Cannot delete "Food"')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '2 subcategories' })).toHaveAttribute('href', '/categories/c1');
+    expect(screen.getByRole('link', { name: '1 budget line' })).toHaveAttribute('href', '/budgets');
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
   it('calls onDelete instead of onRefresh when onDelete is provided', async () => {
-    mockCategoriesApi.getTransactionCount.mockResolvedValueOnce(0);
+    mockCategoriesApi.getUsage.mockResolvedValueOnce({ count: 0, movableCount: 0 });
     const onDeleteFn = vi.fn();
     const categories = [
       makeCategory({ id: 'c1', name: 'Food', isSystem: false }),
@@ -364,7 +484,7 @@ describe('CategoryList', () => {
     fireEvent.click(confirmButton);
 
     await waitFor(() => {
-      expect(mockCategoriesApi.delete).toHaveBeenCalledWith('c1');
+      expect(mockCategoriesApi.delete).toHaveBeenCalledWith('c1', undefined);
     });
 
     await waitFor(() => {
@@ -404,7 +524,7 @@ describe('CategoryList', () => {
   it('toggles sort direction when clicking same column header', () => {
     const categories = [
       makeCategory({ id: 'c1', name: 'Food', transactionCount: 5 }),
-      makeCategory({ id: 'c2', name: 'Salary', transactionCount: 12, isIncome: true }),
+      makeCategory({ id: 'c2', name: 'Salary', transactionCount: 12, categoryType: 'income' }),
     ];
 
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
@@ -419,8 +539,8 @@ describe('CategoryList', () => {
 
   it('sorts by type when Type header is clicked', () => {
     const categories = [
-      makeCategory({ id: 'c1', name: 'Food', isIncome: false }),
-      makeCategory({ id: 'c2', name: 'Salary', isIncome: true }),
+      makeCategory({ id: 'c1', name: 'Food', categoryType: 'expense' }),
+      makeCategory({ id: 'c2', name: 'Salary', categoryType: 'income' }),
     ];
 
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);
@@ -433,7 +553,7 @@ describe('CategoryList', () => {
   it('sorts by count when Count header is clicked', () => {
     const categories = [
       makeCategory({ id: 'c1', name: 'Food', transactionCount: 5 }),
-      makeCategory({ id: 'c2', name: 'Salary', transactionCount: 12, isIncome: true }),
+      makeCategory({ id: 'c2', name: 'Salary', transactionCount: 12, categoryType: 'income' }),
     ];
 
     render(<CategoryList categories={categories} onEdit={onEdit} onRefresh={onRefresh} />);

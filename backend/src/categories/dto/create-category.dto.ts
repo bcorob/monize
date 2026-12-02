@@ -2,17 +2,19 @@ import {
   IsString,
   IsOptional,
   IsBoolean,
+  IsIn,
   IsUUID,
   MaxLength,
   Matches,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { CATEGORY_TYPES, CategoryType } from "../category-type.util";
 import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 
 export class CreateCategoryDto {
   @ApiProperty({ description: "Category name" })
   @IsString()
-  @MaxLength(100)
+  @MaxLength(255)
   @SanitizeHtml()
   name: string;
 
@@ -39,12 +41,14 @@ export class CreateCategoryDto {
   color?: string;
 
   @ApiPropertyOptional({
-    description: "Whether this is an income category (false for expense)",
-    default: false,
+    description:
+      "The category type. A subcategory has its parent's type, so a request naming another type for one is refused. A Transfer category goes only on a transfer.",
+    enum: CATEGORY_TYPES,
+    default: "expense",
   })
   @IsOptional()
-  @IsBoolean()
-  isIncome?: boolean;
+  @IsIn(CATEGORY_TYPES)
+  type?: CategoryType;
 
   @ApiPropertyOptional({
     description:

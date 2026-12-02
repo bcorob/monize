@@ -180,7 +180,8 @@
       "saved": "Preferências guardadas",
       "saveFailed": "Falha ao guardar as preferências",
       "themeSaveFailed": "Falha ao guardar o tema",
-      "colorThemeSaveFailed": "Falha ao guardar o tema de cor"
+      "colorThemeSaveFailed": "Falha ao guardar o tema de cor",
+      "uiStyleSaveFailed": "Falha ao guardar o estilo da interface"
     },
     "browserLocale": "Utilizar locale do browser (deteção automática)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Claro",
       "dark": "Escuro"
     },
+    "uiStyleLabel": "Estilo da interface",
+    "uiStyleHint": "Altera a tipografia, as formas e o estilo das tabelas. Funciona com qualquer tema de cor.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Padrão",
+        "description": "O aspeto habitual do Monize."
+      },
+      "folio": {
+        "name": "Fólio",
+        "description": "Inspirado nos livros de contabilidade: títulos com serifa, tabelas com linhas e cantos quadrados."
+      },
+      "pebble": {
+        "name": "Seixo",
+        "description": "Tipo de letra a negrito, blocos de cor arredondados e controlos em forma de pílula."
+      }
+    },
     "colorThemeLabel": "Tema de cor",
     "colorThemeHint": "As pré-visualizações usam o seu modo claro ou escuro atual.",
+    "colorThemeStyleHint": "A mostrar os temas de cor feitos para o estilo {style}.",
     "colorThemeOptions": {
       "default": "Predefinido",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Livro-razão",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Alto contraste",
       "colorblind": "Seguro para daltónicos"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Escolha até três separadores para a barra na parte inferior do telemóvel ou tablet. O botão de adicionar e Mais estão sempre presentes.",
       "slotLabel": "Separador {number}",
-      "none": "Nenhum"
+      "none": "Nenhum",
+      "addOpensLabel": "O botão + abre",
+      "addOpensOptions": {
+        "quickAdd": "Adição rápida",
+        "fullForm": "Formulário de nova transação"
+      },
+      "addOpensHelp": "Aplica-se onde o botão + inicia uma nova transação: na página Transações e numa página que não tem nada próprio para adicionar. A adição rápida tem um botão Formulário completo para o resto."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Relatórios personalizados, etiquetas e mapeamentos de importação",
         "actionHistory": "Histórico de ações (desfazer/refazer)",
         "rules": "Todas as regras de transações",
-        "institutions": "Instituições financeiras"
+        "institutions": "Instituições financeiras",
+        "deletedTransactions": "O registo das transações eliminadas"
       },
       "optionalHeading": "Opcionalmente, também eliminar:",
       "accountsOption": "Contas",
+      "accountsOptionDetail": "Também elimina os relatórios de investimento e os cenários de Monte Carlo que indicam uma conta.",
       "categoriesOption": "Categorias",
       "payeesOption": "Beneficiários",
       "currencyPreferencesOption": "Preferências de moeda",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Nunca"
+    }
+  },
+  "connectedApps": {
+    "heading": "Aplicações ligadas",
+    "description": "Aplicações a que permitiu o acesso à sua conta Monize a partir do ecrã de consentimento, como assistentes de IA ligados por MCP. Cada linha começa pelo destino das autorizações da aplicação, porque o nome de uma aplicação é o que ela própria escolheu. Revogue qualquer aplicação que não reconheça.",
+    "emptyTitle": "Sem aplicações ligadas",
+    "emptyDescription": "Quando permitir uma aplicação no ecrã de consentimento do Monize, ela aparece aqui.",
+    "loadError": "Não foi possível carregar as aplicações ligadas, por isso esta lista pode estar incompleta.",
+    "retryButton": "Tentar novamente",
+    "callsItself": "Chama-se a si própria «{name}»",
+    "destinationUnknown": "Destino desconhecido",
+    "registrationExpired": "Registo expirado; a aplicação regista-se novamente quando voltar a ligar-se",
+    "scopes": {
+      "read": "Leitura",
+      "write": "Escrita"
+    },
+    "connectedOn": "Ligada em {date}",
+    "lastUsed": "Última utilização {time}",
+    "notUsedYet": "Ainda não utilizada",
+    "expiresOn": "O acesso termina em {date}",
+    "separator": " · ",
+    "revokeButton": "Revogar",
+    "revokeAriaLabel": "Revogar {name}",
+    "revokeModal": {
+      "title": "Revogar esta aplicação?",
+      "message": "«{name}» perde imediatamente o acesso à sua conta Monize. Para a voltar a utilizar, ligue-a novamente a partir da aplicação.",
+      "confirmLabel": "Revogar",
+      "revoking": "A revogar..."
+    },
+    "toasts": {
+      "loadFailed": "Não foi possível carregar as aplicações ligadas",
+      "revoked": "Aplicação revogada",
+      "revokeFailed": "Não foi possível revogar a aplicação"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Lançamentos pessoais de despesas partilhadas",
         "sharedLedgerLinks": "Transações pessoais associadas",
         "budgetBuckets": "Cofres do orçamento",
-        "budgetPeriodBuckets": "Cofres do período do orçamento"
+        "budgetPeriodBuckets": "Cofres do período do orçamento",
+        "investmentTransactionCharges": "Comissões e impostos de investimento",
+        "deletedTransactions": "Transações eliminadas"
+      },
+      "delegationRowsLost": "Entradas de acesso partilhado que não foi possível restaurar: {count}. São permissões, ou favoritos ou exclusões do património líquido definidos por outro utilizador numa das suas contas. A conta não está na cópia de segurança, ou a partilha foi removida. Partilhe de novo a conta com esse utilizador.",
+      "delegationRowsKept": "Entradas de acesso partilhado mantidas: {count}. As pessoas com quem partilha contas mantêm o acesso, os favoritos e as exclusões do património líquido nas contas restauradas.",
+      "severedReferences": "Algumas linhas apontavam para dados que não estão na cópia de segurança. Foram restauradas sem essa ligação:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Transferências de ou para outro utilizador que perderam a transação associada: {count}. O lado do outro utilizador não está na sua cópia de segurança.",
+        "accounts_institution_id": "Contas que perderam a instituição: {count}. A cópia de segurança não a contém. Escolha de novo a instituição na conta.",
+        "budget_categories_bucket_id": "Categorias de orçamento que perderam o grupo: {count}. Contam como não atribuídas.",
+        "other": "Linhas que perderam uma ligação ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Acesso Partilhado",
     "emergencyAccess": "Acesso de Emergência",
     "apiAccess": "Acesso à API",
+    "connectedApps": "Aplicações ligadas",
     "aiSettings": "Definições de IA",
     "emailReceipts": "Recibos por e-mail",
     "backupRestore": "Cópia de Segurança e Restauro",

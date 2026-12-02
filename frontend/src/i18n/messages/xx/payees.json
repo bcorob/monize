@@ -37,7 +37,8 @@
       "withoutCategory": "[XX-Without Category-XX]"
     },
     "applyDefaultCategories": "[XX-Apply Default Categories-XX]",
-    "lookupSettings": "[XX-Payee Lookup settings-XX]"
+    "lookupSettings": "[XX-Payee Lookup settings-XX]",
+    "eyebrow": "[XX-Index of payees-XX]"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "[XX-Payee deleted successfully-XX]",
       "deleteFailed": "[XX-Failed to delete payee-XX]"
+    },
+    "inUse": {
+      "mergeHint": "[XX-To keep these items, merge this payee into another payee. The merge moves every item to the payee you choose.-XX]",
+      "mergeInstead": "[XX-Merge instead-XX]"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "[XX-Add \"{name}\" as an alias on the target payee-XX]",
     "willLabel": "[XX-This will:-XX]",
     "willMoveTransactions": "[XX-Move all transactions from \"{source}\" to \"{target}\"-XX]",
+    "willRepointRules": "[XX-{count, plural, one {Change # rule that uses \"{source}\" to use \"{target}\" instead} other {Change # rules that use \"{source}\" to use \"{target}\" instead}}-XX]",
+    "willRepointReports": "[XX-{count, plural, one {Change # custom report that filters by \"{source}\" to filter by \"{target}\" instead} other {Change # custom reports that filter by \"{source}\" to filter by \"{target}\" instead}}-XX]",
     "willAddAlias": "[XX-Add \"{source}\" as an alias so future imports auto-match-XX]",
     "willDelete": "[XX-Delete the \"{source}\" payee-XX]",
     "merging": "[XX-Merging...-XX]",

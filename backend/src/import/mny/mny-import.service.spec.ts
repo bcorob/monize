@@ -5,6 +5,11 @@ import { CurrenciesService } from "../../currencies/currencies.service";
 import { UsersService } from "../../users/users.service";
 import { ImportPostProcessingService } from "../import-post-processing.service";
 import { MnyStagedFileMissingError } from "./mny-errors";
+import { todayYMD } from "../../common/date-utils";
+import {
+  getRequestTimezone,
+  requestContextStorage,
+} from "../../common/request-context";
 import {
   JobRunContext,
   MnyImportJobService,
@@ -43,7 +48,17 @@ jest.mock("../../common/db/scoped-db", () => ({
 }));
 
 jest.mock("../../common/db/with-context", () => ({
-  withUserContext: <T>(_userId: string, fn: () => T): T => fn(),
+  // Runs `fn` in the real request-context storage, as the real helper does.
+  withUserContext: jest.fn(
+    <T>(userId: string, fn: () => T, timezone?: string): T =>
+      jest
+        .requireActual("../../common/request-context")
+        .requestContextStorage.run(
+          { userId, ...(timezone !== undefined ? { timezone } : {}) },
+          fn,
+        ),
+  ),
+  withRequestSource: <T>(_source: string, fn: () => T): T => fn(),
   withSystemContext: <T>(fn: () => T): T => fn(),
 }));
 
@@ -65,6 +80,8 @@ jest.mock("./writers/write-investments", () => ({
 }));
 
 jest.mock("./writers/write-prices", () => ({
+  MNY_PRICE_SOURCE: "mny_import",
+  KMY_PRICE_SOURCE: "kmy_import",
   writeSecurityPrices: jest.fn(),
   writeExchangeRates: jest.fn(),
 }));
@@ -81,7 +98,16 @@ jest.mock("./writers/write-tags", () => ({
   writeTags: jest.fn(),
 }));
 
+// The writers are doubles here; which reused categories are Transfer ones is
+// read for them, and none is.
+jest.mock("./writers/fit-mny-category", () => ({
+  transferCategoryIdsAmong: jest.fn().mockResolvedValue(new Set()),
+}));
+
 const mockedScopedDb = withScopedDb as jest.MockedFunction<typeof withScopedDb>;
+let mockManager: EntityManager;
+// `start` resolves the user's timezone before it hands the job to the worker.
+const flushBackground = () => new Promise((resolve) => setImmediate(resolve));
 const mockedWriteAccounts = writeAccounts as jest.MockedFunction<
   typeof writeAccounts
 >;
@@ -329,7 +355,10 @@ describe("MnyImportService", () => {
       getRepository: jest.fn((entity: { name?: string }) =>
         entity?.name === "UserPreference" ? preferenceRepo : accountRepo,
       ),
+      // The timezone read the job's identity is seeded from.
+      query: jest.fn().mockResolvedValue([]),
     } as unknown as EntityManager;
+    mockManager = manager;
     mockedScopedDb.mockImplementation((_dataSource, fn) => fn(manager));
 
     mockedWriteAccounts.mockResolvedValue({
@@ -349,6 +378,7 @@ describe("MnyImportService", () => {
     mockedWriteTransactions.mockResolvedValue({
       transactionsCreated: 7,
       splitsCreated: 2,
+      categoriesNotFitting: 0,
       linksApplied: 4,
       tagLinksApplied: 0,
       affectedAccountIds: new Set(["account-1"]),
@@ -465,6 +495,7 @@ describe("MnyImportService", () => {
 
     it("creates the job with resolved options and starts it in the background", async () => {
       const job = await service.start("user-1", { stagedFileId: "staged-1" });
+      await flushBackground();
 
       expect(job).toEqual({ id: "job-1" });
       expect(jobs.create).toHaveBeenCalledWith(
@@ -506,6 +537,7 @@ describe("MnyImportService", () => {
         // the exclusion, via `LockScope.UserImport` and its job row.
         "mny-import",
       );
+      await flushBackground();
       // The wipe re-authenticates, so its credentials must not reach
       // import_jobs.options.
       const [, , options] = jobs.create.mock.calls[0];
@@ -594,8 +626,7 @@ describe("MnyImportService", () => {
       jobs.runClaimed.mockRejectedValue(new Error("pool exhausted"));
 
       await service.start("user-1", { stagedFileId: "staged-1" });
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushBackground();
 
       expect(error).toHaveBeenCalledWith(
         expect.stringContaining("pool exhausted"),
@@ -609,8 +640,7 @@ describe("MnyImportService", () => {
       jobs.runClaimed.mockRejectedValue(new Error("pool exhausted"));
 
       await service.start("user-1", { stagedFileId: "staged-1" });
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushBackground();
 
       expect(jobs.fail).toHaveBeenCalledWith(
         "job-1",
@@ -627,8 +657,120 @@ describe("MnyImportService", () => {
       await expect(
         service.start("user-1", { stagedFileId: "staged-1" }),
       ).resolves.toBeDefined();
-      await Promise.resolve();
-      await Promise.resolve();
+      await flushBackground();
+    });
+
+    // What the job body sees: the zone and the day inside the worker's scope.
+    const startAndCapture = async (inRequestZone?: string) => {
+      const seen: { zone?: string; day?: string }[] = [];
+      jobs.runClaimed.mockImplementation(async () => {
+        seen.push({ zone: getRequestTimezone(), day: todayYMD() });
+        return true;
+      });
+      const begin = () => service.start("user-1", { stagedFileId: "staged-1" });
+      await (inRequestZone
+        ? requestContextStorage.run(
+            { userId: "user-1", timezone: inRequestZone },
+            begin,
+          )
+        : begin());
+      await flushBackground();
+      return seen;
+    };
+
+    describe("the job's timezone", () => {
+      beforeEach(() => {
+        jest.useFakeTimers({
+          now: new Date("2026-10-30T23:30:00Z"),
+          doNotFake: ["nextTick", "setImmediate", "queueMicrotask"],
+        });
+      });
+      afterEach(() => jest.useRealTimers());
+
+      it.each([
+        ["Pacific/Kiritimati", "2026-10-31"],
+        ["America/Los_Angeles", "2026-10-30"],
+      ])("is the stored zone %s: the day is %s", async (timezone, day) => {
+        (mockManager.query as jest.Mock).mockResolvedValue([
+          { timezone, last_client_timezone: null },
+        ]);
+
+        expect(await startAndCapture()).toEqual([{ zone: timezone, day }]);
+      });
+
+      it("is the request's zone, without reading the stored one", async () => {
+        (mockManager.query as jest.Mock).mockClear();
+
+        expect(await startAndCapture("Pacific/Kiritimati")).toEqual([
+          { zone: "Pacific/Kiritimati", day: "2026-10-31" },
+        ]);
+        expect(mockManager.query).not.toHaveBeenCalled();
+      });
+
+      it("reads the stored zone when the request's is not a real zone", async () => {
+        (mockManager.query as jest.Mock).mockResolvedValue([
+          { timezone: "America/Los_Angeles", last_client_timezone: null },
+        ]);
+
+        expect(await startAndCapture("Foo/Bar")).toEqual([
+          { zone: "America/Los_Angeles", day: "2026-10-30" },
+        ]);
+      });
+
+      describe("importAsOf, the day a preview dates the file by", () => {
+        it("is the request's zone day, without reading the stored zone", async () => {
+          (mockManager.query as jest.Mock).mockClear();
+          const day = await requestContextStorage.run(
+            { userId: "user-1", timezone: "Pacific/Kiritimati" },
+            () => service.importAsOf("user-1"),
+          );
+          expect(day).toBe("2026-10-31");
+          expect(mockManager.query).not.toHaveBeenCalled();
+        });
+
+        it.each([
+          [
+            "timezone",
+            { timezone: "Pacific/Kiritimati", last_client_timezone: null },
+          ],
+          [
+            "last_client_timezone",
+            { timezone: "browser", last_client_timezone: "Pacific/Kiritimati" },
+          ],
+        ])(
+          "falls back to the stored zone (%s) with no request zone",
+          async (_name, row) => {
+            (mockManager.query as jest.Mock).mockResolvedValue([row]);
+            expect(await service.importAsOf("user-1")).toBe("2026-10-31");
+          },
+        );
+
+        it("falls back to todayYMD when the stored zone cannot be read", async () => {
+          jest.spyOn(service["logger"], "warn").mockImplementation();
+          mockedScopedDb.mockRejectedValueOnce(new Error("pool exhausted"));
+          expect(await service.importAsOf("user-1")).toBe(todayYMD());
+        });
+      });
+
+      it("stays unset for a user with no timezone, as REST does", async () => {
+        (mockManager.query as jest.Mock).mockResolvedValue([]);
+
+        const [seen] = await startAndCapture();
+        expect(seen.zone).toBeUndefined();
+      });
+
+      it("still runs the import, zone unset, when the timezone read rejects", async () => {
+        const warn = jest.spyOn(service["logger"], "warn");
+        mockedScopedDb.mockRejectedValueOnce(new Error("pool exhausted"));
+
+        const [seen] = await startAndCapture();
+
+        expect(seen.zone).toBeUndefined();
+        expect(jobs.fail).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("pool exhausted"),
+        );
+      });
     });
 
     it("runs the import as the job body", async () => {
@@ -637,6 +779,7 @@ describe("MnyImportService", () => {
         .mockResolvedValue({} as never);
 
       await service.start("user-1", { stagedFileId: "staged-1" });
+      await flushBackground();
       await jobs.runClaimed.mock.calls[0][2](context);
 
       expect(runImport).toHaveBeenCalledWith(
@@ -1097,6 +1240,7 @@ describe("MnyImportService", () => {
       mockedWriteTransactions.mockResolvedValue({
         transactionsCreated: 4,
         splitsCreated: 0,
+        categoriesNotFitting: 0,
         linksApplied: 0,
         tagLinksApplied: 0,
         affectedAccountIds: new Set(["account-1"]),
@@ -1156,6 +1300,7 @@ describe("MnyImportService", () => {
       mockedWriteTransactions.mockResolvedValue({
         transactionsCreated: 1,
         splitsCreated: 0,
+        categoriesNotFitting: 0,
         linksApplied: 0,
         tagLinksApplied: 0,
         affectedAccountIds: new Set(["account-1"]),
@@ -1480,6 +1625,421 @@ describe("MnyImportService", () => {
       );
 
       expect(result.skipped.bills).toBe(3);
+    });
+  });
+
+  describe("a KMyMoney source", () => {
+    let kmyParser: { sourceFormat: "kmy"; parse: jest.Mock };
+    let kmyService: MnyImportService;
+
+    const kmyRun = (parsed: MnyParsedFile = parsedFile()) => {
+      kmyParser.parse.mockResolvedValue(parsed);
+      return kmyService.runImport(
+        "user-1",
+        "staged-1",
+        DEFAULT_MNY_IMPORT_OPTIONS,
+        context,
+        { format: "kmy", filename: "Home.kmy" },
+      );
+    };
+
+    beforeEach(() => {
+      kmyParser = { sourceFormat: "kmy", parse: jest.fn() };
+      kmyService = new MnyImportService(
+        {} as DataSource,
+        staging as unknown as MnyStagingService,
+        parser as unknown as MnyMarketRateService,
+        jobs as unknown as MnyImportJobService,
+        postProcessing as unknown as ImportPostProcessingService,
+        usersService as unknown as UsersService,
+        currencies as unknown as CurrenciesService,
+        holdingsService as unknown as HoldingsService,
+        rulesApplier as unknown as TransactionRulesApplierService,
+        tagsService as unknown as TagsService,
+        kmyParser,
+      );
+      jest
+        .spyOn(kmyService["logger"], "log")
+        .mockImplementation(() => undefined);
+    });
+
+    it("refuses a staged file of the other format as missing, with the KMyMoney message", async () => {
+      staging.findInfo.mockResolvedValue({
+        id: "staged-1",
+        sourceFormat: "mny",
+      });
+
+      await expect(
+        kmyService.start("user-1", {
+          stagedFileId: "staged-1",
+          sourceFormat: "kmy",
+        }),
+      ).rejects.toThrow(/KMyMoney file is no longer available/);
+      expect(jobs.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a KMyMoney staged file from a Money start", async () => {
+      staging.findInfo.mockResolvedValue({
+        id: "staged-1",
+        sourceFormat: "kmy",
+      });
+
+      await expect(
+        service.start("user-1", { stagedFileId: "staged-1" }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(jobs.create).not.toHaveBeenCalled();
+    });
+
+    it("creates the job with the format and runs the import with the staged filename", async () => {
+      staging.findInfo.mockResolvedValue({
+        id: "staged-1",
+        sourceFormat: "kmy",
+        filename: "Home.kmy",
+      });
+      const runImport = jest
+        .spyOn(kmyService, "runImport")
+        .mockResolvedValue({} as never);
+
+      await kmyService.start("user-1", {
+        stagedFileId: "staged-1",
+        sourceFormat: "kmy",
+      });
+      await flushBackground();
+      await jobs.runClaimed.mock.calls[0][2](context);
+
+      expect(jobs.create).toHaveBeenCalledWith(
+        "user-1",
+        "staged-1",
+        expect.anything(),
+        "kmy",
+      );
+      expect(runImport).toHaveBeenCalledWith(
+        "user-1",
+        "staged-1",
+        expect.anything(),
+        context,
+        { format: "kmy", filename: "Home.kmy" },
+      );
+    });
+
+    it("parses the bytes through the KMyMoney parser, not the Money one", async () => {
+      await kmyRun();
+
+      expect(kmyParser.parse).toHaveBeenCalledWith({
+        userId: "user-1",
+        buffer: Buffer.from("bytes"),
+        filename: "Home.kmy",
+        options: DEFAULT_MNY_IMPORT_OPTIONS,
+        userDefaultCurrency: "CAD",
+      });
+      expect(parser.parse).not.toHaveBeenCalled();
+    });
+
+    it("fails with a plain Error when no KMyMoney parser is registered", async () => {
+      await expect(
+        service.runImport(
+          "user-1",
+          "staged-1",
+          DEFAULT_MNY_IMPORT_OPTIONS,
+          context,
+          { format: "kmy", filename: "Home.kmy" },
+        ),
+      ).rejects.toThrow("No KMyMoney parser is registered");
+    });
+
+    it("names the format in the timing log", async () => {
+      await kmyRun();
+
+      expect(kmyService["logger"].log).toHaveBeenCalledWith(
+        expect.stringMatching(/^\.kmy import timing:/),
+      );
+    });
+
+    it("tags prices and rates with the KMyMoney source and passes the format to writeAccounts", async () => {
+      await kmyRun(parsedFile({ sourceFormat: "kmy" }));
+
+      expect(mockedWritePrices.mock.calls[0][4]).toBe("kmy_import");
+      expect(mockedWriteRates.mock.calls[0][3]).toBe("kmy_import");
+      expect(mockedWriteAccounts.mock.calls[0][3]).toBe("kmy");
+    });
+
+    it("tags a Money import's prices and rates with the Money source", async () => {
+      await service.runImport(
+        "user-1",
+        "staged-1",
+        DEFAULT_MNY_IMPORT_OPTIONS,
+        context,
+      );
+
+      expect(mockedWritePrices.mock.calls[0][4]).toBe("mny_import");
+      expect(mockedWriteRates.mock.calls[0][3]).toBe("mny_import");
+    });
+
+    it("verifies against fileBalances and reports the mapped balance when the parser supplies them", async () => {
+      const result = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 121]]),
+        }),
+      );
+
+      expect(result.verification[0]).toMatchObject({
+        expectedBalance: 121,
+        mappedBalance: 120.5,
+        mappedDiffers: true,
+        currencyCode: "CAD",
+        importedBalance: 120.5,
+        delta: -0.5,
+        matches: false,
+      });
+    });
+
+    it("says the mapped balance agrees with the file's when they match at the account's places", async () => {
+      const same = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 120.5]]),
+        }),
+      );
+      expect(same.verification[0]).toMatchObject({ mappedDiffers: false });
+      // Eight places keep a difference a fiat account would round away.
+      const coin = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 120.50000001]]),
+          balancePrecision: new Map([["acct-1", { places: 8, tolerance: 0 }]]),
+        }),
+      );
+      expect(coin.verification[0]).toMatchObject({ mappedDiffers: true });
+    });
+
+    it("compares at the account's own places with the source's rounding allowance (M3)", async () => {
+      // The database holds 120.5; the file says 120.50000001 at eight places.
+      const strict = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 120.50000001]]),
+          balancePrecision: new Map([["acct-1", { places: 8, tolerance: 0 }]]),
+        }),
+      );
+      expect(strict.verification[0]).toMatchObject({
+        delta: -0.00000001,
+        matches: false,
+      });
+      // The same difference, when it is exactly what rounding each row at the
+      // column's places accounts for.
+      const allowed = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 120.50000001]]),
+          balancePrecision: new Map([
+            ["acct-1", { places: 8, tolerance: 0.00000001 }],
+          ]),
+        }),
+      );
+      expect(allowed.verification[0]).toMatchObject({
+        delta: -0.00000001,
+        matches: true,
+      });
+      // Without the field the Money tolerance applies: half a cent.
+      const money = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          fileBalances: new Map([["acct-1", 120.50000001]]),
+        }),
+      );
+      expect(Math.abs(money.verification[0].delta)).toBe(0);
+      expect(money.verification[0].matches).toBe(true);
+    });
+
+    it("hands the writers the source's places per currency and per account", async () => {
+      await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          moneyPlaces: new Map([["BTC", 8]]),
+          balancePrecision: new Map([["acct-1", { places: 8, tolerance: 0 }]]),
+        }),
+      );
+      expect(mockedWriteTransactions.mock.calls[0][2].moneyPlaces).toEqual(
+        new Map([["BTC", 8]]),
+      );
+      expect(mockedWriteInvestments.mock.calls[0][2].moneyPlaces).toEqual(
+        new Map([["BTC", 8]]),
+      );
+      expect(mockedWriteBills.mock.calls[0][2].moneyPlaces).toEqual(
+        new Map([["BTC", 8]]),
+      );
+      expect([...mockedWriteBalances.mock.calls[0][2]!.values()]).toEqual([8]);
+    });
+
+    it("reports the date the file's figures are computed at (MIN-1)", async () => {
+      const result = await kmyRun(
+        parsedFile({
+          sourceFormat: "kmy",
+          kmyFile: {
+            container: "gzip",
+            fixVersion: 12,
+            appVersion: null,
+            lastModified: null,
+            asOf: "2026-06-01",
+          },
+        }),
+      );
+      expect(result.fileAsOf).toBe("2026-06-01");
+      expect(
+        (
+          await service.runImport(
+            "user-1",
+            "staged-1",
+            DEFAULT_MNY_IMPORT_OPTIONS,
+            context,
+          )
+        ).fileAsOf,
+      ).toBeUndefined();
+    });
+
+    it("leaves mappedBalance off the report when there are no fileBalances", async () => {
+      const result = await kmyRun();
+
+      expect(result.verification[0]).not.toHaveProperty("mappedBalance");
+      expect(result.verification[0]).not.toHaveProperty("mappedDiffers");
+      expect(result.verification[0]).not.toHaveProperty("currencyCode");
+      expect(result.verification[0].expectedBalance).toBe(120.5);
+    });
+
+    describe("payee aliases, default categories and contact details", () => {
+      const query = jest.fn();
+      const payeesWithExtras = {
+        payees: [
+          {
+            handle: 5,
+            name: "Loblaws",
+            aliases: ["*LOBLAWS*"],
+            defaultCategoryHandle: 10,
+            contact: { notes: "n", email: null, phone: null, address: null },
+          },
+        ],
+        nameByHandle: new Map([[5, "Loblaws"]]),
+        skipped: 0,
+        warnings: [],
+      };
+
+      beforeEach(() => {
+        query.mockReset().mockImplementation(async (sql: string) => {
+          if (sql.startsWith("UPDATE payees")) {
+            return [
+              [
+                {
+                  old_default_category_id: null,
+                  old_notes: "mine",
+                  old_email: null,
+                  old_phone: null,
+                  old_address: null,
+                },
+              ],
+              1,
+            ];
+          }
+          if (sql.includes("SELECT id, name FROM payees")) {
+            return [{ id: "payee-1", name: "Loblaws" }];
+          }
+          return [];
+        });
+        const manager = {
+          getRepository: jest.fn((entity: { name?: string }) =>
+            entity?.name === "UserPreference" ? preferenceRepo : accountRepo,
+          ),
+          query,
+          create: jest.fn((_cls: unknown, value: unknown) => value),
+          save: jest.fn(async (value: unknown) => value),
+        } as unknown as EntityManager;
+        mockedScopedDb.mockImplementation((_dataSource, fn) => fn(manager));
+        mockedWriteCategories.mockResolvedValue({
+          idByFullName: new Map([["Groceries", "category-1"]]),
+          created: 1,
+        });
+      });
+
+      it("writes them on the import's manager after the rule pass and before the securities", async () => {
+        const base = parsedFile({ sourceFormat: "kmy" });
+        rulesApplier.loadRulesFor.mockResolvedValue([{ id: "rule-1" }]);
+        mockedWriteTransactions.mockResolvedValue({
+          transactionsCreated: 1,
+          splitsCreated: 0,
+          categoriesNotFitting: 0,
+          linksApplied: 0,
+          tagLinksApplied: 0,
+          affectedAccountIds: new Set(["account-1"]),
+          writtenTransactionIds: new Set(["tx-1"]),
+          writtenSplitIds: new Set<string>(),
+        });
+        await kmyRun({
+          ...base,
+          payees: payeesWithExtras,
+          transactions: {
+            ...base.transactions,
+            transactions: [
+              {
+                id: "tx-1",
+                handle: 1,
+                accountKey: "acct-1",
+                transactionDate: "2025-01-15",
+                amount: -10,
+                currencyCode: "CAD",
+                status: "UNRECONCILED",
+                payeeHandle: 5,
+                categoryHandle: null,
+                description: null,
+                referenceNumber: null,
+                isTransfer: false,
+                linkedTransactionId: null,
+                splits: [],
+                collapsedTradeHandle: null,
+              },
+            ] as never,
+          },
+        });
+
+        expect(rulesApplier.applyToNew).toHaveBeenCalledTimes(1);
+        expect(query).toHaveBeenCalled();
+        const firstQuery = Math.min(...query.mock.invocationCallOrder);
+        expect(firstQuery).toBeGreaterThan(
+          rulesApplier.applyToNew.mock.invocationCallOrder[0],
+        );
+        expect(firstQuery).toBeLessThan(
+          mockedWriteSecurities.mock.invocationCallOrder[0],
+        );
+        expect(query.mock.calls[0][1][0]).toBe("payee-1");
+      });
+
+      it("adds its warnings and counts to the KMyMoney result", async () => {
+        const result = await kmyRun(
+          parsedFile({ sourceFormat: "kmy", payees: payeesWithExtras }),
+        );
+        expect(result).toMatchObject({
+          payeeAliasesCreated: 1,
+          payeeDefaultCategoriesSet: 1,
+          payeeContactDetailsSet: 0,
+        });
+        // the payee already had notes of its own: kept, and said so
+        expect(result.warnings).toContainEqual(
+          expect.objectContaining({ code: "payeeDetailsKept", count: 1 }),
+        );
+      });
+
+      it("leaves the counts off a Money result and issues no payee query", async () => {
+        query.mockClear();
+        const result = await service.runImport(
+          "user-1",
+          "staged-1",
+          DEFAULT_MNY_IMPORT_OPTIONS,
+          context,
+        );
+        expect(result).not.toHaveProperty("payeeAliasesCreated");
+        expect(result).not.toHaveProperty("payeeDefaultCategoriesSet");
+        expect(result).not.toHaveProperty("payeeContactDetailsSet");
+        expect(query).not.toHaveBeenCalled();
+      });
     });
   });
 });

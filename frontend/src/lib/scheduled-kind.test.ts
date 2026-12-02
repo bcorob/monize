@@ -4,7 +4,16 @@ import {
   occurrenceKind,
   SCHEDULED_KIND_CHIP_CLASSES,
   scheduledKind,
+  upcomingBillKind,
 } from './scheduled-kind';
+
+describe('upcomingBillKind', () => {
+  it('reads a budget row as a reminder, an unknown amount or a bill', () => {
+    expect(upcomingBillKind({ amountDue: 0, isReminder: true })).toBe('reminder');
+    expect(upcomingBillKind({ amountDue: null, isReminder: false })).toBe('unknown');
+    expect(upcomingBillKind({ amountDue: 80, isReminder: false })).toBe('bill');
+  });
+});
 
 describe('scheduledKind', () => {
   it('classifies a negative amount as a bill', () => {
@@ -118,6 +127,54 @@ describe('scheduledKind', () => {
       // information rather than "unknown".
       expect(occurrenceKind({ amount: -1350 }, { amount: -1000 })).toBe('bill');
       expect(occurrenceKind({ amount: null }, { amount: -1000 })).toBe('bill');
+    });
+
+    it('calls a split made only of transfer lines a transfer, never a reminder', () => {
+      const schedule = {
+        amount: -100,
+        isSplit: true,
+        splits: [{ transferAccountId: 'acc-2' }, { transferAccountId: 'acc-3' }],
+      };
+      expect(occurrenceKind({ amount: -100, directionAmount: -100 }, schedule)).toBe('transfer');
+      // A split with a category line is still a bill.
+      expect(
+        occurrenceKind(
+          { amount: -100, directionAmount: -100 },
+          { ...schedule, splits: [{ transferAccountId: null }, { transferAccountId: 'acc-2' }] },
+        ),
+      ).toBe('bill');
+    });
+
+    it('reads the occurrence\'s effective lines, not the template alone', () => {
+      const occ = { amount: -100, directionAmount: -100 };
+      const transfersOnly = {
+        amount: -100,
+        isSplit: true,
+        splits: [{ transferAccountId: 'acc-2' }],
+      };
+      // An override that turns a transfers-only template into a bill...
+      expect(
+        occurrenceKind(occ, { ...transfersOnly, nextOverride: { isSplit: false, splits: null } }),
+      ).toBe('bill');
+      expect(
+        occurrenceKind(occ, {
+          ...transfersOnly,
+          nextOverride: { isSplit: true, splits: [{ transferAccountId: null }, { transferAccountId: 'acc-2' }] },
+        }),
+      ).toBe('bill');
+      // ...and the reverse: a template with a category line, restated as transfers only.
+      const mixed = { amount: -100, isSplit: true, splits: [{ transferAccountId: null }, { transferAccountId: 'acc-2' }] };
+      expect(occurrenceKind(occ, mixed)).toBe('bill');
+      expect(
+        occurrenceKind(occ, { ...mixed, nextOverride: { isSplit: true, splits: [{ transferAccountId: 'acc-2' }] } }),
+      ).toBe('transfer');
+      // An occurrence that names its own override wins over the next one's.
+      expect(
+        occurrenceKind(
+          { ...occ, override: { isSplit: true, splits: [{ transferAccountId: 'acc-2' }] } },
+          { ...mixed, nextOverride: null },
+        ),
+      ).toBe('transfer');
     });
 
     it('still calls a transfer a transfer, whatever the direction says', () => {

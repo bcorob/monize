@@ -32,7 +32,7 @@
       "spending-by-category": "Chi tiêu theo danh mục",
       "spending-by-payee": "Chi tiêu theo người nhận",
       "monthly-spending-trend": "Xu hướng chi tiêu hàng tháng",
-      "monthly-category-breakdown": "Phân tích hàng tháng",
+      "monthly-category-breakdown": "Phân tích hàng tháng và hàng năm",
       "income-vs-expenses": "Thu nhập so với chi phí",
       "income-by-source": "Thu nhập theo nguồn",
       "net-worth": "Giá trị ròng theo thời gian",
@@ -82,7 +82,7 @@
       "spending-by-category": "Xem tiền của bạn đi đâu với bảng phân tích chi phí theo danh mục theo thời gian.",
       "spending-by-payee": "Theo dõi số tiền bạn chi tiêu với từng người bán hoặc nhà cung cấp theo thời gian.",
       "monthly-spending-trend": "Xem mô hình chi tiêu của bạn từ tháng này sang tháng khác để xác định xu hướng.",
-      "monthly-category-breakdown": "Xem chi phí và thu nhập theo danh mục được phân tích theo từng tháng, với tổng phụ, trung bình và điểm nổi bật về độ lệch.",
+      "monthly-category-breakdown": "Xem chi phí và thu nhập theo danh mục được phân tích theo từng tháng hoặc từng năm, với tổng phụ, trung bình và điểm nổi bật về độ lệch.",
       "income-vs-expenses": "So sánh thu nhập với chi phí và theo dõi tỷ lệ tiết kiệm của bạn theo thời gian.",
       "income-by-source": "Phân tích các nguồn thu nhập để hiểu tiền của bạn đến từ đâu.",
       "net-worth": "Theo dõi tổng giá trị ròng của bạn bao gồm tất cả tài khoản, tài sản và nợ.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Số dư tài khoản",
     "colAccount": "Tài khoản",
     "colBalance": "Số dư",
+    "colCurrency": "Tiền tệ",
     "scopeLabel": "Hiển thị",
     "scopeAll": "Tài sản và nợ phải trả",
     "scopeAssets": "Chỉ tài sản",
@@ -250,6 +251,7 @@
     "finalScore": "Điểm cuối cùng",
     "categoryImpact": "Tác động danh mục",
     "noCategories": "Không có danh mục nào để đánh giá.",
+    "nothingBudgeted": "Không có khoản nào được lập ngân sách trong kỳ này, nên không có điểm.",
     "colCategory": "Danh mục",
     "colGroup": "Nhóm",
     "colPercentUsed": "% Đã dùng",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem báo cáo này.",
     "noData": "Chưa có dữ liệu xu hướng cho ngân sách này.",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "avgBudgeted": "Trung bình ngân sách",
     "avgActual": "Trung bình thực tế",
     "avgVariance": "Trung bình phương sai",
@@ -324,7 +323,7 @@
     "notAvailable": "N/A",
     "monthlyCashFlow": "Lưu chuyển tiền hàng tháng",
     "inflowsByCategory": "Dòng tiền vào theo danh mục",
-    "outflowsByCategory": "Dòng tiền ra theo danh mục",
+    "outflowsByCategory": "Chi tiêu theo danh mục sau khi trừ tiền hoàn",
     "noIncome": "Không có thu nhập trong kỳ này",
     "noExpenses": "Không có chi phí trong kỳ này",
     "seriesInflows": "Dòng vào",
@@ -354,6 +353,7 @@
     "notIncome": "Không phải thu nhập",
     "noNetTagged": "Không có dòng vào ròng có gắn thẻ cho giá trị này trong kỳ này.",
     "monthlySummaryTitle": "Số dư theo tháng, gồm chuyển khoản có gắn thẻ: {value}",
+    "yearlySummaryTitle": "Số dư theo năm, gồm chuyển khoản có gắn thẻ: {value}",
     "fundsExpenses": "Chi phí",
     "fundsPartialNote": "Một số khoản không thể quy đổi (không có tỷ giá cho {currencies}), nên số dư là tổng phụ và Số dư % không được hiển thị.",
     "fundsPartialNoteGeneric": "Một số khoản không thể đưa vào, nên số dư là tổng phụ và Số dư % không được hiển thị.",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem hiệu suất danh mục.",
     "noData": "Chưa có dữ liệu danh mục.",
-    "months3": "3 tháng",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
     "colCategory": "Danh mục",
     "colAvgBudget": "Ngân sách TB",
     "colAvgActual": "Thực tế TB",
@@ -445,6 +442,9 @@
     "labelEndDate": "Ngày kết thúc",
     "labelMetric": "Chỉ số",
     "labelDirection": "Hướng",
+    "labelCategoryType": "Loại danh mục",
+    "labelTransferMeasure": "Thước đo chuyển khoản",
+    "transferMeasureBudgetVariance": "Không thể kết hợp thước đo chuyển khoản với chênh lệch ngân sách",
     "checkboxTransfers": "Bao gồm chuyển tiền",
     "checkboxFavourites": "Thêm vào mục yêu thích",
     "sortByPlaceholder": "Mặc định",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "Mô tả ngắn về nội dung báo cáo này"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "Kích thước mỗi lát biểu thị giá trị tuyệt đối. Tổng có tính đến dấu của từng số tiền.",
     "notFound": "Không tìm thấy báo cáo",
     "labelTimeframe": "Khung thời gian",
     "useSavedTimeframe": "Sử dụng khung thời gian đã lưu",
@@ -468,8 +469,13 @@
       "netAmount": "Số tiền thuần",
       "netCashMovement": "Biến động tiền thuần",
       "unsignedTotal": "Tổng số tiền danh mục không tính dấu",
-      "unsignedAverage": "Trung bình số tiền danh mục không tính dấu"
+      "unsignedAverage": "Trung bình số tiền danh mục không tính dấu",
+      "transfersOutgoing": "Chuyển khoản đi",
+      "transfersIncoming": "Chuyển khoản đến",
+      "transfersNet": "Chuyển khoản ròng"
     },
+    "unknownKnownPart": "Không rõ (đã biết {amount})",
+    "partialRow": "(một phần: thiếu tỷ giá)",
     "truncatedNotice": "Báo cáo này đã chạm giới hạn số dòng và chỉ hiển thị các dòng cũ nhất, nên số liệu chưa đầy đủ. Hãy thu hẹp khoảng thời gian hoặc bộ lọc để xem tất cả.",
     "toasts": {
       "loadFailed": "Không thể tải báo cáo",
@@ -704,10 +710,8 @@
     "pdfTitle": "Lịch sử điểm sức khỏe",
     "noBudgets": "Không tìm thấy ngân sách. Tạo ngân sách để xem lịch sử điểm sức khỏe.",
     "noHistory": "Chưa có lịch sử điểm sức khỏe.",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "currentScore": "Điểm hiện tại",
+    "latestScore": "Điểm cuối cùng trong kỳ",
     "average": "Trung bình",
     "best": "Tốt nhất",
     "worst": "Tệ nhất",
@@ -1203,6 +1207,7 @@
     "category": "Danh mục",
     "total": "Tổng",
     "avgPerMonth": "TB/tháng",
+    "avgPerYear": "TB/năm",
     "otherExpenses": "Chi phí khác",
     "otherIncome": "Thu nhập khác",
     "income": "Thu nhập",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "Tổng chuyển tiền",
     "transferFrom": "Từ",
     "transferTo": "Đến",
+    "transferCategoryOut": "{name}, đi",
+    "transferCategoryIn": "{name}, đến",
     "overallTotal": "Tổng tổng cộng",
     "includeCurrentMonth": "Bao gồm tháng hiện tại",
+    "includeCurrentYear": "Bao gồm năm hiện tại",
+    "periodLabel": "Cột",
+    "periodMonthly": "Hàng tháng",
+    "periodYearly": "Hàng năm",
+    "rangeAll": "Tất cả",
     "summaryOnly": "Chỉ tóm tắt",
     "csvParentColumn": "Danh mục cha"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "Số tiền khoản đầu tư của bạn kiếm được: thay đổi giá trị của chứng khoán, đã trừ đi mua, bán, nạp, rút và tiền mặt chưa đầu tư, và cộng thêm cổ tức cùng lãi.",
     "investmentReturnTooltip": "Lợi nhuận tính theo trọng số thời gian chỉ tính trên chứng khoán. Tiền nạp vào hoặc rút ra trong một ngày không làm thay đổi con số này, và tiền mặt chưa đầu tư không nằm trong kết quả cũng như trong giá trị dùng để đo lường nó.",
     "incompleteTooltip": "Một số ngày trong khoảng thời gian này thiếu giá, tỷ giá hối đoái hoặc số dư tiền mặt, nên các số liệu phụ thuộc vào từng ngày sẽ không được hiển thị.",
+    "pointIncomplete": "Điểm này thiếu giá hoặc tỷ giá hối đoái, nên không thể tính được số liệu này. Mục Dữ liệu không đầy đủ trong khoảng thời gian đã chọn, bên dưới biểu đồ, cho biết những gì còn thiếu.",
     "measuredFromClose": "Kể từ khi đóng cửa phiên giao dịch ngày {date}",
     "notAvailable": "N/A",
     "intradayUnavailableTitle": "Chế độ xem nội ngày không khả dụng cho kết hợp tài khoản này",
@@ -1447,12 +1460,10 @@
     "targetLabel": "Mục tiêu:",
     "targetPrefix": "Mục tiêu {rate}%",
     "currentRate": "Tỷ lệ hiện tại",
+    "latestRate": "Tỷ lệ cuối cùng trong kỳ",
     "averageRate": "Tỷ lệ trung bình",
     "targetRate": "Tỷ lệ mục tiêu",
     "totalSaved": "Tổng đã tiết kiệm",
-    "months6": "6 tháng",
-    "months12": "12 tháng",
-    "months24": "24 tháng",
     "monthlyBreakdown": "Phân tích hàng tháng",
     "tooltipIncome": "Thu nhập: {amount}",
     "tooltipExpenses": "Chi phí: {amount}",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "Giao tác TB ngày thường"
   },
   "yearOverYear": {
-    "compareLabel": "So sánh:",
-    "years2": "2 năm",
-    "years3": "3 năm",
-    "years4": "4 năm",
-    "years5": "5 năm",
     "income": "Thu nhập",
     "expenses": "Chi phí",
     "savings": "Tiết kiệm",
@@ -1960,10 +1966,24 @@
       "AVERAGE": "Số tiền trung bình",
       "BUDGET_VARIANCE": "Phương sai ngân sách"
     },
+    "transferMeasure": {
+      "NONE": "Không có (thu nhập và chi phí)",
+      "OUTGOING": "Chuyển khoản đi",
+      "INCOMING": "Chuyển khoản đến",
+      "NET": "Chuyển khoản ròng"
+    },
+    "categoryType": {
+      "ALL": "Tất cả",
+      "INCOME": "Thu nhập",
+      "EXPENSE": "Chi phí",
+      "UNCATEGORIZED": "Chưa phân loại"
+    },
     "direction": {
       "INCOME_ONLY": "Chỉ thu nhập",
       "EXPENSES_ONLY": "Chỉ chi phí",
-      "BOTH": "Cả hai"
+      "BOTH": "Cả hai",
+      "INCOMING": "Tiền vào",
+      "OUTGOING": "Tiền ra"
     },
     "sortDirection": {
       "ASC": "Tăng dần",
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "Không có giá cho {symbols}: làm mới hoặc thêm giá trên trang chứng khoán.",
     "weightingNoRate": "Không có tỷ giá cho {pairs}: thêm tỷ giá trên trang Tiền tệ."
   },
+  "provisionalData": {
+    "notice": "Bao gồm số tiền ước tính: {count, plural, other {# số tiền trong các con số này là ước tính}} do Monize tính theo tỷ giá lịch sử cho phía bên kia của một giao dịch chuyển tiền giữa các loại tiền tệ, cho đến khi tệp riêng của tài khoản đó được nhập hoặc số tiền được xác nhận. Tìm is:provisional trong giao dịch để liệt kê chúng."
+  },
   "sankey": {
     "help": "Tiền vào chảy qua phần giữa tới những gì đã chi tiêu, phần đã tiết kiệm hoặc đầu tư và phần đã trả nợ. Theo mặc định, báo cáo bao gồm các tài khoản thanh toán, tiết kiệm, tiền mặt, thẻ tín dụng và hạn mức tín dụng đang mở của bạn, và chuyển khoản giữa hai tài khoản trong số đó không được hiển thị. Hãy bỏ một tài khoản tiết kiệm khỏi bộ lọc tài khoản để xem bạn đã chuyển bao nhiêu vào đó. Thanh toán thẻ tín dụng không bao giờ là trả nợ: các giao dịch mua mà nó tất toán đã được tính là chi tiêu.",
     "depthLabel": "Mức chi tiết",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "Chuyển khoản đi",
     "unknown": "Không xác định",
     "knownPartOnly": "Chỉ phần quy đổi được mới được vẽ.",
+    "roundingNote": "Tổng của mỗi phía được làm tròn một lần rồi chia cho các dòng tiền của nó, nên biểu đồ khớp chính xác. Vì vậy, một danh mục ở đây có thể chênh một xu, hoặc đơn vị nhỏ nhất của tiền tệ của bạn, so với cùng danh mục đó trong Chi tiêu theo danh mục hoặc Thu nhập theo nguồn, nơi mỗi danh mục được làm tròn riêng.",
+    "expenseRefund": "{category} (hoàn tiền chi tiêu)",
     "netRefund": "Hoàn tiền ròng: danh mục con này nhận về nhiều hơn số đã chi.",
     "excludedCount": "{count, plural, other {# khoản tiền không thể quy đổi và bị loại khỏi các số liệu ở trên.}}",
     "noData": "Không có thu nhập, chi tiêu hoặc chuyển khoản trong kỳ này",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "Đã tạo: {timestamp}"
+  },
+  "statement": {
+    "item": "Khoản mục",
+    "amount": "Số tiền",
+    "share": "Tỷ trọng"
   }
 }

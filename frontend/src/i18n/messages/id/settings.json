@@ -180,7 +180,8 @@
       "saved": "Preferensi disimpan",
       "saveFailed": "Gagal menyimpan preferensi",
       "themeSaveFailed": "Gagal menyimpan tema",
-      "colorThemeSaveFailed": "Gagal menyimpan tema warna"
+      "colorThemeSaveFailed": "Gagal menyimpan tema warna",
+      "uiStyleSaveFailed": "Gagal menyimpan gaya antarmuka"
     },
     "browserLocale": "Gunakan lokal browser (deteksi otomatis)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Terang",
       "dark": "Gelap"
     },
+    "uiStyleLabel": "Gaya antarmuka",
+    "uiStyleHint": "Mengubah tipografi, bentuk, dan gaya tabel. Berfungsi dengan tema warna apa pun.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standar",
+        "description": "Tampilan Monize yang sudah dikenal."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Terinspirasi buku besar: judul serif, tabel bergaris, sudut persegi."
+      },
+      "pebble": {
+        "name": "Kerikil",
+        "description": "Huruf tebal, blok warna membulat, dan kontrol berbentuk pil."
+      }
+    },
     "colorThemeLabel": "Tema warna",
     "colorThemeHint": "Pratinjau menggunakan mode terang atau gelap Anda saat ini.",
+    "colorThemeStyleHint": "Menampilkan tema warna yang dibuat untuk gaya {style}.",
     "colorThemeOptions": {
       "default": "Bawaan",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Buku besar",
+      "studio": "Studio",
       "midnight": "Tengah Malam",
       "highcontrast": "Kontras tinggi",
       "colorblind": "Aman untuk buta warna"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Pilih hingga tiga tab untuk bilah di bagian bawah ponsel atau tablet. Tombol tambah dan Lainnya selalu ada.",
       "slotLabel": "Tab {number}",
-      "none": "Tidak ada"
+      "none": "Tidak ada",
+      "addOpensLabel": "Tombol + membuka",
+      "addOpensOptions": {
+        "quickAdd": "Tambah Cepat",
+        "fullForm": "Formulir Transaksi Baru"
+      },
+      "addOpensHelp": "Berlaku di tempat tombol + memulai transaksi baru: di halaman Transaksi, dan di halaman yang tidak punya sesuatu sendiri untuk ditambahkan. Tambah Cepat memiliki tombol Formulir Lengkap untuk sisanya."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Laporan khusus, tag, dan pemetaan impor",
         "actionHistory": "Riwayat tindakan (batalkan/ulangi)",
         "rules": "Semua aturan transaksi",
-        "institutions": "Institusi keuangan"
+        "institutions": "Institusi keuangan",
+        "deletedTransactions": "Catatan transaksi yang dihapus"
       },
       "optionalHeading": "Opsional juga hapus:",
       "accountsOption": "Akun",
+      "accountsOptionDetail": "Juga menghapus laporan investasi dan skenario Monte Carlo yang menyebut sebuah akun.",
       "categoriesOption": "Kategori",
       "payeesOption": "Penerima",
       "currencyPreferencesOption": "Preferensi mata uang",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Tidak pernah"
+    }
+  },
+  "connectedApps": {
+    "heading": "Aplikasi Terhubung",
+    "description": "Aplikasi yang Anda izinkan masuk ke akun Monize Anda dari layar persetujuannya, seperti asisten AI yang terhubung melalui MCP. Setiap baris diawali dengan tujuan otorisasi aplikasi, karena nama aplikasi adalah apa pun yang dipilihnya sendiri. Cabut aplikasi apa pun yang tidak Anda kenali.",
+    "emptyTitle": "Tidak ada aplikasi terhubung",
+    "emptyDescription": "Saat Anda mengizinkan aplikasi di layar persetujuan Monize, aplikasi itu muncul di sini.",
+    "loadError": "Aplikasi terhubung tidak dapat dimuat, sehingga daftar ini mungkin tidak lengkap.",
+    "retryButton": "Coba lagi",
+    "callsItself": "Menyebut dirinya “{name}”",
+    "destinationUnknown": "Tujuan tidak diketahui",
+    "registrationExpired": "Pendaftaran kedaluwarsa; aplikasi mendaftar lagi saat terhubung kembali",
+    "scopes": {
+      "read": "Baca",
+      "write": "Tulis"
+    },
+    "connectedOn": "Terhubung pada {date}",
+    "lastUsed": "Terakhir digunakan {time}",
+    "notUsedYet": "Belum pernah digunakan",
+    "expiresOn": "Akses berakhir pada {date}",
+    "separator": " · ",
+    "revokeButton": "Cabut",
+    "revokeAriaLabel": "Cabut {name}",
+    "revokeModal": {
+      "title": "Cabut aplikasi ini?",
+      "message": "“{name}” langsung kehilangan akses ke akun Monize Anda. Untuk menggunakannya lagi, hubungkan kembali dari aplikasinya.",
+      "confirmLabel": "Cabut",
+      "revoking": "Mencabut..."
+    },
+    "toasts": {
+      "loadFailed": "Tidak dapat memuat aplikasi terhubung",
+      "revoked": "Aplikasi dicabut",
+      "revokeFailed": "Tidak dapat mencabut aplikasi"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Pencatatan pribadi pengeluaran bersama",
         "sharedLedgerLinks": "Transaksi pribadi tertaut",
         "budgetBuckets": "Kantong anggaran",
-        "budgetPeriodBuckets": "Kantong periode anggaran"
+        "budgetPeriodBuckets": "Kantong periode anggaran",
+        "investmentTransactionCharges": "Biaya dan pajak investasi",
+        "deletedTransactions": "Transaksi yang dihapus"
+      },
+      "delegationRowsLost": "Entri akses bersama yang tidak dapat dipulihkan: {count}. Entri ini adalah izin, atau favorit atau pengecualian kekayaan bersih yang diatur pengguna lain pada salah satu akun Anda. Akun tidak ada di cadangan, atau berbagi telah dihapus. Bagikan lagi akun itu kepada pengguna tersebut.",
+      "delegationRowsKept": "Entri akses bersama yang dipertahankan: {count}. Orang yang berbagi akun dengan Anda tetap memiliki akses, favorit, dan pengecualian kekayaan bersih pada akun yang dipulihkan.",
+      "severedReferences": "Beberapa baris menunjuk ke data yang tidak ada di cadangan. Baris itu dipulihkan tanpa tautan tersebut:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Transfer dari atau ke pengguna lain yang kehilangan transaksi pasangannya: {count}. Sisi pengguna lain tidak ada di cadangan Anda.",
+        "accounts_institution_id": "Akun yang kehilangan institusinya: {count}. Cadangan tidak memuatnya. Pilih lagi institusi pada akun.",
+        "budget_categories_bucket_id": "Kategori anggaran yang kehilangan bucket-nya: {count}. Kategori ini dihitung sebagai belum ditetapkan.",
+        "other": "Baris yang kehilangan tautan ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Akses Bersama",
     "emergencyAccess": "Akses Darurat",
     "apiAccess": "Akses API",
+    "connectedApps": "Aplikasi Terhubung",
     "aiSettings": "Pengaturan AI",
     "emailReceipts": "Struk Surel",
     "backupRestore": "Cadangkan & Pulihkan",

@@ -1,10 +1,28 @@
+import {
+  IncomeExpenseSide,
+  registerIncomeExpensePosting,
+} from "../common/income-expense-posting";
+import {
+  type CategoryHolder,
+  categoryFits,
+  transferCategoryRefusal,
+} from "../categories/category-fit";
 import { Injectable, Logger } from "@nestjs/common";
+import {
+  type CategoryType,
+  categoryTypeIs,
+  categoryTypeOf,
+  isCategoryType,
+  isTransferCategory,
+} from "../categories/category-type.util";
 import {
   Brackets,
   DataSource,
   EntityManager,
+  In,
   SelectQueryBuilder,
 } from "typeorm";
+import { assetValueChangeExclusionSql } from "../common/asset-value-change-filter.util";
 import { withScopedDb } from "../common/db/scoped-db";
 import { Transaction, TransactionStatus } from "./entities/transaction.entity";
 import { Category } from "../categories/entities/category.entity";
@@ -22,9 +40,12 @@ import {
   SPLIT_CATEGORY_ID,
 } from "../common/transaction-split-query.util";
 import { applyTransactionSearch } from "./apply-transaction-search";
+import { onlyBalanceAffecting } from "./balance-affecting.util";
+import { tagFilterExistsSql } from "./tag-key-filter.util";
 import { RecurringCharge, detectFrequency } from "./recurring-charges.util";
 import {
   loadQualifiedCategoryNames,
+  qualifiedNamesById,
   resolveCategoryNamePaths,
   suggestQualifiedCategoryNames,
   UNCATEGORIZED_LABEL,
@@ -32,7 +53,6 @@ import {
 } from "../categories/category-name.util";
 import {
   FIAT_MONEY_DECIMALS,
-  MONEY_SCALE,
   roundMoney,
   sumMoney,
 } from "../common/round.util";
@@ -42,6 +62,7 @@ import {
 } from "../common/currency-places.util";
 import { Account } from "../accounts/entities/account.entity";
 import { FxAggregate } from "../common/fx-aggregate";
+import { loadReportPlaces, reportPlacesOf } from "../common/report-figure";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import {
   buildRateIndex,
@@ -49,12 +70,21 @@ import {
 } from "../common/time-series/rate-index.util";
 import { isNetSpending } from "../built-in-reports/spending-reports.service";
 import {
+  convertDatedRowAggregates,
   convertDatedRows,
   convertRateBasis,
   toOwnRate,
 } from "../built-in-reports/report-currency.service";
 import {
+  foldFxFeeTotals,
+  FX_FEE_AMOUNT_SQL,
+  FxFeeGranularity,
+  FxFeeGranularityTotals,
+  FxFeeMonthPart,
+} from "./fx-fee-totals";
+import {
   compareGroupKeys,
+  convertRatePartAggregates,
   convertRateParts,
   foldRateParts,
   partRateBasis,
@@ -63,20 +93,32 @@ import {
   splitByRateBasis,
 } from "../built-in-reports/rate-basis-parts";
 
-/**
- * The ordinary-cash amount of one transaction, for the recurring-charge
- * detector: it reads one row per payment and joins no splits, so a split
- * parent's own amount (the sum of every line, embedded investment included) is
- * not what recurred.
- */
-const RECURRING_REPORTABLE_AMOUNT = reportableTransactionAmountSql("t");
-
 /** A percentage to two places is a whole number of basis points. */
 const BASIS_POINTS_PER_UNIT = 10000;
 
 /** `ratio` as a percentage rounded to two places (`0.12345` -> `12.35`). */
 function percentToTwoPlaces(ratio: number): number {
   return Math.round(ratio * BASIS_POINTS_PER_UNIT) / 100;
+}
+
+/**
+ * The Foreign Currency Fees report's figures over the accounts and paid
+ * currencies the reader chose: each column, the grand total and each average
+ * read once from the fees' aggregates (issue #2413).
+ */
+export interface FxFeeTotals {
+  /** The accounts' shared currency, else the reader's reporting currency. */
+  currency: string;
+  /** Every fee read once; `null` while a fee was left out for want of a rate. */
+  total: number | null;
+  /** The fees that converted. */
+  knownTotal: number;
+  count: number;
+  byGranularity: Record<FxFeeGranularity, FxFeeGranularityTotals>;
+  /** Account currencies with no rate into `currency`; their fees are in no figure. */
+  missingCurrencies: string[];
+  /** Transactions whose fees were left out for want of a rate. */
+  excludedCount: number;
 }
 
 export interface FxFeeMonthlySummaryRow {
@@ -123,13 +165,30 @@ export interface TransferAccountSummary {
   outbound: number;
   net: number;
   transferCount: number;
+  /** The provisional legs inside `inbound` / `outbound`. */
+  provisionalCount: number;
 }
 
 export interface TransfersByAccountResult {
   accounts: TransferAccountSummary[];
-  totalInbound: number;
-  totalOutbound: number;
+  /**
+   * The accounts' amounts converted into `totalsCurrency`, each row at its own
+   * rate or the rate on its own day (INV-FX-002), read at that currency's
+   * places; `null` unless every one converted (`fxComplete`), the part that
+   * did is in the `known*Subtotal` field. `accounts` stay in their own
+   * currency.
+   */
+  totalInbound: number | null;
+  totalOutbound: number | null;
+  knownInboundSubtotal: number;
+  knownOutboundSubtotal: number;
+  totalsCurrency: string;
+  fxComplete: boolean;
+  /** `"CAD->USD"` for each pair with no rate; empty when `fxComplete`. */
+  missingRatePairs: string[];
   transferCount: number;
+  /** The provisional legs inside the two known subtotals (converted rows only). */
+  provisionalCount: number;
 }
 
 /**
@@ -140,7 +199,7 @@ export interface TransfersByAccountResult {
  */
 export const MIN_AGGREGATION_COUNT = 3;
 
-export type LlmQueryDirection = "expenses" | "income" | "both";
+export type LlmQueryDirection = "expenses" | "outgoing" | "income" | "both";
 export type LlmQueryGroupBy = "category" | "payee" | "year" | "month" | "week";
 
 /**
@@ -179,6 +238,16 @@ export interface LlmConvertedFlowFields {
   totalsCurrency: string;
   fxComplete: boolean;
   missingRatePairs: string[];
+  /**
+   * How many provisional transfer amounts (`amountIsProvisional`: Monize's
+   * estimate until the other account's file is imported) the known totals
+   * hold. They are included; nothing is withheld for them. 0 whenever the
+   * read excludes transfers, as `list_transactions` and `query_transactions`
+   * do; the MCP `financial-summary` and `recent-transactions` resources keep
+   * transfers (`getLlmFlowTotals` with `excludeTransfers: false`), so theirs
+   * can be above 0. A `transfers` rollup carries its own count.
+   */
+  provisionalCount: number;
 }
 
 export interface LlmQueryTransactionsResult extends LlmConvertedFlowFields {
@@ -254,6 +323,8 @@ export interface LlmComparisonPeriodTotal {
   end: string;
   total: number | null;
   knownSubtotal: number;
+  /** The provisional amounts inside `knownSubtotal` (see {@link LlmConvertedFlowFields}). */
+  provisionalCount: number;
 }
 
 export interface LlmPeriodComparisonResult {
@@ -266,13 +337,16 @@ export interface LlmPeriodComparisonResult {
   totalsCurrency: string;
   fxComplete: boolean;
   missingRatePairs: string[];
-  /** Each row's amounts are the rows that converted (see `fxComplete`). */
+  /** Incomplete row amounts are null; their known converted parts are separate. */
   comparison: Array<{
+    groupKey: string;
     label: string;
-    period1Amount: number;
-    period2Amount: number;
-    change: number;
-    changePercent: number;
+    period1Amount: number | null;
+    period2Amount: number | null;
+    period1KnownSubtotal?: number;
+    period2KnownSubtotal?: number;
+    change: number | null;
+    changePercent: number | null;
   }>;
 }
 
@@ -284,57 +358,81 @@ export class TransactionAnalyticsService {
 
   /**
    * Per-account transfer activity between the user's own accounts for a date
-   * range. Shared by the AI Assistant's tool executor and the MCP server so
+   * range: whole transfer rows plus a split's transfer lines, a line counted on
+   * its parent's account at its own signed amount (INV-REPORT-006). Shared by the AI Assistant's tool executor and the MCP server so
    * both surfaces return the same shape. `inbound` counts positive-sign
    * transfer rows (money received), `outbound` counts the absolute value of
-   * negative-sign rows (money sent). When no account filter is applied,
-   * `totalInbound` equals `totalOutbound` (modulo multi-currency conversions)
-   * because every transfer is stored as two linked rows, one on each side.
+   * negative-sign rows (money sent). Each matched leg contributes before pagination.
    */
   async getTransfersByAccount(
     userId: string,
     startDate: string,
     endDate: string,
     accountIds?: string[],
+    filters: Pick<
+      LlmListTransactionsInput,
+      "categoryIds" | "payeeIds" | "searchText" | "minAmount" | "maxAmount"
+    > = {},
   ): Promise<TransfersByAccountResult> {
     return withScopedDb(this.dataSource, async (m) => {
-      const qb = m
-        .getRepository(Transaction)
-        .createQueryBuilder("t")
-        .leftJoin("t.account", "transferAccount")
-        .select("transferAccount.name", "accountName")
-        .addSelect("transferAccount.id", "accountId")
-        .addSelect("t.currencyCode", "currencyCode")
-        .addSelect(
-          "SUM(CASE WHEN t.amount > 0 THEN t.amount ELSE 0 END)",
-          "inbound",
-        )
-        .addSelect(
-          "SUM(CASE WHEN t.amount < 0 THEN ABS(t.amount) ELSE 0 END)",
-          "outbound",
-        )
-        .addSelect("COUNT(*)", "count")
-        .where("t.userId = :userId", { userId })
-        .andWhere("t.isTransfer = true")
-        .andWhere("t.transactionDate >= :startDate", { startDate })
-        .andWhere("t.transactionDate <= :endDate", { endDate })
-        .andWhere("t.status != 'VOID'")
-        .groupBy("transferAccount.id")
-        .addGroupBy("transferAccount.name")
-        .addGroupBy("t.currencyCode")
-        .orderBy("transferAccount.name", "ASC");
-
-      if (accountIds && accountIds.length > 0) {
-        qb.andWhere("t.accountId IN (:...accountIds)", { accountIds });
-      }
-
-      const rows = await qb.getRawMany();
-
-      // Each row is in its account's currency, rounded at its precision.
-      const places = await loadCurrencyPlacesForRead(
-        m,
-        rows.map((r) => r.currencyCode),
+      const reporting = await resolveUserDefaultCurrency(
+        this.dataSource,
+        userId,
       );
+      const qb = await this.createFilteredAnalyticsQuery(m, userId, {
+        startDate,
+        endDate,
+        accountIds,
+        categoryIds: filters.categoryIds,
+        payeeIds: filters.payeeIds,
+        search: filters.searchText,
+        amountFrom: filters.minAmount,
+        filterPostingAmounts: true,
+        amountTo: filters.maxAmount,
+      });
+      const amount = "COALESCE(splits.amount, transaction.amount)";
+      qb.andWhere(
+        "((splits.id IS NULL AND transaction.isTransfer = true) OR splits.transferAccountId IS NOT NULL)",
+      )
+        .select("summaryAccount.name", "accountName")
+        .addSelect("summaryAccount.id", "accountId")
+        .addSelect("transaction.currencyCode", "currencyCode")
+        .addSelect(`SUM(GREATEST(${amount}, 0))`, "inbound")
+        .addSelect(`SUM(GREATEST(-${amount}, 0))`, "outbound")
+        .addSelect("COUNT(*)", "count")
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
+        .groupBy("summaryAccount.id")
+        .addGroupBy("summaryAccount.name")
+        .addGroupBy("transaction.currencyCode");
+      splitByRateBasis(qb, TRANSACTION_RATE_BASIS, reporting);
+      const transferRows = await qb.getRawMany();
+      const currencies = transferRows.map((r) => r.currencyCode);
+      // Each row is in its account's currency, rounded at its precision.
+      const places = await loadCurrencyPlacesForRead(m, currencies);
+      const merged = new Map<string, Record<string, unknown>>();
+      for (const r of transferRows) {
+        const key = `${r.accountId}|${r.currencyCode}`;
+        const prev = merged.get(key);
+        if (!prev) {
+          merged.set(key, { ...r });
+          continue;
+        }
+        const decimals = moneyDecimalsForCode(places, r.currencyCode);
+        for (const f of [
+          "inbound",
+          "outbound",
+          "count",
+          "provisionalCount",
+        ] as const) {
+          prev[f] = sumMoney(
+            [Number(prev[f]) || 0, Number(r[f]) || 0],
+            f === "inbound" || f === "outbound" ? decimals : 0,
+          );
+        }
+      }
+      const rows = [...merged.values()].sort((x, y) =>
+        String(x.accountName).localeCompare(String(y.accountName)),
+      ) as typeof transferRows;
       const accounts: TransferAccountSummary[] = rows.map((r) => {
         const decimals = moneyDecimalsForCode(places, r.currencyCode);
         const inbound = roundMoney(Number(r.inbound) || 0, decimals);
@@ -347,23 +445,62 @@ export class TransactionAnalyticsService {
           outbound,
           net: roundMoney(inbound - outbound, decimals),
           transferCount: Number(r.count) || 0,
+          provisionalCount: Number(r.provisionalCount) || 0,
         };
       });
 
-      // The totals cross currencies unconverted, so they sum at the column
-      // scale: each figure is already at its own precision, a fiat-only sum is
-      // the four-place one it always was, and a coin's places survive.
+      // Each part (an account's rows of one day and rate) converts at the rate
+      // it settled at, else the market rate on its own day, as the headline
+      // totals do; a part with no rate is named and left out of the known
+      // subtotal, with its provisional legs.
+      const parts = transferRows.map((r) => ({
+        ...r,
+        txDate: r.fx_day ?? null,
+      }));
+      const rates = await this.loadRateIndex(
+        m,
+        parts,
+        reporting,
+        startDate,
+        endDate,
+      );
+      const reportPlaces = await loadReportPlaces(m, reporting);
+      const inbound = new FxAggregate();
+      const outbound = new FxAggregate();
+      let convertedProvisional = 0;
+      for (const part of parts) {
+        const inboundIn = addDatedAmount(
+          inbound,
+          Number(part.inbound) || 0,
+          part,
+          reporting,
+          rates,
+          this.logger,
+        );
+        const outboundIn = addDatedAmount(
+          outbound,
+          Number(part.outbound) || 0,
+          part,
+          reporting,
+          rates,
+          this.logger,
+        );
+        if (inboundIn && outboundIn) {
+          convertedProvisional += Number(part.provisionalCount) || 0;
+        }
+      }
+      const fxComplete = inbound.isComplete && outbound.isComplete;
       return {
         accounts,
-        totalInbound: sumMoney(
-          accounts.map((a) => a.inbound),
-          MONEY_SCALE,
-        ),
-        totalOutbound: sumMoney(
-          accounts.map((a) => a.outbound),
-          MONEY_SCALE,
-        ),
+        totalInbound: inbound.totalAt(reportPlaces),
+        totalOutbound: outbound.totalAt(reportPlaces),
+        knownInboundSubtotal: inbound.knownSubtotalAt(reportPlaces),
+        knownOutboundSubtotal: outbound.knownSubtotalAt(reportPlaces),
+        totalsCurrency: reporting,
+        fxComplete,
+        missingRatePairs: FxAggregate.sum([inbound, outbound]).missingPairs,
         transferCount: accounts.reduce((s, a) => s + a.transferCount, 0),
+        provisionalCount: convertedProvisional,
       };
     });
   }
@@ -484,12 +621,19 @@ export class TransactionAnalyticsService {
      * day and own rate, and only the summary endpoint's readers (the category
      * and payee pages and widgets) use it.
      */
-    options: { inReportingCurrency?: boolean } = {},
+    options: {
+      inReportingCurrency?: boolean;
+      filterPostingAmounts?: boolean;
+      excludeAssetValueChanges?: boolean;
+    } = {},
   ): Promise<{
-    totalIncome: number;
-    totalExpenses: number;
-    netCashFlow: number;
+    /** `null` when the period holds more than one currency: read `converted`. */
+    totalIncome: number | null;
+    totalExpenses: number | null;
+    netCashFlow: number | null;
     transactionCount: number;
+    /** The provisional transfer amounts, counted over the `byCurrency` buckets: they hold it even when the top-level totals are null. */
+    provisionalCount: number;
     firstTransactionDate: string | null;
     lastTransactionDate: string | null;
     byCurrency: Record<
@@ -513,6 +657,8 @@ export class TransactionAnalyticsService {
         search,
         amountFrom,
         amountTo,
+        excludeAssetValueChanges: options.excludeAssetValueChanges,
+        filterPostingAmounts: options.filterPostingAmounts,
         excludeInvestmentLinked,
         excludeTransfers,
         tagIds,
@@ -543,7 +689,9 @@ export class TransactionAnalyticsService {
           `SUM(CASE WHEN ${amountExpr} < 0 THEN ABS(${amountExpr}) ELSE 0 END)`,
           "totalExpenses",
         )
-        .addSelect("COUNT(DISTINCT transaction.id)", "transactionCount")
+        .addSelect(WHOLE_ROW_COUNT_SQL, "transactionCount")
+        .addSelect(SPLIT_IDS_SQL, "splitIds")
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
         .addSelect(
           "TO_CHAR(MIN(transaction.transactionDate), 'YYYY-MM-DD')",
           "firstDate",
@@ -580,6 +728,12 @@ export class TransactionAnalyticsService {
           transactionCount: number;
         }
       > = {};
+      // A net is a difference of two amounts at the currency's places, rounded
+      // there, never a bare float delta.
+      const places = await loadCurrencyPlacesForRead(
+        m,
+        rows.map((row) => row.currencyCode).filter(Boolean),
+      );
 
       for (const bucket of foldRateParts(
         rows,
@@ -587,6 +741,7 @@ export class TransactionAnalyticsService {
         {
           sums: ["totalIncome", "totalExpenses"],
           count: "transactionCount",
+          splitIds: "splitIds",
         },
       )) {
         const income = bucket.sums.totalIncome;
@@ -598,7 +753,10 @@ export class TransactionAnalyticsService {
           byCurrency[bucket.first.currencyCode] = {
             totalIncome: income,
             totalExpenses: expenses,
-            netCashFlow: income - expenses,
+            netCashFlow: roundMoney(
+              income - expenses,
+              moneyDecimalsForCode(places, bucket.first.currencyCode),
+            ),
             transactionCount: bucket.count,
           };
         }
@@ -620,15 +778,36 @@ export class TransactionAnalyticsService {
         }
       }
 
+      const provisional = provisionalCountsBy(
+        rows,
+        (row) => row.currencyCode ?? "",
+      );
       const converted = reporting
-        ? await this.summaryInReportingCurrency(m, rows, byCurrency, reporting)
+        ? await this.summaryInReportingCurrency(
+            m,
+            rows,
+            byCurrency,
+            reporting,
+            provisional,
+          )
         : undefined;
 
+      // Native sums mean something only inside one currency; across several the
+      // answer is the `converted` block, never a raw sum of unlike units.
+      const codes = Object.keys(byCurrency);
+      const oneCurrency = codes.length <= 1;
+      const decimals = moneyDecimalsForCode(places, codes[0] ?? "");
       return {
-        totalIncome,
-        totalExpenses,
-        netCashFlow: totalIncome - totalExpenses,
+        totalIncome: oneCurrency ? roundMoney(totalIncome, decimals) : null,
+        totalExpenses: oneCurrency ? roundMoney(totalExpenses, decimals) : null,
+        netCashFlow: oneCurrency
+          ? roundMoney(totalIncome - totalExpenses, decimals)
+          : null,
         transactionCount,
+        provisionalCount: [...provisional.values()].reduce(
+          (sum, count) => sum + count,
+          0,
+        ),
         firstTransactionDate,
         lastTransactionDate,
         byCurrency,
@@ -642,6 +821,8 @@ export class TransactionAnalyticsService {
    * its own rate or the market rate on its own date, never at today's (issue
    * #2106). A bucket with no admissible rate is left out of both figures and
    * named, so a surface labels the figures partial rather than short.
+   * `provisional` is each currency's provisional legs; only an included
+   * bucket's are counted (design section 8).
    */
   private async summaryInReportingCurrency(
     m: EntityManager,
@@ -651,8 +832,9 @@ export class TransactionAnalyticsService {
       { totalIncome: number; totalExpenses: number; transactionCount: number }
     >,
     reporting: string,
+    provisional: ReadonlyMap<string, number>,
   ): Promise<SummaryInReportingCurrency> {
-    const foreign = await convertRateParts(
+    const foreign = await convertRatePartAggregates(
       (sql, params) => m.query(sql, params),
       parts,
       reporting,
@@ -661,46 +843,51 @@ export class TransactionAnalyticsService {
       this.logger,
     );
 
-    const incomeParts: number[] = [];
-    const expenseParts: number[] = [];
+    // Each currency's converted figures fold as aggregates, so the totals and
+    // the net are each rounded once: adding the currencies' four-place
+    // readings read two 124.752474 halves as 249.5050
+    // (docs/specs/report-rounding-and-aggregation.md rule 2).
+    const income = new FxAggregate();
+    const expenses = new FxAggregate();
     let includedTransactionCount = 0;
     let excludedTransactionCount = 0;
+    let provisionalCount = 0;
     const missing: string[] = [];
     for (const [code, bucket] of Object.entries(byCurrency)) {
-      const converted =
-        code === reporting
-          ? {
-              totalIncome: bucket.totalIncome,
-              totalExpenses: bucket.totalExpenses,
-            }
-          : (foreign.get(code) ?? { totalIncome: 0, totalExpenses: 0 });
-      const parts = {
-        income: converted.totalIncome,
-        expenses: converted.totalExpenses,
-      };
-      if (parts.income === null || parts.expenses === null) {
+      if (code === reporting) {
+        income.addConverted(bucket.totalIncome);
+        expenses.addConverted(bucket.totalExpenses);
+        includedTransactionCount += bucket.transactionCount;
+        provisionalCount += provisional.get(code) ?? 0;
+        continue;
+      }
+      const converted = foreign.get(code);
+      if (
+        converted &&
+        (converted.totalIncome === null || converted.totalExpenses === null)
+      ) {
         missing.push(code);
         excludedTransactionCount += bucket.transactionCount;
         continue;
       }
-      incomeParts.push(parts.income);
-      expenseParts.push(parts.expenses);
+      if (converted?.totalIncome) income.merge(converted.totalIncome);
+      if (converted?.totalExpenses) expenses.merge(converted.totalExpenses);
       includedTransactionCount += bucket.transactionCount;
+      provisionalCount += provisional.get(code) ?? 0;
     }
-    const income = sumMoney(incomeParts, FIAT_MONEY_DECIMALS);
-    const expenses = sumMoney(expenseParts, FIAT_MONEY_DECIMALS);
+    const net = FxAggregate.difference(income, expenses);
     const complete = missing.length === 0;
     return {
       currency: reporting,
-      totalIncome: complete ? income : null,
-      totalExpenses: complete ? expenses : null,
-      netCashFlow: complete
-        ? roundMoney(income - expenses, FIAT_MONEY_DECIMALS)
-        : null,
-      knownIncome: income,
-      knownExpenses: expenses,
+      totalIncome: complete ? income.knownSubtotal : null,
+      totalExpenses: complete ? expenses.knownSubtotal : null,
+      netCashFlow: complete ? net.knownSubtotal : null,
+      knownIncome: income.knownSubtotal,
+      knownExpenses: expenses.knownSubtotal,
+      knownNet: net.knownSubtotal,
       includedTransactionCount,
       excludedTransactionCount,
+      provisionalCount,
       missingCurrencies: missing.sort(),
     };
   }
@@ -771,22 +958,27 @@ export class TransactionAnalyticsService {
 
     queryBuilder.andWhere(brokerageExclusionForEntity("summaryAccount"));
 
-    // A voided row moved no balance, so no amount aggregate counts it (the
-    // list endpoint still shows it). A NULL status predates the column.
-    queryBuilder.andWhere(
-      "(transaction.status IS NULL OR transaction.status != 'VOID')",
-    );
+    onlyBalanceAffecting(queryBuilder, "transaction");
 
     // Always expand split transactions so mixed-sign splits are bucketed
     // into income/expense per split. A split parent carries `amount =
     // SUM(splits)`, so summing the parent row nets opposite-sign splits
     // together and under-counts both totalIncome and totalExpenses.
-    // Filter out transfer splits -- they're movements between own
-    // accounts, not spending or income.
+    // A split's transfer line goes with the whole transfer rows: out with
+    // `excludeTransfers`, in otherwise. It is the outgoing side of a transfer
+    // whose incoming row is a whole row, so a read keeping one without the
+    // other counts half the transfer (issue #2337).
     queryBuilder.leftJoin("transaction.splits", "splits");
-    queryBuilder.andWhere(
-      "(splits.transferAccountId IS NULL OR splits.id IS NULL)",
-    );
+    if (filters.excludeAssetValueChanges) {
+      queryBuilder.andWhere(
+        assetValueChangeExclusionSql("transaction", "splits"),
+      );
+    }
+    if (excludeTransfers) {
+      queryBuilder.andWhere(
+        "(splits.transferAccountId IS NULL OR splits.id IS NULL)",
+      );
+    }
     // ...and an embedded investment line is the trade's own cash side, not
     // ordinary cash. Unconditional, unlike excludeInvestmentLinked below: that
     // flag is about whole rows a caller may want to see, while this line's
@@ -883,11 +1075,11 @@ export class TransactionAnalyticsService {
                       )}`,
                     )
                     // A split transaction counts as uncategorised when any of
-                    // its non-transfer split lines has no category (transfer
-                    // splits are already excluded by the base query), matching
-                    // the category breakdown grouping.
+                    // its non-transfer split lines has no category (a read
+                    // with transfers keeps transfer lines; not here),
+                    // matching the category breakdown grouping.
                     .orWhere(
-                      `transaction.isSplit = true AND transaction.isTransfer = false AND splits.categoryId IS NULL AND ${investmentLinkedSplitExclusion(
+                      `transaction.isSplit = true AND transaction.isTransfer = false AND splits.categoryId IS NULL AND splits.transferAccountId IS NULL AND ${investmentLinkedSplitExclusion(
                         "splits",
                       )}`,
                     );
@@ -897,7 +1089,9 @@ export class TransactionAnalyticsService {
             if (hasTransfer) {
               const method = hasCondition ? "orWhere" : "where";
               hasCondition = true;
-              qb[method]("transaction.isTransfer = true");
+              qb[method](
+                "(transaction.isTransfer = true OR splits.transferAccountId IS NOT NULL)",
+              );
             }
             if (uniqueCategoryIds.length > 0) {
               const method = hasCondition ? "orWhere" : "where";
@@ -936,27 +1130,22 @@ export class TransactionAnalyticsService {
       paramPrefix: "srch",
     });
 
+    const rangeAmount = filters.filterPostingAmounts
+      ? "COALESCE(splits.amount, transaction.amount)"
+      : "transaction.amount";
     if (amountFrom !== undefined) {
-      queryBuilder.andWhere("transaction.amount >= :amountFrom", {
-        amountFrom,
-      });
+      queryBuilder.andWhere(`${rangeAmount} >= :amountFrom`, { amountFrom });
     }
-
     if (amountTo !== undefined) {
-      queryBuilder.andWhere("transaction.amount <= :amountTo", { amountTo });
+      queryBuilder.andWhere(`${rangeAmount} <= :amountTo`, { amountTo });
     }
 
     if (tagIds && tagIds.length > 0) {
-      queryBuilder.leftJoin("transaction.tags", "filterTags");
-      queryBuilder.leftJoin("splits.tags", "filterSplitTags");
+      // EXISTS, not joins: a join per tag multiplies a line, and SUM then
+      // counts it once per matching tag.
       queryBuilder.andWhere(
-        new Brackets((qb) => {
-          qb.where("filterTags.id IN (:...summaryTagIds)", {
-            summaryTagIds: tagIds,
-          }).orWhere("filterSplitTags.id IN (:...summaryTagIds)", {
-            summaryTagIds: tagIds,
-          });
-        }),
+        tagFilterExistsSql("transaction", "splits", "summaryTagIds"),
+        { summaryTagIds: tagIds },
       );
     }
 
@@ -1005,14 +1194,15 @@ export class TransactionAnalyticsService {
       const categoryIdExpr =
         "COALESCE(splits.categoryId, transaction.categoryId)";
       // Transfers are movements between own accounts, not spending, so a
-      // transfer with no category must not swell the "Uncategorized" bucket.
-      // This matches the transaction-list filter, which excludes transfers
-      // from "uncategorized". A transfer carrying an optional category still
-      // shows under that category.
+      // transfer with no category, a whole row or a split's transfer line,
+      // must not swell the "Uncategorized" bucket. This matches the
+      // transaction-list filter, which excludes transfers from
+      // "uncategorized". A transfer carrying an optional category still shows
+      // under that category.
       const categorizedOrNotTransfer = () =>
         new Brackets((qb) => {
           qb.where(`${categoryIdExpr} IS NOT NULL`).orWhere(
-            "transaction.isTransfer = false",
+            "transaction.isTransfer = false AND splits.transferAccountId IS NULL",
           );
         });
 
@@ -1022,6 +1212,14 @@ export class TransactionAnalyticsService {
         groupBy === "category"
           ? "COALESCE(groupSplitCat.name, groupCat.name)"
           : "COALESCE(groupPayee.name, transaction.payeeName)";
+      // A group's category type, so a surface labels a Transfer category's
+      // group a transfer rather than spending or income
+      // (docs/specs/transfer-categories.md section 9). One per id, so it adds
+      // no group.
+      const typeExpr =
+        groupBy === "category"
+          ? "COALESCE(groupSplitCat.categoryType, groupCat.categoryType)"
+          : "NULL";
       if (groupBy === "category") {
         queryBuilder
           .leftJoin("transaction.category", "groupCat")
@@ -1033,14 +1231,18 @@ export class TransactionAnalyticsService {
       queryBuilder
         .select(idExpr, "id")
         .addSelect(nameExpr, "name")
+        .addSelect(typeExpr, "categoryType")
         .groupBy(idExpr)
         .addGroupBy(nameExpr);
+      if (groupBy === "category") queryBuilder.addGroupBy(typeExpr);
 
       queryBuilder
         .addSelect("transaction.currencyCode", "currencyCode")
         .addSelect(`SUM(${amountExpr})`, "total")
         .addSelect(`SUM(ABS(${amountExpr}))`, "magnitude")
-        .addSelect("COUNT(DISTINCT transaction.id)", "count")
+        .addSelect(WHOLE_ROW_COUNT_SQL, "count")
+        .addSelect(SPLIT_IDS_SQL, "splitIds")
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
         .addGroupBy("transaction.currencyCode");
       const reporting = await resolveUserDefaultCurrency(
         this.dataSource,
@@ -1066,6 +1268,9 @@ export class TransactionAnalyticsService {
         (row) => ({
           id: (row.id ?? null) as string | null,
           name: (row.name ?? null) as string | null,
+          categoryType: isCategoryType(row.categoryType)
+            ? row.categoryType
+            : null,
         }),
       );
     });
@@ -1078,7 +1283,8 @@ export class TransactionAnalyticsService {
    * beside it at each underlying row's own rate or the market rate on its own
    * date (issue #2106): a surface that sums several currencies reads
    * `convertedTotal` rather than converting a lifetime total at today's rate.
-   * `null` is a row with a part no admissible rate reaches.
+   * `null` is a row with a part no admissible rate reaches. `provisionalCount`
+   * is the provisional legs inside the row's own `total`.
    */
   private async groupsWithConvertedTotals<L extends object>(
     m: EntityManager,
@@ -1092,14 +1298,20 @@ export class TransactionAnalyticsService {
         currencyCode: string;
         total: number;
         count: number;
+        provisionalCount: number;
         convertedCurrency: string;
         convertedTotal: number | null;
       }
     >
   > {
     const keyOf = (row: RawGroupRow) => String(row.group_key);
+    const provisional = provisionalCountsBy(parts, keyOf);
     const sums = magnitude === "total" ? ["total"] : ["total", magnitude];
-    const groups = foldRateParts(parts, keyOf, { sums, count: "count" }).sort(
+    const groups = foldRateParts(parts, keyOf, {
+      sums,
+      count: "count",
+      splitIds: "splitIds",
+    }).sort(
       (a, b) =>
         b.sums[magnitude] - a.sums[magnitude] || compareGroupKeys(a.key, b.key),
     );
@@ -1110,6 +1322,9 @@ export class TransactionAnalyticsService {
       reporting,
       keyOf,
       { sums: ["total"], currency: "currencyCode" },
+      // A widget's breakdown beside its own four-place summary, not a report
+      // figure.
+      FIAT_MONEY_DECIMALS,
       this.logger,
     );
     // Per-currency rows, each rounded at its currency's precision.
@@ -1128,6 +1343,7 @@ export class TransactionAnalyticsService {
         currencyCode,
         total,
         count: g.count,
+        provisionalCount: provisional.get(g.key) ?? 0,
         convertedCurrency: reporting,
         convertedTotal:
           currencyCode === reporting
@@ -1144,8 +1360,9 @@ export class TransactionAnalyticsService {
    * transaction tagged both `country:usa` and `country:poland` counts under
    * each, so shares can sum past 100%). Split amounts are summed via
    * `COALESCE(splits.amount, transaction.amount)`, so split transactions still
-   * total correctly; transfers and brokerage side-transactions are excluded by
-   * the shared base query. Attribution is transaction-level -- split-level tags
+   * total correctly; brokerage side-transactions are excluded by the shared
+   * base query, and a transfer counts on each tagged side, a split's transfer
+   * line under its parent's tags. Attribution is transaction-level -- split-level tags
    * are not considered here. Rows are per-currency (like `getGroupedTotals`) so
    * the caller converts to a single display currency.
    */
@@ -1171,6 +1388,7 @@ export class TransactionAnalyticsService {
       currencyCode: string;
       total: number;
       count: number;
+      provisionalCount: number;
       convertedCurrency: string;
       convertedTotal: number | null;
     }>
@@ -1199,7 +1417,9 @@ export class TransactionAnalyticsService {
         .select(valueExpr, "value")
         .addSelect("transaction.currencyCode", "currencyCode")
         .addSelect(`SUM(ABS(${amountExpr}))`, "total")
-        .addSelect("COUNT(DISTINCT transaction.id)", "count")
+        .addSelect(WHOLE_ROW_COUNT_SQL, "count")
+        .addSelect(SPLIT_IDS_SQL, "splitIds")
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
         .groupBy(valueExpr)
         .addGroupBy("transaction.currencyCode");
       const reporting = await resolveUserDefaultCurrency(
@@ -1238,6 +1458,7 @@ export class TransactionAnalyticsService {
     amountTo?: number,
     tagIds?: string[],
     jointAccountIds?: string[],
+    reportSide?: IncomeExpenseSide,
   ): Promise<
     Array<{
       month: string;
@@ -1245,6 +1466,8 @@ export class TransactionAnalyticsService {
       total: number | null;
       knownSubtotal?: number;
       count: number;
+      /** The provisional amounts inside `total` / `knownSubtotal`. */
+      provisionalCount: number;
     }>
   > {
     return withScopedDb(this.dataSource, async (m) => {
@@ -1256,7 +1479,9 @@ export class TransactionAnalyticsService {
       // exclusion, conditional split join), which let the chart footer count and
       // the widget count diverge and read as a stale/"caching" mismatch.
       // getMonthlyTotals is only called when filters are active (the frontend
-      // switches to daily balances otherwise).
+      // switches to daily balances otherwise). Like the summary, it counts
+      // both sides of every transfer, a split's transfer line included
+      // (issue #2337).
       const queryBuilder = await this.createFilteredAnalyticsQuery(m, userId, {
         accountIds,
         startDate,
@@ -1270,6 +1495,13 @@ export class TransactionAnalyticsService {
         jointAccountIds,
       });
 
+      if (reportSide) {
+        queryBuilder.andWhere(
+          registerIncomeExpensePosting("transaction", "splits", reportSide),
+          { incomeExpenseOwner: userId },
+        );
+      }
+
       // The splits join is always present, so use the split amount for split
       // transactions (COALESCE falls back to the transaction amount for
       // non-split rows), keeping the per-month total signed for the bar chart.
@@ -1277,12 +1509,17 @@ export class TransactionAnalyticsService {
 
       // Split by currency and day so each part converts at its own date
       // before it joins its month; a bare SUM would add currencies together.
+      // A split with a transfer line can sit in two parts, the line at its
+      // transfer's rate and the other lines at theirs, so a split is counted
+      // by id across its month rather than once per part.
       queryBuilder
         .select("TO_CHAR(transaction.transactionDate, 'YYYY-MM')", "month")
         .addSelect("transaction.currencyCode", "currencyCode")
         .addSelect(DAY_TX_SQL, "txDate")
         .addSelect(`SUM(${amountExpr})`, "total")
-        .addSelect("COUNT(DISTINCT transaction.id)", "count")
+        .addSelect(WHOLE_ROW_COUNT_SQL, "count")
+        .addSelect(SPLIT_IDS_SQL, "splitIds")
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
         .groupBy("month")
         .addGroupBy("transaction.currencyCode")
         .addGroupBy(DAY_TX_SQL)
@@ -1293,6 +1530,7 @@ export class TransactionAnalyticsService {
       );
       byOwnRate(queryBuilder, "transaction", defaultCurrency, {
         transfers: true,
+        splitAlias: "splits",
       });
 
       const rows = await queryBuilder.getRawMany();
@@ -1311,6 +1549,12 @@ export class TransactionAnalyticsService {
         days[days.length - 1],
       );
       const groups = this.foldGroups(rows, (r) => r.month, reporting, rates);
+      const splitIds = new Map<string, Set<string>>();
+      for (const row of rows) {
+        const ids = splitIds.get(row.month) ?? new Set<string>();
+        for (const id of (row.splitIds as string[] | null) ?? []) ids.add(id);
+        splitIds.set(row.month, ids);
+      }
 
       // `total` is null (with the converted part in `knownSubtotal`) while a
       // part of the month has no admissible rate.
@@ -1318,8 +1562,10 @@ export class TransactionAnalyticsService {
         .map((g) => ({
           month: g.first.month as string,
           currency: reporting,
-          ...totalFields(g.agg),
-          count: g.count,
+          // The transactions page's monthly totals, not a report figure.
+          ...totalFields(g.agg, FIAT_MONEY_DECIMALS),
+          count: g.count + (splitIds.get(g.first.month)?.size ?? 0),
+          provisionalCount: g.provisionalCount,
         }))
         .sort((a, b) => a.month.localeCompare(b.month));
     });
@@ -1357,10 +1603,7 @@ export class TransactionAnalyticsService {
       const decimals = account
         ? moneyDecimalsForCode(places, account.currencyCode)
         : FIAT_MONEY_DECIMALS;
-      const feeExpr =
-        "CASE WHEN transaction.originalAmount IS NULL THEN 0 " +
-        "ELSE ROUND(transaction.originalAmount * transaction.exchangeRate, CAST(:feeDecimals AS int)) - transaction.amount " +
-        "END";
+      const feeExpr = FX_FEE_AMOUNT_SQL;
 
       const feeRows = () =>
         m
@@ -1394,6 +1637,12 @@ export class TransactionAnalyticsService {
         userId,
       );
       const accountCurrency = account?.currencyCode;
+      // Each row read once at the reporting currency's places: the Foreign
+      // Currency Fees page's month and grand totals come from
+      // `getFxFeeTotals`, which folds the fees before it reads them, so no
+      // page adds these rows (docs/specs/report-rounding-and-aggregation.md
+      // section 6, issue #2413).
+      const convertedPlaces = await loadReportPlaces(m, reporting);
       const converted =
         accountCurrency && accountCurrency !== reporting && rows.length > 0
           ? await convertDatedRows(
@@ -1422,6 +1671,7 @@ export class TransactionAnalyticsService {
                 amounts: { feeTotal: Number(row.feeTotal) || 0 },
               })),
               reporting,
+              convertedPlaces,
               this.logger,
             )
           : null;
@@ -1444,6 +1694,195 @@ export class TransactionAnalyticsService {
         };
       });
     });
+  }
+
+  /**
+   * The Foreign Currency Fees report's totals across `accountIds`, narrowed to
+   * the `currencyCodes` the transactions were paid in when given. The figures
+   * are in the accounts' shared currency, else in the reporting currency with
+   * each fee converted at its own transaction's rate or its own date's market
+   * rate (issue #2106). Every fee is folded into its month's aggregate before
+   * anything is read, so a quarter, a year, the grand total and an average are
+   * each one rounding at the currency's places, never a sum of rounded rows
+   * (docs/specs/report-rounding-and-aggregation.md rule 2, issue #2413). A
+   * month's fees in one paid currency with no rate are left out whole, their
+   * account's currency named and their transactions counted.
+   */
+  async getFxFeeTotals(
+    userId: string,
+    accountIds: readonly string[],
+    currencyCodes?: readonly string[],
+  ): Promise<FxFeeTotals> {
+    return withScopedDb(this.dataSource, async (m) => {
+      const accounts =
+        accountIds.length === 0
+          ? []
+          : await m.getRepository(Account).find({
+              where: { userId, id: In([...accountIds]) },
+              select: { id: true, currencyCode: true },
+              order: { id: "ASC" },
+            });
+      const reporting = await resolveUserDefaultCurrency(
+        this.dataSource,
+        userId,
+      );
+      const accountCurrencies = new Set(accounts.map((a) => a.currencyCode));
+      const currency =
+        accountCurrencies.size === 1 ? [...accountCurrencies][0] : reporting;
+      const currencyPlaces = await loadCurrencyPlacesForRead(m, [
+        ...accountCurrencies,
+      ]);
+      const places = await loadReportPlaces(m, currency);
+
+      const months = new Map<string, FxFeeMonthPart>();
+      const partOf = (month: string): FxFeeMonthPart => {
+        const part = months.get(month) ?? {
+          sum: new FxAggregate(),
+          count: 0,
+          partial: false,
+        };
+        months.set(month, part);
+        return part;
+      };
+      const addPart = (month: string, sum: FxAggregate, count: number) => {
+        const part = partOf(month);
+        part.sum.merge(sum);
+        part.count += count;
+      };
+      const missing = new Set<string>();
+      let excludedCount = 0;
+
+      for (const account of accounts) {
+        const decimals = moneyDecimalsForCode(
+          currencyPlaces,
+          account.currencyCode,
+        );
+        let query = m
+          .getRepository(Transaction)
+          .createQueryBuilder("transaction")
+          .select("TO_CHAR(transaction.transactionDate, 'YYYY-MM')", "month")
+          .addSelect("transaction.originalCurrencyCode", "currencyCode")
+          .addSelect(DAY_TX_SQL, "txDate")
+          .addSelect("transaction.exchangeRate", "exchangeRate")
+          .addSelect(`COALESCE(SUM(${FX_FEE_AMOUNT_SQL}), 0)`, "feeTotal")
+          .addSelect("COUNT(DISTINCT transaction.id)", "count")
+          .where("transaction.userId = :userId", { userId })
+          .andWhere("transaction.accountId = :accountId", {
+            accountId: account.id,
+          })
+          .andWhere("transaction.originalCurrencyCode IS NOT NULL")
+          .andWhere("transaction.parentTransactionId IS NULL")
+          .andWhere("transaction.status != :voidStatus", {
+            voidStatus: TransactionStatus.VOID,
+          })
+          .setParameter("feeDecimals", decimals);
+        if (currencyCodes && currencyCodes.length > 0) {
+          query = query.andWhere(
+            "transaction.originalCurrencyCode IN (:...currencyCodes)",
+            { currencyCodes: [...currencyCodes] },
+          );
+        }
+        const rows: {
+          month: string;
+          currencyCode: string;
+          txDate: string;
+          exchangeRate: string | null;
+          feeTotal: string;
+          count: string;
+        }[] = await query
+          .groupBy("month")
+          .addGroupBy("transaction.originalCurrencyCode")
+          .addGroupBy(DAY_TX_SQL)
+          .addGroupBy("transaction.exchangeRate")
+          .getRawMany();
+
+        if (account.currencyCode === currency) {
+          for (const row of rows) {
+            const sum = new FxAggregate();
+            sum.addConverted(Number(row.feeTotal) || 0);
+            addPart(row.month, sum, Number(row.count) || 0);
+          }
+          continue;
+        }
+
+        const keyOf = (row: { month: string; currencyCode: string }) =>
+          `${row.month}|${row.currencyCode}`;
+        const counts = new Map<string, number>();
+        for (const row of rows) {
+          counts.set(
+            keyOf(row),
+            (counts.get(keyOf(row)) ?? 0) + (Number(row.count) || 0),
+          );
+        }
+        const converted = await convertDatedRowAggregates(
+          (sql, params) => m.query(sql, params),
+          rows.map((row) => ({
+            key: keyOf(row),
+            currencyCode: account.currencyCode,
+            txDate: row.txDate,
+            originalCurrencyCode: row.currencyCode,
+            exchangeRate: row.exchangeRate,
+            amounts: { feeTotal: Number(row.feeTotal) || 0 },
+          })),
+          currency,
+          this.logger,
+        );
+        for (const [key, count] of counts) {
+          const sum = converted.get(key)?.feeTotal ?? null;
+          if (sum === null) {
+            missing.add(account.currencyCode);
+            excludedCount += count;
+            // The month stays a column, marked: its figure is a subtotal.
+            partOf(key.split("|")[0]).partial = true;
+            continue;
+          }
+          addPart(key.split("|")[0], sum, count);
+        }
+      }
+
+      return {
+        currency,
+        ...foldFxFeeTotals(months, places),
+        missingCurrencies: [...missing],
+        excludedCount,
+      };
+    });
+  }
+
+  /**
+   * The category a name a model wrote lands as on a row of `holder`
+   * (`docs/specs/transfer-categories.md` section 4.4): resolved among the
+   * categories that fit the row (INV-CATEGORY-001), and on a transfer a
+   * Transfer category of that path first. `null` when the name names no
+   * category; a name that names only a category the row cannot hold (a
+   * Transfer category on an ordinary row) is refused with the reason.
+   */
+  async resolveLlmCategoryIdFor(
+    userId: string,
+    categoryName: string,
+    holder: CategoryHolder,
+  ): Promise<string | null> {
+    const all = await withScopedDb(this.dataSource, (m) =>
+      m.getRepository(Category).find({
+        where: { userId },
+        select: ["id", "name", "parentId", "categoryType"],
+      }),
+    );
+    // Exact names and paths resolve against every category first, so a path
+    // that names one category means that one; the type the row prefers only
+    // chooses between several candidates of one tier (spec section 4.4: on a
+    // transfer, a Transfer category of that path first). A name still
+    // ambiguous is unresolved, never guessed.
+    const [found] = resolveCategoryNamePaths(all, [categoryName], {
+      prefer: (c) =>
+        holder === "transfer" ? isTransferCategory(c) : !isTransferCategory(c),
+    });
+    const named = found?.id ?? null;
+    const category = named ? all.find((c) => c.id === named) : undefined;
+    if (category && !categoryFits(category, holder)) {
+      throw transferCategoryRefusal(category.name);
+    }
+    return named;
   }
 
   /**
@@ -1544,8 +1983,12 @@ export class TransactionAnalyticsService {
       undefined,
       true,
       true,
+      undefined,
+      undefined,
+      { excludeAssetValueChanges: true },
     );
     const converted = await this.getConvertedFlowTotals(userId, {
+      excludeAssetValueChanges: true,
       accountIds: input.accountIds,
       startDate: input.startDate,
       endDate: input.endDate,
@@ -1623,8 +2066,12 @@ export class TransactionAnalyticsService {
       input.maxAmount,
       true,
       true,
+      undefined,
+      undefined,
+      { excludeAssetValueChanges: true, filterPostingAmounts: true },
     );
     const converted = await this.getConvertedFlowTotals(userId, {
+      excludeAssetValueChanges: true,
       accountIds: input.accountIds,
       startDate: input.startDate,
       endDate: input.endDate,
@@ -1633,6 +2080,7 @@ export class TransactionAnalyticsService {
       search: input.searchText,
       amountFrom: input.minAmount,
       amountTo: input.maxAmount,
+      filterPostingAmounts: true,
     });
 
     let breakdown: LlmBreakdown | undefined;
@@ -1672,6 +2120,7 @@ export class TransactionAnalyticsService {
         input.startDate,
         input.endDate,
         input.accountIds,
+        input,
       );
     }
 
@@ -1699,8 +2148,10 @@ export class TransactionAnalyticsService {
       categoryIds?: string[];
       payeeIds?: string[];
       search?: string;
+      filterPostingAmounts?: boolean;
       amountFrom?: number;
       amountTo?: number;
+      excludeAssetValueChanges?: boolean;
       /** Default true: the totals answer "how much did I spend/earn". */
       excludeTransfers?: boolean;
     },
@@ -1729,10 +2180,12 @@ export class TransactionAnalyticsService {
           `SUM(CASE WHEN ${amountExpr} < 0 THEN ABS(${amountExpr}) ELSE 0 END)`,
           "totalExpenses",
         )
+        .addSelect(PROVISIONAL_COUNT_SQL, "provisionalCount")
         .groupBy("transaction.currencyCode")
         .addGroupBy(dayExpr);
       byOwnRate(qb, "transaction", reporting, {
         transfers: !excludeTransfers,
+        splitAlias: "splits",
       });
 
       const rows = await qb.getRawMany();
@@ -1746,8 +2199,9 @@ export class TransactionAnalyticsService {
 
       const income = new FxAggregate();
       const expenses = new FxAggregate();
+      let provisionalCount = 0;
       for (const row of rows) {
-        addDatedAmount(
+        const incomeIn = addDatedAmount(
           income,
           Number(row.totalIncome) || 0,
           row,
@@ -1755,7 +2209,7 @@ export class TransactionAnalyticsService {
           rates,
           this.logger,
         );
-        addDatedAmount(
+        const expensesIn = addDatedAmount(
           expenses,
           Number(row.totalExpenses) || 0,
           row,
@@ -1763,8 +2217,18 @@ export class TransactionAnalyticsService {
           rates,
           this.logger,
         );
+        // A part's legs are in the known totals only when it converted.
+        if (incomeIn && expensesIn) {
+          provisionalCount += Number(row.provisionalCount) || 0;
+        }
       }
-      return { income, expenses, totalsCurrency: reporting };
+      return {
+        income,
+        expenses,
+        provisionalCount,
+        totalsCurrency: reporting,
+        places: await loadReportPlaces(m, reporting),
+      };
     });
   }
 
@@ -1778,7 +2242,12 @@ export class TransactionAnalyticsService {
    */
   async getLlmFlowTotals(
     userId: string,
-    filters: { startDate: string; endDate: string; excludeTransfers?: boolean },
+    filters: {
+      startDate: string;
+      endDate: string;
+      excludeTransfers?: boolean;
+      excludeAssetValueChanges?: boolean;
+    },
   ): Promise<LlmConvertedFlowFields> {
     return this.convertedFlowFields(
       await this.getConvertedFlowTotals(userId, filters),
@@ -1800,19 +2269,30 @@ export class TransactionAnalyticsService {
     all.merge(converted.expenses);
     if (breakdownFx) all.merge(breakdownFx);
     const fxComplete = all.isComplete;
-    const income = converted.income.knownSubtotal;
-    const expenses = converted.expenses.knownSubtotal;
+    // Each figure rounded once at the reporting currency's places, as the
+    // reports round theirs (docs/specs/report-rounding-and-aggregation.md
+    // section 6).
+    const { places } = converted;
+    const income = converted.income.knownSubtotalAt(places);
+    const expenses = converted.expenses.knownSubtotalAt(places);
     return {
       totalIncome: fxComplete ? income : null,
       totalExpenses: fxComplete ? expenses : null,
+      // Income less expenses before either is rounded, rounded once: the
+      // difference of the two readings could sit a unit off the summary's
+      // own net (rule 2).
       netCashFlow: fxComplete
-        ? roundMoney(income - expenses, FIAT_MONEY_DECIMALS)
+        ? FxAggregate.difference(
+            converted.income,
+            converted.expenses,
+          ).knownSubtotalAt(places)
         : null,
       knownIncomeSubtotal: income,
       knownExpensesSubtotal: expenses,
       totalsCurrency: converted.totalsCurrency,
       fxComplete,
       missingRatePairs: all.missingPairs,
+      provisionalCount: converted.provisionalCount,
     };
   }
 
@@ -1849,8 +2329,20 @@ export class TransactionAnalyticsService {
   /**
    * Fold per-(group, currency, day) rows into one converted aggregate per
    * group. `keyOf` names the group; the first row seen stands for its label
-   * columns.
+   * columns. A row's `provisionalCount`, where the read selects one, counts
+   * only when its amount converted into the aggregate.
    */
+  private async loadReportCategories(m: EntityManager, userId: string) {
+    const rows = await m.getRepository(Category).find({
+      where: { userId },
+      select: ["id", "name", "parentId", "categoryType"],
+    });
+    return {
+      names: qualifiedNamesById(rows),
+      typeById: new Map(rows.map((row) => [row.id, categoryTypeOf(row)])),
+    };
+  }
+
   private foldGroups(
     rows: RawGroupRow[],
     keyOf: (row: RawGroupRow) => string,
@@ -1862,11 +2354,16 @@ export class TransactionAnalyticsService {
       const key = keyOf(row);
       let group = groups.get(key);
       if (!group) {
-        group = { first: row, agg: new FxAggregate(), count: 0 };
+        group = {
+          first: row,
+          agg: new FxAggregate(),
+          count: 0,
+          provisionalCount: 0,
+        };
         groups.set(key, group);
       }
       group.count += Number(row.count) || 0;
-      addDatedAmount(
+      const converted = addDatedAmount(
         group.agg,
         Number(row.total) || 0,
         row,
@@ -1874,6 +2371,9 @@ export class TransactionAnalyticsService {
         rates,
         this.logger,
       );
+      if (converted) {
+        group.provisionalCount += Number(row.provisionalCount) || 0;
+      }
     }
     return [...groups.values()];
   }
@@ -1896,6 +2396,9 @@ export class TransactionAnalyticsService {
         this.dataSource,
         userId,
       );
+      // Each group's figure is read once at the reporting currency's places
+      // (docs/specs/report-rounding-and-aggregation.md section 6).
+      const places = await loadReportPlaces(m, reporting);
       const qb = m
         .getRepository(Transaction)
         .createQueryBuilder("t")
@@ -1909,20 +2412,35 @@ export class TransactionAnalyticsService {
 
       joinSplitsForAnalytics(qb);
       applyInvestmentTransactionFilters(qb, "breakdownAccount", "t");
+      qb.andWhere(investmentLinkedSplitExclusion("ts"));
+      qb.andWhere(assetValueChangeExclusionSql("t", "ts"));
 
-      // A category's cost is its signed sum over rows of both signs, so the
-      // category branch reads credits too and judges the direction on the net
-      // after folding (`isNetSpending`); the payee branch stays row-level.
-      const netByCategory = groupBy === "category";
+      // Select the posting population before grouping it. In particular, a
+      // refund in an expense category keeps its sign even in a later month.
       if (direction === "expenses") {
-        qb.andWhere(
-          netByCategory ? `${SPLIT_AMOUNT} <> 0` : `${SPLIT_AMOUNT} < 0`,
-        );
+        qb.innerJoin(
+          Category,
+          "expenseCategory",
+          `expenseCategory.id = ${SPLIT_CATEGORY_ID} AND expenseCategory.userId = t.userId`,
+        )
+          .andWhere(categoryTypeIs("expenseCategory", "expense"))
+          .andWhere(`${SPLIT_AMOUNT} <> 0`);
+      } else if (direction === "outgoing") {
+        qb.andWhere(`${SPLIT_AMOUNT} < 0`);
       } else if (direction === "income") {
         qb.andWhere(
-          netByCategory ? `${SPLIT_AMOUNT} <> 0` : `${SPLIT_AMOUNT} > 0`,
+          groupBy === "category"
+            ? `${SPLIT_AMOUNT} <> 0`
+            : `${SPLIT_AMOUNT} > 0`,
         );
       }
+
+      const amount =
+        direction === "expenses" || direction === "outgoing"
+          ? `-${SPLIT_AMOUNT}`
+          : groupBy === "category"
+            ? SPLIT_AMOUNT
+            : `ABS(${SPLIT_AMOUNT})`;
 
       if (accountIds && accountIds.length > 0) {
         qb.andWhere("t.accountId IN (:...accountIds)", { accountIds });
@@ -1984,10 +2502,7 @@ export class TransactionAnalyticsService {
           // and the label carries the parent so two rows named "Cell Phone" can
           // be told apart. The "Uncategorized" bucket groups on a NULL id.
           qb.select(`${SPLIT_CATEGORY_ID}::text`, "categoryId")
-            .addSelect(
-              `SUM(${direction === "expenses" ? `-${SPLIT_AMOUNT}` : SPLIT_AMOUNT})`,
-              "total",
-            )
+            .addSelect(`SUM(${amount})`, "total")
             .addSelect("COUNT(*)", "count")
             .groupBy(`${SPLIT_CATEGORY_ID}::text`);
           byCurrencyAndDay();
@@ -2007,22 +2522,14 @@ export class TransactionAnalyticsService {
             reporting,
             rates,
           );
-          if (direction === "expenses") {
-            // A group with a part still unconverted is kept: its net is
-            // unknown, not spent-in-nothing.
-            groups = groups.filter(
-              (g) => isNetSpending(g.agg.knownSubtotal) || !g.agg.isComplete,
-            );
-          } else if (direction === "income") {
+          if (direction === "income") {
             // Salary +5000 / -200 correction is 4800 income, like the report.
-            groups = groups.filter(
-              (g) => g.agg.knownSubtotal > 0 || !g.agg.isComplete,
-            );
+            groups = groups.filter((g) => g.agg.sign > 0 || !g.agg.isComplete);
           }
           finish(groups);
           // Without a direction the figure is the magnitude of the net.
           const shown = (g: FoldedGroup) => {
-            const f = totalFields(g.agg);
+            const f = totalFields(g.agg, places);
             if (direction) return f;
             return {
               total: f.total === null ? null : Math.abs(f.total),
@@ -2047,14 +2554,20 @@ export class TransactionAnalyticsService {
         }
 
         case "payee": {
-          // Grouping stays on the denormalized name string; MIN() attaches a
-          // payee id where one exists. Free-text payees (no payee record) and
-          // the "Unknown" bucket yield null, so no deep-link is offered.
-          qb.select("COALESCE(t.payeeName, 'Unknown')", "label")
-            .addSelect("MIN(t.payeeId::text)", "payeeId")
-            .addSelect(`SUM(ABS(${SPLIT_AMOUNT}))`, "total")
-            .addSelect("COUNT(*)", "count")
-            .groupBy("t.payeeName");
+          // Linked transactions share their payee's current name. Unlinked
+          // names retain their own groups, including a missing name.
+          const label = "COALESCE(breakdownPayee.name, t.payeeName)";
+          qb.leftJoin(
+            "t.payee",
+            "breakdownPayee",
+            "breakdownPayee.userId = t.userId",
+          )
+            .select(label, "label")
+            .addSelect("t.payeeId", "payeeId")
+            .addSelect(`SUM(${amount})`, "total")
+            .addSelect("COUNT(DISTINCT t.id)", "count")
+            .groupBy("t.payeeId")
+            .addGroupBy(label);
           byCurrencyAndDay();
 
           const rows = await qb.getRawMany();
@@ -2065,18 +2578,9 @@ export class TransactionAnalyticsService {
             startDate,
             endDate,
           );
-          // The per-day rows each carry their own MIN; the group's is the
-          // least of them, as the single-row query returned before.
-          const payeeIds = new Map<string, string>();
-          for (const r of rows) {
-            const seen = payeeIds.get(r.label);
-            if (r.payeeId && (seen === undefined || r.payeeId < seen)) {
-              payeeIds.set(r.label, r.payeeId);
-            }
-          }
           const groups = this.foldGroups(
             rows,
-            (r) => r.label,
+            (r) => JSON.stringify([r.payeeId ?? null, r.label ?? null]),
             reporting,
             rates,
           );
@@ -2085,11 +2589,12 @@ export class TransactionAnalyticsService {
             fx,
             rows: enforcePayeeAggregationThreshold(
               groups.map((g) => ({
-                payee: g.first.label,
-                payeeId: payeeIds.get(g.first.label) ?? null,
+                payee: g.first.label ?? "Unknown",
+                payeeId: g.first.payeeId ?? null,
                 agg: g.agg,
                 count: g.count,
               })),
+              places,
             ),
           };
         }
@@ -2104,7 +2609,7 @@ export class TransactionAnalyticsService {
                 ? "TO_CHAR(t.transactionDate, 'YYYY-MM')"
                 : "TO_CHAR(DATE_TRUNC('week', t.transactionDate), 'YYYY-MM-DD')";
           qb.select(periodExpr, "period")
-            .addSelect(`SUM(ABS(${SPLIT_AMOUNT}))`, "total")
+            .addSelect(`SUM(${amount})`, "total")
             .addSelect("COUNT(*)", "count")
             .groupBy(periodExpr);
           byCurrencyAndDay();
@@ -2130,7 +2635,7 @@ export class TransactionAnalyticsService {
               .sort((a, b) => (a.first.period < b.first.period ? -1 : 1))
               .map((g) => ({
                 [groupBy]: g.first.period,
-                ...totalFields(g.agg),
+                ...totalFields(g.agg, places),
                 count: g.count,
               })),
           };
@@ -2178,69 +2683,110 @@ export class TransactionAnalyticsService {
       ),
     ]);
 
-    const allLabels = new Set([
-      ...period1.items.map((i) => i.label),
-      ...period2.items.map((i) => i.label),
-    ]);
-
-    const p1Map = new Map(
-      period1.items.map((i) => [i.label, i.agg.knownSubtotal]),
+    // A payee hidden in either period must stay in the same comparison row
+    // on both sides. An absent payee has no transactions to disclose.
+    const hidden = new Set(
+      groupBy === "payee"
+        ? [...period1.items, ...period2.items]
+            .filter((item) => item.count < MIN_AGGREGATION_COUNT)
+            .map((item) => item.key)
+        : [],
     );
-    const p2Map = new Map(
-      period2.items.map((i) => [i.label, i.agg.knownSubtotal]),
-    );
+    const p1Map = comparisonAggregates(period1.items, hidden);
+    const p2Map = comparisonAggregates(period2.items, hidden);
 
-    const comparison = Array.from(allLabels).map((label) => {
-      // Converted into the reporting currency: fiat precision.
-      const p1Amount = roundMoney(p1Map.get(label) || 0, FIAT_MONEY_DECIMALS);
-      const p2Amount = roundMoney(p2Map.get(label) || 0, FIAT_MONEY_DECIMALS);
-      const change = roundMoney(p2Amount - p1Amount, FIAT_MONEY_DECIMALS);
+    // Each figure is read once at the reporting currency's places, and each
+    // change is the difference of the two periods' aggregates read once: the
+    // difference of the two readings can sit a cent off the exact change
+    // (docs/specs/report-rounding-and-aggregation.md rule 4, section 6). A
+    // percentage divides the unrounded values (rule 8), and only over a first
+    // period that reads as money: dust shown as 0.00 has no percentage.
+    const places = await reportPlacesOf(
+      this.dataSource,
+      period1.totalsCurrency,
+    );
+    const none = new FxAggregate();
+    const percentOf = (difference: FxAggregate, base: FxAggregate): number =>
+      percentToTwoPlaces(difference.unroundedSubtotal / base.unroundedSubtotal);
+
+    const noSpendingBase = (base: FxAggregate, current: FxAggregate) =>
+      direction === "expenses" &&
+      (base.sign < 0 ||
+        (base.knownSubtotalAt(places) === 0 && current.sign < 0));
+
+    const itemsByKey = new Map([...p1Map, ...p2Map]);
+    const comparison = [...itemsByKey].map(([key, { label }]) => {
+      const p1 = p1Map.get(key)?.agg ?? none;
+      const p2 = p2Map.get(key)?.agg ?? none;
+      const difference = FxAggregate.difference(p2, p1);
+      const p1Amount = p1.totalAt(places);
+      const p2Amount = p2.totalAt(places);
+      const change = difference.totalAt(places);
       const changePercent =
-        p1Amount !== 0
-          ? percentToTwoPlaces(change / p1Amount)
-          : p2Amount !== 0
-            ? 100
-            : 0;
+        change === null || noSpendingBase(p1, p2)
+          ? null
+          : p1Amount !== 0
+            ? percentOf(difference, p1)
+            : p2Amount !== 0
+              ? 100
+              : 0;
 
       return {
+        groupKey: key,
         label,
         period1Amount: p1Amount,
         period2Amount: p2Amount,
+        ...(p1Amount === null && {
+          period1KnownSubtotal: p1.knownSubtotalAt(places),
+        }),
+        ...(p2Amount === null && {
+          period2KnownSubtotal: p2.knownSubtotalAt(places),
+        }),
         change,
         changePercent,
       };
     });
 
-    comparison.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+    comparison.sort((a, b) => {
+      if (a.change === null) return b.change === null ? 0 : 1;
+      if (b.change === null) return -1;
+      return Math.abs(b.change) - Math.abs(a.change);
+    });
 
     const both = new FxAggregate();
     both.merge(period1.total);
     both.merge(period2.total);
-    const p1Total = period1.total.knownSubtotal;
-    const p2Total = period2.total.knownSubtotal;
+    const p1Total = period1.total.knownSubtotalAt(places);
+    const p2Total = period2.total.knownSubtotalAt(places);
     const fxComplete = both.isComplete;
+    const totalDifference = FxAggregate.difference(
+      period2.total,
+      period1.total,
+    );
     const totalChange = fxComplete
-      ? roundMoney(p2Total - p1Total, FIAT_MONEY_DECIMALS)
+      ? totalDifference.knownSubtotalAt(places)
       : null;
     const totalChangePercent =
-      totalChange === null
+      totalChange === null || noSpendingBase(period1.total, period2.total)
         ? null
         : p1Total !== 0
-          ? percentToTwoPlaces(totalChange / p1Total)
+          ? percentOf(totalDifference, period1.total)
           : 0;
 
     return {
       period1: {
         start: input.period1Start,
         end: input.period1End,
-        total: period1.total.total,
+        total: period1.total.totalAt(places),
         knownSubtotal: p1Total,
+        provisionalCount: period1.provisionalCount,
       },
       period2: {
         start: input.period2Start,
         end: input.period2End,
-        total: period2.total.total,
+        total: period2.total.totalAt(places),
         knownSubtotal: p2Total,
+        provisionalCount: period2.provisionalCount,
       },
       totalChange,
       totalChangePercent,
@@ -2276,11 +2822,12 @@ export class TransactionAnalyticsService {
 
       joinSplitsForAnalytics(qb);
       applyInvestmentTransactionFilters(qb, "periodAccount", "t");
+      qb.andWhere(investmentLinkedSplitExclusion("ts"));
 
       // Expenses are the signed sum over rows of both signs, negated, so a
       // refund in a category reduces what was spent there instead of being
-      // dropped (a category's cost, AGENTS.md); a category whose credits meet
-      // its debits is not a row (`isNetSpending`). Income keeps its positive
+      // dropped. Classified expense categories keep a zero or credit balance.
+      // Income keeps its positive
       // rows and "both" the magnitude of every row.
       let amountExpr: string;
       if (direction === "expenses") {
@@ -2293,11 +2840,23 @@ export class TransactionAnalyticsService {
         amountExpr = `ABS(${SPLIT_AMOUNT})`;
       }
 
+      const payeeExpenses = groupBy === "payee" && direction === "expenses";
       if (groupBy === "payee") {
-        qb.select("COALESCE(t.payeeName, 'Unknown')", "label")
+        const label = "COALESCE(periodPayee.name, NULLIF(t.payeeName, ''))";
+        qb.leftJoin("t.payee", "periodPayee", "periodPayee.userId = t.userId")
+          .select(label, "label")
+          .addSelect("periodPayee.id", "payeeId")
           .addSelect(`SUM(${amountExpr})`, "total")
-          .addSelect("COUNT(*)", "count")
-          .groupBy("t.payeeName");
+          .addSelect("COUNT(DISTINCT t.id)", "count")
+          .groupBy("periodPayee.id")
+          .addGroupBy(label);
+        if (payeeExpenses) {
+          const splitParent = "CASE WHEN ts.id IS NOT NULL THEN t.id END";
+          qb.addSelect(`${SPLIT_CATEGORY_ID}::text`, "categoryId")
+            .addGroupBy(`${SPLIT_CATEGORY_ID}::text`)
+            .addSelect(splitParent, "splitParent")
+            .addGroupBy(splitParent);
+        }
       } else {
         // Same rule as the grouped breakdown: identity is the category id, and
         // the label carries the parent so a comparison never puts two different
@@ -2308,7 +2867,10 @@ export class TransactionAnalyticsService {
           .groupBy(`${SPLIT_CATEGORY_ID}::text`);
       }
       // Each part is converted at its own date before it joins its group.
+      // Transfers are outside this read, so its provisional count is 0 until
+      // that changes; it is counted, not assumed.
       qb.addSelect("t.currencyCode", "currencyCode")
+        .addSelect(provisionalCountSql("t", "ts"), "provisionalCount")
         .addSelect(DAY_SQL, "txDate")
         .addGroupBy("t.currencyCode")
         .addGroupBy(DAY_SQL);
@@ -2322,53 +2884,74 @@ export class TransactionAnalyticsService {
         startDate,
         endDate,
       );
-      const names =
-        groupBy === "payee"
-          ? new Map<string, string>()
-          : await loadQualifiedCategoryNames(m, userId);
-      const groups = this.foldGroups(
+      const categories =
+        groupBy === "category" || payeeExpenses
+          ? await this.loadReportCategories(m, userId)
+          : undefined;
+      const groupKey = (row: RawGroupRow): string => {
+        if (groupBy === "category") {
+          return row.categoryId
+            ? `category:${row.categoryId}`
+            : "uncategorized";
+        }
+        if (row.payeeId) return `payee:${row.payeeId}`;
+        return row.label == null ? "unknown" : `text:${row.label}`;
+      };
+      const categoryKey = (row: RawGroupRow) => row.categoryId ?? "";
+      let groups = this.foldGroups(
         rows,
-        (r) => (groupBy === "payee" ? r.label : (r.categoryId ?? "")),
+        groupBy === "payee" && !payeeExpenses ? groupKey : categoryKey,
         reporting,
         rates,
       );
-      let items: ComparisonItem[] = groups.map((g) => ({
+      if (direction === "expenses") {
+        groups = groups.filter((group) => {
+          const type = categories?.typeById.get(group.first.categoryId);
+          // Only a bucket with no known category type falls back to its net
+          // direction. A reversed income or an unpriced transfer is still
+          // classified, regardless of its sign or valuation.
+          if (type !== undefined) return type === "expense";
+          return !group.agg.isComplete || isNetSpending(group.agg.sign);
+        });
+        if (payeeExpenses) {
+          // Select the same spending categories before attributing their rows
+          // to payees. Several qualifying lines of one split count as one
+          // transaction towards disclosure of its payee.
+          const included = new Set(groups.map((g) => categoryKey(g.first)));
+          const parents = new Set<string>();
+          const eligible = rows
+            .filter((row) => included.has(categoryKey(row)))
+            .map((row) => {
+              if (!row.splitParent) return row;
+              const count = parents.has(row.splitParent) ? 0 : 1;
+              parents.add(row.splitParent);
+              return { ...row, count };
+            });
+          groups = this.foldGroups(eligible, groupKey, reporting, rates);
+        }
+      }
+      const items: ComparisonItem[] = groups.map((g) => ({
+        key: groupKey(g.first),
         label:
           groupBy === "payee"
-            ? g.first.label
+            ? (g.first.label ?? "Unknown")
             : g.first.categoryId
-              ? (names.get(g.first.categoryId) ?? UNKNOWN_CATEGORY_LABEL)
+              ? (categories?.names.get(g.first.categoryId) ??
+                UNKNOWN_CATEGORY_LABEL)
               : UNCATEGORIZED_LABEL,
         agg: g.agg,
         count: g.count,
+        provisionalCount: g.provisionalCount,
       }));
-
-      if (direction === "expenses") {
-        // A group with a part still unconverted is kept: its net is unknown,
-        // not spent-in-nothing.
-        items = items.filter(
-          (i) => isNetSpending(i.agg.knownSubtotal) || !i.agg.isComplete,
-        );
-      }
-
-      if (groupBy === "payee") {
-        const above = items.filter((i) => i.count >= MIN_AGGREGATION_COUNT);
-        const below = items.filter((i) => i.count < MIN_AGGREGATION_COUNT);
-        if (below.length > 0) {
-          const other = new FxAggregate();
-          for (const i of below) other.merge(i.agg);
-          above.push({
-            label: "Other (aggregated)",
-            agg: other,
-            count: below.reduce((s, i) => s + i.count, 0),
-          });
-        }
-        items = above;
-      }
 
       const total = new FxAggregate();
       for (const i of items) total.merge(i.agg);
-      return { totalsCurrency: reporting, items, total };
+      return {
+        totalsCurrency: reporting,
+        items,
+        total,
+        provisionalCount: items.reduce((s, i) => s + i.provisionalCount, 0),
+      };
     });
   }
 
@@ -2402,9 +2985,15 @@ export class TransactionAnalyticsService {
       payeeIds?: string[];
       accountId?: string;
       reportingCurrency?: string;
+      excludeAssetValueChanges?: boolean;
     } = {},
   ): Promise<RecurringCharge[]> {
     return withScopedDb(this.dataSource, async (m) => {
+      const paymentAmount = reportableTransactionAmountSql(
+        "t",
+        "reportable_split",
+        { excludeAssetValueChanges: options.excludeAssetValueChanges },
+      );
       const categoryNameSelect = options.uncategorizedLabel
         ? "COALESCE(cat.name, :uncategorizedLabel)"
         : "cat.name";
@@ -2427,7 +3016,7 @@ export class TransactionAnalyticsService {
         // has to be the ordinary part -- otherwise this answers 560 where the
         // built-in Recurring Expenses report answers 60 for the same rows.
         .addSelect(
-          `ARRAY_AGG(ABS(${RECURRING_REPORTABLE_AMOUNT}) ORDER BY t.transactionDate ASC, t.id ASC)`,
+          `ARRAY_AGG(ABS(${paymentAmount}) ORDER BY t.transactionDate ASC, t.id ASC)`,
           "amounts",
         )
         .addSelect(
@@ -2450,7 +3039,7 @@ export class TransactionAnalyticsService {
         .where("t.userId = :userId", { userId })
         .andWhere("t.transactionDate >= :startDate", { startDate })
         .andWhere("t.transactionDate <= :endDate", { endDate })
-        .andWhere(`${RECURRING_REPORTABLE_AMOUNT} < 0`)
+        .andWhere(`${paymentAmount} < 0`)
         .andWhere("t.status != 'VOID'")
         .andWhere("t.isTransfer = false")
         .andWhere("t.parentTransactionId IS NULL")
@@ -2571,6 +3160,8 @@ export class TransactionAnalyticsService {
       (sql, params) => m.query(sql, params),
       parts,
       reporting,
+      // One occurrence each, for the insights and forecast prompts.
+      FIAT_MONEY_DECIMALS,
       this.logger,
     );
     return charges.map((entry, i) => {
@@ -2590,6 +3181,46 @@ export class TransactionAnalyticsService {
 const DAY_SQL = "TO_CHAR(t.transactionDate, 'YYYY-MM-DD')";
 const DAY_TX_SQL = "TO_CHAR(transaction.transactionDate, 'YYYY-MM-DD')";
 
+/**
+ * A part's transaction count over the base query's splits join, in two
+ * columns: the whole rows, which lie in one part each, and the ids of the
+ * splits, whose lines can lie in two (a transfer line at its transfer's rate,
+ * the other lines at theirs), so a fold counts each split once by id.
+ */
+const WHOLE_ROW_COUNT_SQL =
+  "COUNT(DISTINCT transaction.id) FILTER (WHERE splits.id IS NULL)";
+const SPLIT_IDS_SQL =
+  "ARRAY_AGG(DISTINCT transaction.id::text) FILTER (WHERE splits.id IS NOT NULL)";
+
+/**
+ * A part's provisional transfer legs (`amountIsProvisional`, design section
+ * 6, P5) over the same join: whole rows only, since a split line is never
+ * provisional, so each lies in one part and the parts' counts add up. VOID
+ * rows are already outside every analytics read.
+ */
+const PROVISIONAL_COUNT_SQL = provisionalCountSql("transaction", "splits");
+
+/** {@link PROVISIONAL_COUNT_SQL} for a read under other aliases. */
+function provisionalCountSql(alias: string, splitAlias: string): string {
+  return `COUNT(DISTINCT ${alias}.id) FILTER (WHERE ${splitAlias}.id IS NULL AND ${alias}.amountIsProvisional = true)`;
+}
+
+/** Each key's provisional legs, summed over its parts' `provisionalCount`. */
+function provisionalCountsBy(
+  rows: readonly RawGroupRow[],
+  keyOf: (row: RawGroupRow) => string,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    counts.set(
+      key,
+      (counts.get(key) ?? 0) + (Number(row.provisionalCount) || 0),
+    );
+  }
+  return counts;
+}
+
 /** A grouped raw row: its label columns, its currency and its day. */
 type RawGroupRow = Record<string, any>;
 
@@ -2604,10 +3235,17 @@ const TRANSACTION_OWN_RATE_BASIS: RateBasisColumns = {
   exchangeRate: "transaction.exchangeRate",
 };
 
-/** The same, for a read whose rows can be transfer legs. */
+/**
+ * The same, for a read whose rows can be transfer legs: whole rows and, on
+ * the joined `splits`, a split's transfer lines.
+ */
 const TRANSACTION_RATE_BASIS: RateBasisColumns = {
   ...TRANSACTION_OWN_RATE_BASIS,
-  transferLegs: { transactionAlias: "transaction" },
+  transferLegs: {
+    transactionAlias: "transaction",
+    splitAlias: "splits",
+    wholeLegs: true,
+  },
 };
 
 /** The transaction-list filter surface every analytics read applies. */
@@ -2618,13 +3256,37 @@ interface AnalyticsReadFilters {
   categoryIds?: string[];
   payeeIds?: string[];
   search?: string;
+  filterPostingAmounts?: boolean;
   amountFrom?: number;
   amountTo?: number;
   excludeInvestmentLinked?: boolean;
+  excludeAssetValueChanges?: boolean;
+  /** Leave out whole transfer rows and a split's transfer lines alike. */
   excludeTransfers?: boolean;
   tagIds?: string[];
   includeUnreconciledBeforeStart?: boolean;
   jointAccountIds?: string[];
+}
+
+/** One (key, currency) row of a grouped analytics read. */
+export interface GroupedTotalRow {
+  id: string | null;
+  name: string | null;
+  /**
+   * The group's category type when grouped by category (null for the
+   * uncategorized group and when grouped by payee): a `transfer` group holds
+   * transfer legs, a named flow, never spending or income.
+   */
+  categoryType: CategoryType | null;
+  currencyCode: string;
+  total: number;
+  count: number;
+  /** The provisional transfer amounts inside `total` (and `convertedTotal`). */
+  provisionalCount: number;
+  /** The reader's reporting currency, which `convertedTotal` is in. */
+  convertedCurrency: string;
+  /** `total` at each row's own rate or on its own date; null without one. */
+  convertedTotal: number | null;
 }
 
 /**
@@ -2632,20 +3294,11 @@ interface AnalyticsReadFilters {
  * at its own rate or on its own date. `totalIncome`, `totalExpenses` and
  * `netCashFlow` are null while any bucket has no rate; the `known*` figures
  * carry what converted, and the transaction counts split on the same line.
+ * `knownNet` is the known income less the known expenses, rounded once and
+ * present whether or not the summary is complete (where it equals
+ * `netCashFlow`), so a partial net is never the difference of two rounded
+ * sides (docs/specs/report-rounding-and-aggregation.md rule 2).
  */
-/** One (key, currency) row of a grouped analytics read. */
-export interface GroupedTotalRow {
-  id: string | null;
-  name: string | null;
-  currencyCode: string;
-  total: number;
-  count: number;
-  /** The reader's reporting currency, which `convertedTotal` is in. */
-  convertedCurrency: string;
-  /** `total` at each row's own rate or on its own date; null without one. */
-  convertedTotal: number | null;
-}
-
 export interface SummaryInReportingCurrency {
   currency: string;
   totalIncome: number | null;
@@ -2653,8 +3306,14 @@ export interface SummaryInReportingCurrency {
   netCashFlow: number | null;
   knownIncome: number;
   knownExpenses: number;
+  knownNet: number;
   includedTransactionCount: number;
   excludedTransactionCount: number;
+  /**
+   * The provisional transfer amounts inside the `known*` figures: those of
+   * the included buckets, never of a currency in `missingCurrencies`.
+   */
+  provisionalCount: number;
   missingCurrencies: string[];
 }
 
@@ -2662,12 +3321,18 @@ interface FoldedGroup {
   first: RawGroupRow;
   agg: FxAggregate;
   count: number;
+  /** The provisional legs of the parts that converted into `agg`. */
+  provisionalCount: number;
 }
 
 interface ConvertedFlowTotals {
   income: FxAggregate;
   expenses: FxAggregate;
+  /** The provisional legs of the parts that converted into the two totals. */
+  provisionalCount: number;
   totalsCurrency: string;
+  /** `totalsCurrency`'s places, the ones its figures are read at. */
+  places: number;
 }
 
 /** A grouped breakdown with the conversion gaps its rows carry. */
@@ -2677,9 +3342,25 @@ interface LlmBreakdown {
 }
 
 interface ComparisonItem {
+  key: string;
   label: string;
   agg: FxAggregate;
   count: number;
+  provisionalCount: number;
+}
+
+function comparisonAggregates(items: ComparisonItem[], hidden: Set<string>) {
+  const aggregates = new Map<string, Pick<ComparisonItem, "label" | "agg">>();
+  const other = { label: "Other (aggregated)", agg: new FxAggregate() };
+  for (const item of items) {
+    if (hidden.has(item.key)) {
+      other.agg.merge(item.agg);
+      aggregates.set("aggregated", other);
+    } else {
+      aggregates.set(item.key, item);
+    }
+  }
+  return aggregates;
 }
 
 interface ComparisonPeriodData {
@@ -2687,13 +3368,16 @@ interface ComparisonPeriodData {
   items: ComparisonItem[];
   /** Everything in `items`, for the period's own total. */
   total: FxAggregate;
+  /** The provisional legs inside `total`. */
+  provisionalCount: number;
 }
 
 /**
  * Add one dated amount of `row.currencyCode` to `agg` in the reporting
  * currency. Zero needs no rate and the same currency needs none; anything else
  * is converted at its own settled rate or the rate for its date, or recorded
- * as a gap. A query feeding it adds {@link byOwnRate}.
+ * as a gap. A query feeding it adds {@link byOwnRate}. Answers whether the
+ * amount is in the aggregate's known figure, `false` only for a gap.
  */
 function addDatedAmount(
   agg: FxAggregate,
@@ -2702,20 +3386,18 @@ function addDatedAmount(
   reporting: string,
   rates: RateIndex,
   logger: Logger,
-): void {
-  if (amount === 0) return;
+): boolean {
+  if (amount === 0) return true;
   if (row.currencyCode === reporting) {
     agg.addConverted(amount);
-    return;
+    return true;
   }
   // The row's own settled rate where it reaches the reporting currency
   // (INV-FX-002), else the market rate on its date: the reports' rule.
   const basis = partRateBasis(row, row.currencyCode, row.txDate, reporting);
-  agg.add(
-    convertRateBasis(amount, basis, reporting, rates, logger),
-    row.currencyCode,
-    reporting,
-  );
+  const converted = convertRateBasis(amount, basis, reporting, rates, logger);
+  agg.add(converted, row.currencyCode, reporting);
+  return converted !== null;
 }
 
 /** At most this many groups, 100 unless the caller asks; never past 500. */
@@ -2728,21 +3410,28 @@ const clampGroupLimit = (limit: number | undefined): number =>
  * day, so {@link addDatedAmount} reads each part's own rate the way the
  * reports do (INV-FX-002); `alias` is the query's transaction alias. A read
  * whose rows can be transfer legs passes `transfers`, so a leg converts at its
- * transfer's posted amounts too.
+ * transfer's posted amounts too, and `splitAlias` when they are LEFT JOINed to
+ * their split lines, so a split's transfer line converts at its own.
  */
 function byOwnRate(
   qb: SelectQueryBuilder<Transaction>,
   alias: string,
   reporting: string,
-  { transfers = false }: { transfers?: boolean } = {},
+  {
+    transfers = false,
+    splitAlias,
+  }: { transfers?: boolean; splitAlias?: string } = {},
 ): SelectQueryBuilder<Transaction> {
+  const transferLegs = splitAlias
+    ? { transactionAlias: alias, splitAlias, wholeLegs: true }
+    : { transactionAlias: alias };
   splitByRateBasis(
     qb,
     {
       currency: `${alias}.currencyCode`,
       originalCurrency: `${alias}.originalCurrencyCode`,
       exchangeRate: `${alias}.exchangeRate`,
-      ...(transfers ? { transferLegs: { transactionAlias: alias } } : {}),
+      ...(transfers ? { transferLegs } : {}),
     },
     reporting,
     { byDay: false },
@@ -2754,17 +3443,17 @@ function byOwnRate(
  * A group's figure: `total` only when every part converted, otherwise `null`
  * with the converted part under `knownSubtotal`.
  */
-function totalFields(agg: FxAggregate): {
+function totalFields(
+  agg: FxAggregate,
+  places: number,
+): {
   total: number | null;
   knownSubtotal?: number;
 } {
-  // A converted, reporting-currency figure: fiat precision.
+  // A converted, reporting-currency figure, read once at `places`.
   return agg.isComplete
-    ? { total: roundMoney(agg.knownSubtotal, FIAT_MONEY_DECIMALS) }
-    : {
-        total: null,
-        knownSubtotal: roundMoney(agg.knownSubtotal, FIAT_MONEY_DECIMALS),
-      };
+    ? { total: agg.knownSubtotalAt(places) }
+    : { total: null, knownSubtotal: agg.knownSubtotalAt(places) };
 }
 
 /** Largest first, by what converted (a withheld total still ranks). */
@@ -2787,7 +3476,7 @@ interface PayeeGroup {
   count: number;
 }
 
-function enforcePayeeAggregationThreshold(rows: PayeeGroup[]) {
+function enforcePayeeAggregationThreshold(rows: PayeeGroup[], places: number) {
   const above = rows.filter((r) => r.count >= MIN_AGGREGATION_COUNT);
   const below = rows.filter((r) => r.count < MIN_AGGREGATION_COUNT);
 
@@ -2808,7 +3497,7 @@ function enforcePayeeAggregationThreshold(rows: PayeeGroup[]) {
     above.map((r) => ({
       payee: r.payee,
       payeeId: r.payeeId,
-      ...totalFields(r.agg),
+      ...totalFields(r.agg, places),
       count: r.count,
     })),
   );

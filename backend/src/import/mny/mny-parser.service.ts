@@ -1,4 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { todayYMD } from "../../common/date-utils";
+import type { ImportSourceFormat, KmyFileSummary } from "./model/import-source";
 import {
   MnyDatabase,
   openDecryptedMnyFile,
@@ -46,6 +48,7 @@ import {
   MappedTransactions,
   MnyHoldingCheck,
   MnyMarketRates,
+  MnyNameFixes,
 } from "./model/mny-import-model";
 import {
   MnyImportOptions,
@@ -58,7 +61,11 @@ import {
   isCurrencyPseudoSecurity,
 } from "./model/mny-model";
 import { TransactionStatus } from "../../transactions/entities/transaction.entity";
-import { roundMoney } from "../../common/round.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  fromScaledUnits,
+  toScaledUnits,
+} from "../../common/round.util";
 
 /**
  * Decrypt -> read -> map, in one place.
@@ -162,6 +169,34 @@ export interface MnyParsedFile {
   readonly missingTables: readonly string[];
   readonly missingFields: readonly string[];
   readonly warnings: readonly MnyWarning[];
+  /** Absent means a Money file ("mny"). */
+  readonly sourceFormat?: ImportSourceFormat;
+  /**
+   * Account key -> the file's own final balance (KMyMoney). Absent means
+   * `expectedBalances` is the file's figure.
+   */
+  readonly fileBalances?: ReadonlyMap<string, number>;
+  /**
+   * Account key -> the places its balance is compared at and the exact
+   * allowance per-row rounding at those places accounts for (KMyMoney). Absent
+   * means the Money comparison: four places within `BALANCE_TOLERANCE`.
+   */
+  readonly balancePrecision?: ReadonlyMap<string, MnyBalancePrecision>;
+  /**
+   * Currency code -> the places its amounts are written at (KMyMoney, where a
+   * coin keeps up to eight). Absent means every writer rounds at four.
+   */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
+  /** KMyMoney container facts; absent for a Money file. */
+  readonly kmyFile?: KmyFileSummary;
+  /** Names too long for their column (KMyMoney); absent for a Money file. */
+  readonly nameFixes?: MnyNameFixes;
+}
+
+export interface MnyBalancePrecision {
+  readonly places: number;
+  /** The largest |imported - file| that rounding each row at `places` explains. */
+  readonly tolerance: number;
 }
 
 export interface MnyFileCounts {
@@ -174,14 +209,6 @@ export interface MnyFileCounts {
   readonly exchangeRates: number;
   readonly bills: number;
   readonly transactions: number;
-}
-
-/** Today in the local calendar, as the repository's `YYYY-MM-DD` DATE strings. */
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 /**
@@ -219,15 +246,28 @@ export function computeExpectedBalances(
   transactions: MappedTransactions,
   asOf: string,
   investments?: MappedInvestments,
+  /**
+   * Account key -> the decimal places its amounts are kept at. A source whose
+   * accounts can be coins (KMyMoney) passes it; absent, every account sums at
+   * the fiat four places, which is the Money behaviour.
+   */
+  placesByKey?: ReadonlyMap<string, number>,
 ): Map<string, number> {
-  const totals = new Map<string, number>(
+  const placesOf = (key: string): number =>
+    placesByKey?.get(key) ?? FIAT_MONEY_DECIMALS;
+  // Each amount shifted on its decimal digits, never `Math.round(x * 10 **
+  // places)`, which misreads a large amount (Discussion #2343).
+  const unitsOf = (key: string, amount: number): bigint =>
+    toScaledUnits(amount, placesOf(key));
+  const totals = new Map<string, bigint>(
     accounts.accounts.map((account) => [
       account.key,
-      Math.round(account.openingBalance * 10000),
+      unitsOf(account.key, account.openingBalance),
     ]),
   );
 
-  // Integer minor units throughout: 37,000 float additions drift.
+  // Integer minor units throughout, in a BigInt: 37,000 float additions drift,
+  // and a coin's eight places pass 2^53 above 90 million.
   const add = (key: string | null, amount: number, date: string): void => {
     if (key === null || date > asOf) {
       return;
@@ -236,7 +276,7 @@ export function computeExpectedBalances(
     if (current === undefined) {
       return;
     }
-    totals.set(key, current + Math.round(amount * 10000));
+    totals.set(key, current + unitsOf(key, amount));
   };
 
   for (const transaction of transactions.transactions) {
@@ -272,7 +312,7 @@ export function computeExpectedBalances(
   return new Map(
     [...totals].map(([key, minorUnits]) => [
       key,
-      roundMoney(minorUnits / 10000),
+      fromScaledUnits(minorUnits, placesOf(key)),
     ]),
   );
 }
@@ -454,7 +494,7 @@ export class MnyParserService {
       securities,
     });
 
-    const asOf = input.asOf ?? todayIsoDate();
+    const asOf = input.asOf ?? todayYMD();
     const bills = mapBills({
       bills: tables.bills,
       transactions: tables.transactions,

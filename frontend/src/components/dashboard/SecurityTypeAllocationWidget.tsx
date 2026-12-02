@@ -13,6 +13,8 @@ import { useWidgetConfig } from '@/hooks/useWidgetConfig';
 import { useAssetClassLabel } from '@/hooks/useAssetClassLabel';
 import { chartColors, CHART_SERIES, chartSeriesColor } from '@/lib/chart-colors';
 import { aggregateHoldingsBySecurity } from '@/lib/aggregate-holdings';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
+import { foldPageSums, pageRatio, pageSum, pageSumSign } from '@/lib/page-total';
 import { ChartTooltipPanel } from '@/components/reports/ChartTooltip';
 import { collapseLookThrough } from '@/lib/look-through-allocation';
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
@@ -37,6 +39,11 @@ const TYPE_COLOURS: Record<string, string> = {
 interface SecurityTypeAllocationWidgetProps {
   accounts: Account[];
   isLoading: boolean;
+  /**
+   * Bumped by the dashboard when a price refresh wrote new prices: the
+   * valuation and the weightings are priced from them, so both are asked again.
+   */
+  refreshKey?: number;
 }
 
 interface TypeAllocation {
@@ -50,6 +57,7 @@ interface TypeAllocation {
 export function SecurityTypeAllocationWidget({
   accounts,
   isLoading,
+  refreshKey = 0,
 }: SecurityTypeAllocationWidgetProps) {
   const t = useTranslations('dashboard');
   const assetClassLabel = useAssetClassLabel();
@@ -72,12 +80,18 @@ export function SecurityTypeAllocationWidget({
       : type;
   };
 
-  const { data: summary, isLoading: dataLoading } = useReportData(
+  // What each request asks for, without the refresh key: a reload after a
+  // price refresh keeps the chart drawn until the new answer lands.
+  const summaryKey = JSON.stringify(config.accountIds);
+  const assetClassKey = JSON.stringify([config.accountIds, config.view]);
+
+  const { data: summary, dataKey: summaryDataKey, isLoading: dataLoading } = useReportData(
     () =>
       investmentsApi.getPortfolioValuation(
         config.accountIds.length > 0 ? config.accountIds : undefined,
       ),
-    [config.accountIds],
+    [config.accountIds, refreshKey],
+    { requestKey: summaryKey },
   );
 
   const holdings = useMemo<HoldingWithMarketValue[]>(
@@ -88,14 +102,15 @@ export function SecurityTypeAllocationWidget({
   // The look-through breakdown, which sees inside a fund rather than filing all
   // of it under ETF. Fetched only while that view is active, so the ordinary
   // security-type view costs no extra request.
-  const { data: assetClasses, isLoading: assetClassLoading } = useReportData(
+  const { data: assetClasses, dataKey: assetClassDataKey, isLoading: assetClassLoading } = useReportData(
     () =>
       config.view === 'assetClass'
         ? investmentsApi.getAssetClassWeightings(
             config.accountIds.length > 0 ? config.accountIds : undefined,
           )
         : Promise.resolve(null),
-    [config.accountIds, config.view],
+    [config.accountIds, config.view, refreshKey],
+    { requestKey: assetClassKey },
   );
 
   const assetClassData = useMemo<TypeAllocation[]>(() => {
@@ -122,7 +137,7 @@ export function SecurityTypeAllocationWidget({
 
   const { typeData, typeCompleteness } = useMemo(() => {
     const aggregated = aggregateHoldingsBySecurity(holdings);
-    const typeMap = new Map<string, number>();
+    const typeMap = new Map<string, number[]>();
     const unpricedSymbols: string[] = [];
     const missingRatePairs: string[] = [];
     aggregated.forEach((h) => {
@@ -142,18 +157,24 @@ export function SecurityTypeAllocationWidget({
         if (!missingRatePairs.includes(pair)) missingRatePairs.push(pair);
         return;
       }
-      typeMap.set(type, (typeMap.get(type) ?? 0) + converted);
+      typeMap.set(type, [...(typeMap.get(type) ?? []), converted]);
     });
 
-    const totalValue = Array.from(typeMap.values()).reduce((sum, v) => sum + v, 0);
+    // As the Security Type Allocation report builds them: each type the exact
+    // sum of its holdings read once, each share from the exact sums (rule 8).
+    const places = getDecimalPlacesForCurrency(defaultCurrency);
+    const typeSums = Array.from(typeMap.entries()).map(
+      ([type, values]) => [type, pageSum(values, places)] as const,
+    );
+    const total = foldPageSums(typeSums.map(([, sum]) => sum), places);
     let colorIndex = 0;
 
-    const typeData: TypeAllocation[] = Array.from(typeMap.entries())
-      .map(([type, value]) => ({
+    const typeData: TypeAllocation[] = typeSums
+      .map(([type, sum]) => ({
         type,
         label: typeLabel(type),
-        totalValue: value,
-        percentage: totalValue > 0 ? (value / totalValue) * 100 : 0,
+        totalValue: sum.value,
+        percentage: pageSumSign(total) > 0 ? (pageRatio(sum, total) ?? 0) * 100 : 0,
         color: TYPE_COLOURS[type] || chartSeriesColor(colorIndex++),
       }))
       .sort((a, b) => b.totalValue - a.totalValue);
@@ -193,7 +214,10 @@ export function SecurityTypeAllocationWidget({
   );
 
   const loading =
-    isLoading || (config.view === 'assetClass' ? assetClassLoading : dataLoading);
+    isLoading ||
+    (config.view === 'assetClass'
+      ? assetClassLoading && assetClassDataKey !== assetClassKey
+      : dataLoading && summaryDataKey !== summaryKey);
 
   return (
     <WidgetCard

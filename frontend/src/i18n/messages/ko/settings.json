@@ -180,7 +180,8 @@
       "saved": "환경설정이 저장되었습니다",
       "saveFailed": "환경설정 저장에 실패했습니다",
       "themeSaveFailed": "테마 저장에 실패했습니다",
-      "colorThemeSaveFailed": "색상 테마 저장에 실패했습니다"
+      "colorThemeSaveFailed": "색상 테마 저장에 실패했습니다",
+      "uiStyleSaveFailed": "UI 스타일을 저장하지 못했습니다"
     },
     "browserLocale": "브라우저 로케일 사용 (자동 감지)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "밝은",
       "dark": "어두운"
     },
+    "uiStyleLabel": "UI 스타일",
+    "uiStyleHint": "타이포그래피, 모양, 표 스타일을 변경합니다. 모든 색상 테마와 함께 사용할 수 있습니다.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "표준",
+        "description": "익숙한 Monize 모양입니다."
+      },
+      "folio": {
+        "name": "폴리오",
+        "description": "장부에서 영감을 받은 스타일: 세리프 제목, 줄이 있는 표, 각진 모서리."
+      },
+      "pebble": {
+        "name": "페블",
+        "description": "굵은 글꼴, 둥근 색상 블록, 알약 모양 컨트롤."
+      }
+    },
     "colorThemeLabel": "색상 테마",
     "colorThemeHint": "미리 보기는 현재 라이트 또는 다크 모드를 사용합니다.",
+    "colorThemeStyleHint": "{style} 스타일용으로 만든 색상 테마를 표시하고 있습니다.",
     "colorThemeOptions": {
       "default": "기본",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "장부",
+      "studio": "스튜디오",
       "midnight": "Midnight",
       "highcontrast": "고대비",
       "colorblind": "색맹 안전"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "휴대폰이나 태블릿 하단 바에 표시할 탭을 최대 3개까지 선택하세요. 추가 버튼과 더보기는 항상 표시됩니다.",
       "slotLabel": "탭 {number}",
-      "none": "없음"
+      "none": "없음",
+      "addOpensLabel": "+ 버튼으로 열기",
+      "addOpensOptions": {
+        "quickAdd": "빠른 추가",
+        "fullForm": "새 거래 양식"
+      },
+      "addOpensHelp": "+ 버튼이 새 거래를 시작하는 곳에 적용됩니다. 거래 페이지와 자체적으로 추가할 항목이 없는 페이지입니다. 나머지는 빠른 추가의 전체 양식 버튼으로 입력할 수 있습니다."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "사용자 지정 보고서, 태그 및 가져오기 매핑",
         "actionHistory": "작업 기록(실행 취소/다시 실행)",
         "rules": "모든 거래 규칙",
-        "institutions": "금융 기관"
+        "institutions": "금융 기관",
+        "deletedTransactions": "삭제된 거래의 기록"
       },
       "optionalHeading": "선택적으로 삭제 가능:",
       "accountsOption": "계정",
+      "accountsOptionDetail": "계좌를 지정한 투자 보고서와 몬테카를로 시나리오도 함께 삭제됩니다.",
       "categoriesOption": "카테고리",
       "payeesOption": "수취인",
       "currencyPreferencesOption": "통화 설정",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "없음"
+    }
+  },
+  "connectedApps": {
+    "heading": "연결된 앱",
+    "description": "동의 화면에서 Monize 계정에 대한 접근을 허용한 앱입니다. MCP로 연결된 AI 어시스턴트 등이 해당합니다. 앱 이름은 앱이 스스로 정한 것이므로, 각 줄은 앱의 권한 부여 정보가 전송되는 곳으로 시작합니다. 알아볼 수 없는 앱은 취소하세요.",
+    "emptyTitle": "연결된 앱 없음",
+    "emptyDescription": "Monize 동의 화면에서 앱을 허용하면 여기에 표시됩니다.",
+    "loadError": "연결된 앱을 불러오지 못했으므로 이 목록이 완전하지 않을 수 있습니다.",
+    "retryButton": "다시 시도",
+    "callsItself": "스스로를 “{name}”(이)라고 부름",
+    "destinationUnknown": "대상 알 수 없음",
+    "registrationExpired": "등록이 만료되었습니다. 앱은 다시 연결될 때 다시 등록합니다",
+    "scopes": {
+      "read": "읽기",
+      "write": "쓰기"
+    },
+    "connectedOn": "{date}에 연결됨",
+    "lastUsed": "마지막 사용 {time}",
+    "notUsedYet": "아직 사용하지 않음",
+    "expiresOn": "접근 종료일 {date}",
+    "separator": " · ",
+    "revokeButton": "취소",
+    "revokeAriaLabel": "{name} 취소",
+    "revokeModal": {
+      "title": "이 앱을 취소하시겠습니까?",
+      "message": "“{name}”은(는) Monize 계정에 대한 접근 권한을 즉시 잃습니다. 다시 사용하려면 앱에서 다시 연결하세요.",
+      "confirmLabel": "취소",
+      "revoking": "취소하는 중..."
+    },
+    "toasts": {
+      "loadFailed": "연결된 앱을 불러오지 못했습니다",
+      "revoked": "앱을 취소했습니다",
+      "revokeFailed": "앱을 취소하지 못했습니다"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "공동 지출의 개인 기록",
         "sharedLedgerLinks": "연결된 개인 거래",
         "budgetBuckets": "예산 버킷",
-        "budgetPeriodBuckets": "예산 기간 버킷"
+        "budgetPeriodBuckets": "예산 기간 버킷",
+        "investmentTransactionCharges": "투자 수수료 및 세금",
+        "deletedTransactions": "삭제된 거래"
+      },
+      "delegationRowsLost": "복원하지 못한 공유 액세스 항목: {count}개. 다른 사용자가 내 계좌에 설정한 권한, 즐겨찾기 또는 순자산 제외입니다. 계좌가 백업에 없거나 공유가 삭제되었습니다. 해당 사용자와 계좌를 다시 공유하세요.",
+      "delegationRowsKept": "유지된 공유 액세스 항목: {count}개. 계좌를 공유한 사람은 복원된 계좌에 대한 액세스, 즐겨찾기, 순자산 제외를 그대로 유지합니다.",
+      "severedReferences": "일부 행이 백업에 없는 데이터를 가리켰습니다. 해당 연결 없이 복원되었습니다:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "짝이 되는 거래를 잃은 다른 사용자와의 이체: {count}건. 상대 사용자 쪽은 백업에 없습니다.",
+        "accounts_institution_id": "금융기관을 잃은 계좌: {count}개. 백업에 포함되어 있지 않습니다. 계좌에서 금융기관을 다시 선택하세요.",
+        "budget_categories_bucket_id": "버킷을 잃은 예산 카테고리: {count}개. 미할당으로 계산됩니다.",
+        "other": "연결을 잃은 행 ({name}): {count}개."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "공유 접근",
     "emergencyAccess": "긴급 접근",
     "apiAccess": "API 접근",
+    "connectedApps": "연결된 앱",
     "aiSettings": "AI 설정",
     "emailReceipts": "이메일 영수증",
     "backupRestore": "백업 및 복원",

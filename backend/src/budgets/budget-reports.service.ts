@@ -4,13 +4,20 @@ import { BudgetHealthReportsService } from "./budget-health-reports.service";
 import { BudgetActivityReportsService } from "./budget-activity-reports.service";
 import { BudgetBucketReportsService } from "./budget-bucket-reports.service";
 import type { BudgetBucketStatusResult } from "./budget-bucket-reports.service";
-import { BudgetsService } from "./budgets.service";
-import { BudgetStrategy } from "./entities/budget.entity";
+import {
+  BudgetsService,
+  lineFiguresKnown,
+  lineUnknownPairs,
+} from "./budgets.service";
+import { Budget, BudgetStrategy } from "./entities/budget.entity";
+import { BudgetPeriod } from "./entities/budget-period.entity";
+import { BudgetPeriodService } from "./budget-period.service";
 import {
   getCurrentMonthPeriodDates,
   getPreviousMonthPeriodDates,
   parsePeriodFromYYYYMM,
 } from "./budget-date.utils";
+import type { BudgetReportMonthsQuery } from "./budget-report-window";
 
 export interface BudgetTrendPoint {
   monthKey: string;
@@ -57,8 +64,21 @@ export interface CategoryTrendSeries {
 }
 
 export interface HealthScoreResult {
-  score: number;
-  label: string;
+  /**
+   * `null` while a row had no rate to the budget currency (`valuationComplete`
+   * is `false`): a score over partial spending would read as a measurement.
+   */
+  score: number | null;
+  label: string | null;
+  valuationComplete: boolean;
+  /** `"JPY->CAD"` for each pair with no rate behind an unknown score. */
+  missingRatePairs: string[];
+  /**
+   * `false` when nothing was budgeted in the window asked for (a period before
+   * the budget began): there is nothing to score, so `score` is `null` rather
+   * than the untouched base of 100. Absent on the current-period score.
+   */
+  budgetedInPeriod?: boolean;
   breakdown: {
     baseScore: number;
     overBudgetDeductions: number;
@@ -92,15 +112,27 @@ export interface SeasonalPattern {
 export interface FlexGroupStatusResult {
   groupName: string;
   totalBudgeted: number;
-  totalSpent: number;
-  remaining: number;
-  percentUsed: number;
+  /** `null` when a member line had a row with no rate; `knownTotalSpent` is then the converted part. */
+  totalSpent: number | null;
+  knownTotalSpent: number;
+  /** `null` while `totalSpent` is unknown or the budget derives from income with no rate. */
+  remaining: number | null;
+  percentUsed: number | null;
+  /** The group's spent total is known (every member line's `valuationComplete`). */
+  valuationComplete: boolean;
+  /** `false`: a member line's budget derives from income with no rate. */
+  budgetedComplete: boolean;
+  /** `"JPY->CAD"` for each pair behind the withheld figures, spent and budgeted. */
+  missingRatePairs: string[];
   categories: Array<{
     categoryId: string;
     categoryName: string;
     budgeted: number;
     spent: number;
     percentUsed: number;
+    valuationComplete: boolean;
+    budgetedComplete: boolean;
+    missingRatePairs: string[];
   }>;
 }
 
@@ -132,10 +164,40 @@ export interface LlmBudgetStatusResult {
   strategy: string;
   period: { start: string; end: string };
   totalBudgeted: number;
-  totalSpent: number;
-  totalIncome: number;
-  remaining: number;
-  percentUsed: number;
+  /**
+   * `null` when a row had no rate to the budget currency (`valuationComplete`
+   * is `false`); `knownTotalSpent` is then the converted part, and
+   * `remaining` and `percentUsed` are `null` too.
+   */
+  totalSpent: number | null;
+  knownTotalSpent: number;
+  valuationComplete: boolean;
+  /**
+   * `false` when an income-linked budget's income had a row with no rate:
+   * `totalBudgeted` derives from its converted part, `remaining` and
+   * `percentUsed` are `null`, and its percentage lines are in
+   * `incompleteCategories`. `totalSpent` is not withheld by this.
+   */
+  budgetedComplete: boolean;
+  /** The income's pairs behind an unknown budget. */
+  budgetedMissingRatePairs: string[];
+  /** `"JPY->CAD"` for each expense pair behind an unknown `totalSpent`. */
+  missingRatePairs: string[];
+  /** Total Budget Funding: `categoryIncome` plus `transferFunding`. */
+  totalIncome: number | null;
+  /**
+   * Actual Income: the income lines on an Income or Expense category
+   * (docs/specs/transfer-categories.md section 6.2). `null` (like
+   * `totalIncome` and `transferFunding`) while an income row had no rate.
+   */
+  categoryIncome: number | null;
+  /**
+   * Transfer Funding: transfer income lines, income lines on a Transfer
+   * category and the transfers in from outside the budget. Not income.
+   */
+  transferFunding: number | null;
+  remaining: number | null;
+  percentUsed: number | null;
   overBudgetCategories: Array<{
     category: string;
     budgeted: number;
@@ -149,9 +211,20 @@ export interface LlmBudgetStatusResult {
     remaining: number;
     percentUsed: number;
   }>;
+  /**
+   * Lines with a row that had no rate: left out of the two lists above, whose
+   * thresholds a partial figure cannot answer. `knownSpent` is the converted
+   * part.
+   */
+  incompleteCategories: Array<{
+    category: string;
+    budgeted: number;
+    knownSpent: number;
+    missingRatePairs: string[];
+  }>;
   categoryCount: number;
   velocity?: {
-    dailyBurnRate: number;
+    dailyBurnRate: number | null;
     /**
      * `null` when an upcoming bill's current amount could not be determined, so
      * "what is truly available" -- and therefore what is safe to spend per day
@@ -160,14 +233,23 @@ export interface LlmBudgetStatusResult {
      */
     safeDailySpend: number | null;
     upcomingBillsComplete: boolean;
-    projectedTotal: number;
-    projectedVariance: number;
+    /** `false`: spending had a row with no rate, so `safeDailySpend` is `null`. */
+    spendingComplete: boolean;
+    spendingMissingRatePairs: string[];
+    /** `false`: the budget derives from income with no rate; the pace figures are `null`. */
+    budgetedComplete: boolean;
+    budgetedMissingRatePairs: string[];
+    projectedTotal: number | null;
+    projectedVariance: number | null;
     daysRemaining: number;
-    paceStatus: "under" | "on_track" | "over";
+    projectionMissingRatePairs?: string[];
+    paceStatus: "under" | "on_track" | "over" | null;
   };
   healthScore?: {
-    score: number;
-    label: string;
+    /** `null` while spending is partial; `missingRatePairs` says why. */
+    score: number | null;
+    label: string | null;
+    missingRatePairs?: string[];
   };
   /**
    * Present only for a BUCKET budget with at least one bucket; the current
@@ -193,6 +275,46 @@ export interface LlmBudgetStatusError {
   availableBudgets?: string[];
 }
 
+/** Closed periods preserve the amounts used at close but never stored FX coverage. */
+function recordedBudgetStatus(budget: Budget, period: BudgetPeriod) {
+  return {
+    budgetName: budget.name,
+    period: { start: period.periodStart, end: period.periodEnd },
+    currencyCode: budget.currencyCode,
+    valuationComplete: null,
+    totalSpent: null,
+    totalIncome: null,
+    remaining: null,
+    percentUsed: null,
+    completenessNote:
+      "Exchange-rate completeness was not recorded when this period closed.",
+    recordedAtClose: {
+      spent: Number(period.actualExpenses),
+      funding: Number(period.actualIncome),
+      categoryIncome: period.categoryIncome ?? null,
+      transferFunding:
+        period.transferFunding == null ? null : Number(period.transferFunding),
+      budgeted: Number(period.totalBudgeted),
+      categories: period.periodCategories.map((row) => ({
+        categoryId: row.categoryId,
+        name:
+          row.budgetCategory?.transferAccount?.name ??
+          row.category?.name ??
+          null,
+        actual: Number(row.actualAmount),
+        effectiveBudget: Number(row.effectiveBudget),
+      })),
+      buckets: (period.periodBuckets ?? []).map((row) => ({
+        name: row.bucketName,
+        allocated: row.allocatedAmount,
+        carriedIn: row.carryIn,
+        spent: row.actualAmount,
+        carriedOut: row.carryOut,
+      })),
+    },
+  };
+}
+
 @Injectable()
 export class BudgetReportsService {
   private readonly logger = new Logger(BudgetReportsService.name);
@@ -203,14 +325,20 @@ export class BudgetReportsService {
     private readonly activityReports: BudgetActivityReportsService,
     private readonly budgetsService: BudgetsService,
     private readonly bucketReports: BudgetBucketReportsService,
+    private readonly periods: BudgetPeriodService,
   ) {}
 
+  /**
+   * The five period reports take the `months` form or, through `query`, a
+   * window of calendar months (`startMonth`/`endMonth`), which wins.
+   */
   getTrend(
     userId: string,
     budgetId: string,
     months: number,
+    query?: BudgetReportMonthsQuery,
   ): Promise<BudgetTrendPoint[]> {
-    return this.trendReports.getTrend(userId, budgetId, months);
+    return this.trendReports.getTrend(userId, budgetId, months, query);
   }
 
   getCategoryTrend(
@@ -218,33 +346,46 @@ export class BudgetReportsService {
     budgetId: string,
     months: number,
     categoryIds?: string[],
+    query?: BudgetReportMonthsQuery,
   ): Promise<CategoryTrendSeries[]> {
     return this.trendReports.getCategoryTrend(
       userId,
       budgetId,
       months,
       categoryIds,
+      query,
     );
   }
 
-  getHealthScore(userId: string, budgetId: string): Promise<HealthScoreResult> {
-    return this.healthReports.getHealthScore(userId, budgetId);
+  getHealthScore(
+    userId: string,
+    budgetId: string,
+    query?: BudgetReportMonthsQuery,
+  ): Promise<HealthScoreResult> {
+    return this.healthReports.getHealthScore(userId, budgetId, query);
   }
 
   getHealthScoreHistory(
     userId: string,
     budgetId: string,
     months: number,
+    query?: BudgetReportMonthsQuery,
   ): Promise<HealthScoreHistoryPoint[]> {
-    return this.healthReports.getHealthScoreHistory(userId, budgetId, months);
+    return this.healthReports.getHealthScoreHistory(
+      userId,
+      budgetId,
+      months,
+      query,
+    );
   }
 
   getSavingsRate(
     userId: string,
     budgetId: string,
     months: number,
+    query?: BudgetReportMonthsQuery,
   ): Promise<SavingsRatePoint[]> {
-    return this.healthReports.getSavingsRate(userId, budgetId, months);
+    return this.healthReports.getSavingsRate(userId, budgetId, months, query);
   }
 
   getSeasonalPatterns(
@@ -286,9 +427,23 @@ export class BudgetReportsService {
    */
   async getLlmBudgetStatus(
     userId: string,
+    period?: "CURRENT",
+    budgetName?: string,
+  ): Promise<LlmBudgetStatusResult | LlmBudgetStatusError>;
+  async getLlmBudgetStatus(
+    userId: string,
+    period: string,
+    budgetName?: string,
+  ): Promise<
+    | LlmBudgetStatusResult
+    | ReturnType<typeof recordedBudgetStatus>
+    | LlmBudgetStatusError
+  >;
+  async getLlmBudgetStatus(
+    userId: string,
     period: string = "CURRENT",
     budgetName?: string,
-  ): Promise<LlmBudgetStatusResult | LlmBudgetStatusError> {
+  ) {
     const allBudgets = await this.budgetsService.findAll(userId);
     const activeBudgets = allBudgets.filter((b) => b.isActive);
 
@@ -310,6 +465,20 @@ export class BudgetReportsService {
     }
 
     const { periodStart, periodEnd } = this.resolvePeriodDates(period);
+
+    if (period === "PREVIOUS" || parsePeriodFromYYYYMM(period)) {
+      const closed = await this.periods.findClosedMonth(
+        userId,
+        budget.id,
+        periodStart,
+      );
+      if (closed) return recordedBudgetStatus(budget, closed);
+      if (periodStart !== getCurrentMonthPeriodDates().periodStart) {
+        return {
+          error: `No closed budget period for ${periodStart.slice(0, 7)}`,
+        };
+      }
+    }
 
     let summary: Awaited<ReturnType<BudgetsService["getSummary"]>>;
     try {
@@ -355,8 +524,17 @@ export class BudgetReportsService {
       }
     }
 
+    const incompleteCategories = summary.categoryBreakdown
+      .filter((c) => !c.isIncome && !lineFiguresKnown(c))
+      .map((c) => ({
+        category: c.categoryName,
+        budgeted: c.budgeted,
+        knownSpent: c.spent,
+        missingRatePairs: lineUnknownPairs(c),
+      }));
+
     const overBudgetCategories = summary.categoryBreakdown
-      .filter((c) => !c.isIncome && c.percentUsed > 100)
+      .filter((c) => !c.isIncome && lineFiguresKnown(c) && c.remaining < 0)
       .map((c) => ({
         category: c.categoryName,
         budgeted: c.budgeted,
@@ -365,7 +543,14 @@ export class BudgetReportsService {
       }));
 
     const nearLimitCategories = summary.categoryBreakdown
-      .filter((c) => !c.isIncome && c.percentUsed >= 80 && c.percentUsed <= 100)
+      .filter(
+        (c) =>
+          !c.isIncome &&
+          lineFiguresKnown(c) &&
+          c.remaining >= 0 &&
+          c.percentUsed >= 80 &&
+          c.percentUsed <= 100,
+      )
       .map((c) => ({
         category: c.categoryName,
         budgeted: c.budgeted,
@@ -380,11 +565,19 @@ export class BudgetReportsService {
       period: { start: periodStart, end: periodEnd },
       totalBudgeted: summary.totalBudgeted,
       totalSpent: summary.totalSpent,
+      knownTotalSpent: summary.knownTotalSpent,
+      valuationComplete: summary.valuationComplete,
+      budgetedComplete: summary.budgetedComplete,
+      budgetedMissingRatePairs: summary.budgetedMissingRatePairs,
+      missingRatePairs: summary.missingRatePairs,
       totalIncome: summary.totalIncome,
+      categoryIncome: summary.categoryIncome,
+      transferFunding: summary.transferFunding,
       remaining: summary.remaining,
       percentUsed: summary.percentUsed,
       overBudgetCategories,
       nearLimitCategories,
+      incompleteCategories,
       categoryCount: summary.categoryBreakdown.filter((c) => !c.isIncome)
         .length,
     };
@@ -394,10 +587,15 @@ export class BudgetReportsService {
         dailyBurnRate: velocity.dailyBurnRate,
         safeDailySpend: velocity.safeDailySpend,
         upcomingBillsComplete: velocity.upcomingBillsComplete,
+        spendingComplete: velocity.spendingComplete,
+        spendingMissingRatePairs: velocity.spendingMissingRatePairs,
+        budgetedComplete: velocity.budgetedComplete,
+        budgetedMissingRatePairs: velocity.budgetedMissingRatePairs,
         projectedTotal: velocity.projectedTotal,
         projectedVariance: velocity.projectedVariance,
         daysRemaining: velocity.daysRemaining,
         paceStatus: velocity.paceStatus,
+        projectionMissingRatePairs: velocity.projectionMissingRatePairs,
       };
     }
 
@@ -405,6 +603,9 @@ export class BudgetReportsService {
       result.healthScore = {
         score: healthScore.score,
         label: healthScore.label,
+        ...(healthScore.valuationComplete
+          ? {}
+          : { missingRatePairs: healthScore.missingRatePairs }),
       };
     }
 

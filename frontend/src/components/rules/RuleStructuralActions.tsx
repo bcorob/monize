@@ -26,6 +26,7 @@ import {
 } from '@/lib/rule-actions';
 import type { StructuralFieldErrors } from '@/lib/rule-errors';
 import { MAX_RULE_SPLIT_DESCRIPTION_LENGTH, MAX_RULE_SPLIT_PARTS } from '@/lib/rule-fields';
+import { IconSelect } from '@/components/ui/IconSelect';
 
 type ConvertAction = Extract<EditorAction, { type: 'convert_to_transfer' }>;
 type SplitEditorAction = Extract<EditorAction, { type: 'split' }>;
@@ -67,6 +68,7 @@ interface ConvertFieldsProps {
  */
 export function ConvertToTransferFields({ action, options, onChange, fields }: ConvertFieldsProps) {
   const t = useTranslations('rules.editor.action');
+  const tRules = useTranslations('rules.editor');
   const tx = useTranslations('transactions.form');
   const fieldError = useFieldError(fields);
   const toSide = action.direction === 'to';
@@ -89,7 +91,7 @@ export function ConvertToTransferFields({ action, options, onChange, fields }: C
             }
           }}
         />
-        <Select
+        <IconSelect
           id={`${action.uid}-account`}
           label={toSide ? tx('fields.toAccount') : tx('fields.fromAccount')}
           value={action.accountId}
@@ -111,12 +113,25 @@ export function ConvertToTransferFields({ action, options, onChange, fields }: C
         valueIsId
         usePortal
       />
-      <RuleSwitchRow
-        checked={action.clearCategory}
-        onChange={(clearCategory) => onChange({ ...action, clearCategory })}
-        label={t('clearCategory')}
-        help={t('clearCategoryHelp')}
+      <Combobox
+        label={t('convertCategory')}
+        placeholder={tRules('value.category')}
+        options={options.transferCategories}
+        value={action.categoryId}
+        onChange={(categoryId) => onChange({ ...action, categoryId })}
+        error={fieldError('categoryId')}
+        valueIsId
+        usePortal
       />
+      {/* A named category goes on both legs; only without one does the switch decide. */}
+      {action.categoryId === '' && (
+        <RuleSwitchRow
+          checked={action.clearCategory}
+          onChange={(clearCategory) => onChange({ ...action, clearCategory })}
+          label={t('clearCategory')}
+          help={t('clearCategoryHelp')}
+        />
+      )}
     </div>
   );
 }
@@ -197,7 +212,7 @@ function SplitPartRow({ part, index, parts, captures, options, onChange, onRemov
         <Combobox
           label={ts('columns.category')}
           placeholder={ts('selectCategory')}
-          options={options.categories}
+          options={options.lineCategories}
           value={part.categoryId}
           onChange={(categoryId) => onChange({ ...part, categoryId })}
           error={fieldError(`${at}.categoryId`)}
@@ -206,7 +221,7 @@ function SplitPartRow({ part, index, parts, captures, options, onChange, onRemov
         />
       ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <Select
+          <IconSelect
             id={`${part.uid}-account`}
             label={t('partAccount')}
             value={part.transferAccountId}

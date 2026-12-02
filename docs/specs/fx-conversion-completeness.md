@@ -65,11 +65,31 @@ interface FxTotal {
 
 `FxAggregate` (`backend/src/common/fx-aggregate.ts`) accumulates this. Callers
 add signed amounts and read the quadruple at the end; they never branch on `null`
-themselves, which is what kept the old code's `?? amount` out of sight. Each
-component is rounded to four places half away from zero by `roundMoney` before
-it is accumulated, so `-0.00005` adds `-0.0001` exactly as `roundMoney` answers
-it; a bare `Math.round(x * 10000)` rounded a negative midpoint toward zero
-(Discussion #2136).
+themselves, which is what kept the old code's `?? amount` out of sight. A
+component is accumulated at twelve places and the sum is rounded once, when it
+is read -- to four places through `knownSubtotal` or `total`, to a report
+figure's currency places through `knownSubtotalAt(places)` or `totalAt(places)`
+(`docs/specs/report-rounding-and-aggregation.md` section 6) -- never component
+by component (issue #2360): rounding each converted row first made "convert each row, then
+sum" and "sum the rows, then convert" disagree, so the Custom Report totalled
+two 100.01 EUR receipts at 1.2474 as 124.7525 + 124.7525 = 249.5050 USD while
+Income by Source converted their 200.02 sum to 249.504948 and read 249.5049.
+Both now read 249.5049, however the rows are grouped before they are converted.
+A part folds into the figure above it the same way, as its aggregate (`merge`,
+`mergeNegated`), never as its four-place reading
+(`docs/specs/report-rounding-and-aggregation.md`, issue #2384).
+The read rounds through `roundMoney` itself, so a lone component reads exactly
+as `roundMoney` answers it: `-0.00005` reads `-0.0001`, where a bare
+`Math.round(x * 10000)` rounded a negative midpoint toward zero (Discussion
+#2136), and a float artefact just under a midpoint (`41919.852249999996`) reads
+up, where rounding the twelve-place units in integers read it down. A component is scaled by
+shifting its decimal digits (`toScaledUnits` in `backend/src/common/round.util.ts`)
+and summed in a `BigInt`, as `sumMoney` is, never multiplied in floats:
+`300000000000.03 * 10000` is `3000000000000300.5`, which `Math.round` carried
+up for the positive amount and toward zero for the negative one, so an amount
+added and then subtracted left `0.0001` (Discussion #2343). A
+non-finite component (`NaN`, `Infinity`) has no units to count; it reads
+through `knownSubtotal` and `total` as it did when the subtotal was a double.
 
 **A component can go missing for two reasons, and only one of them has a
 currency to blame.** A missing *rate* is a fact about a pair, and naming it
@@ -130,11 +150,25 @@ visible:
   nullable.
 - Every such aggregation logs at warn level with the pair and the date.
 
-**Stage 2 (follow-up).** `total*` fields become `number | null`, frontend charts
-render an explicit "incomplete" state, and the copy is translated. The
-`FxAggregate.total` getter already implements the nullable semantics and is
-covered by tests, so stage 2 is a matter of changing the field each call site
-reads (`knownSubtotal` -> `total`) plus the consumer work.
+**Stage 2 (in effect for the portfolio summary).** The portfolio summary's
+`total*` fields (`totalCashValue`, `totalHoldingsValue`, `totalCostBasis`,
+`totalNetInvested`, `totalPortfolioValue`, `totalGainOverNetInvested`,
+`totalGainLoss`, `totalGainLossPercent`) are `number | null`. Each is `null`
+unless every component of that one figure is known, and the sum of what is
+known is in the `known*Subtotal` field beside it (`knownPortfolioValueSubtotal`,
+and so on). Each total reads its own aggregate: a missing dated cost rate nulls
+`totalCostBasis` and the gain, never a market value that converted. The
+allocation endpoints (`/portfolio/allocation`, `/by-tag`, `/by-tag-key`) carry
+`totalValue` (null while incomplete), `knownSubtotal`, `valuationComplete`,
+`missingRatePairs`, `unpricedSecurityIds` and `unpricedSymbols`, derived from
+the cash and holdings-value aggregates only. The shared AI/MCP shape has the
+same nulls. Each figure's own causes travel with it (`cashMissingRatePairs`,
+`holdingsValueMissingRatePairs`, `costBasisMissingRatePairs`,
+`netInvestedMissingRatePairs`, `portfolioValueMissingRatePairs`), so a surface
+names the cash gap on the cash and the unpriced holding on the value. Clients
+print the subtotal under a partial marker from whether the figure's own total is
+null, never from the summary-wide `valuationComplete`. The net-worth `assets` / `liabilities` / `netWorth`
+fields remain stage 1.
 
 Stage 1 is therefore strictly better than the previous behaviour and does not
 pretend to be stage 2. `fxComplete: false` with a numeric subtotal is a known,

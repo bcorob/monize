@@ -20,33 +20,43 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "qrcode-generator": "2.0.4"
   },
   "optionalDependencies": {
     "@embedded-postgres/linux-x64": "18.6.0-beta.19",
     "@embedded-postgres/windows-x64": "18.6.0-beta.19"
   },
   "devDependencies": {
-    "@electron/asar": "3.4.1",
+    "@electron/asar": "4.3.2",
     "@eslint/js": "^10.0.1",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.6",
     "@types/pg": "^8.23.1",
-    "electron": "45.3.2",
+    "electron": "45.4.1",
     "electron-builder": "26.18.0",
-    "eslint": "^10.14.0",
+    "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.7",
     "jest": "^30.5.2",
     "prettier": "^3.9.10",
     "ts-jest": "^29.4.15",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.1"
+    "typescript-eslint": "^8.73.0"
   },
   "overrides": {
-    "minimatch@>=7": "^11.0.1",
+    "minimatch@>=7": "^11.0.9",
+    "@jest/reporters": {
+      "glob": "^14.0.6"
+    },
+    "jest-config": {
+      "glob": "^14.0.6"
+    },
+    "jest-runtime": {
+      "glob": "^14.0.6"
+    },
     "test-exclude": {
-      "glob": "^13.0.6"
+      "glob": "^14.0.6"
     }
   }
 }

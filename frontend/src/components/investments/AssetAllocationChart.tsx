@@ -1,8 +1,9 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
+import { SEGMENTED_GROUP_CLASS, segmentClass } from '@/components/ui/segmented-control';
 import { useMemo, useState, useEffect } from 'react';
-import { useTranslations } from 'next-intl';
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   AssetAllocation,
   AllocationItem,
@@ -20,8 +21,9 @@ import {
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useAssetClassLabel, type AssetClassName } from '@/hooks/useAssetClassLabel';
-import { ChartLegend } from '@/components/ui/ChartLegend';
 import { CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { DonutCalloutChart } from '@/components/dashboard/DonutCalloutChart';
+import { foldAllocationSlices, type AllocationChartSlice } from './allocation-callout-slices';
 
 type GroupBy = 'security' | 'tag' | 'tagKey' | 'country' | 'assetClass';
 
@@ -142,13 +144,6 @@ interface AssetAllocationChartProps {
    * tagged holdings.
    */
   enableTagGrouping?: boolean;
-  /**
-   * False when the portfolio valuation is incomplete (a missing price or FX
-   * rate). The percentages here are then shares of the known subtotal, not of the
-   * whole portfolio, so the chart says so rather than presenting them as
-   * definitive (recheck RR5-005). Absent reads as complete.
-   */
-  valuationComplete?: boolean;
 }
 
 export function AssetAllocationChart({
@@ -159,9 +154,9 @@ export function AssetAllocationChart({
   titleSuffix,
   accountIds,
   enableTagGrouping = true,
-  valuationComplete,
 }: AssetAllocationChartProps) {
   const t = useTranslations('investments');
+  const format = useFormatter();
   const { formatCurrencyCompact: formatCurrency, formatPercent } = useNumberFormat();
   const { defaultCurrency } = useExchangeRates();
 
@@ -188,6 +183,19 @@ export function AssetAllocationChart({
     Record<string, PortfolioTagSummary>
   >({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // A request that failed is a failure, not "no tagged holdings": its key is
+  // remembered here (and not cached as an empty allocation) so the view says so.
+  const [tagFailed, setTagFailed] = useState<Record<string, true>>({});
+  const [tagKeyFailed, setTagKeyFailed] = useState<Record<string, true>>({});
+  // A failed by-tag / by-tag-key load is forgotten on leaving the view, so the next
+  // visit asks again instead of showing the old failure for good.
+  const selectGroup = (next: GroupBy) => {
+    if (next !== groupBy) {
+      setTagFailed({});
+      setTagKeyFailed({});
+    }
+    setGroupBy(next);
+  };
   const [tagKeyCache, setTagKeyCache] = useState<Record<string, AssetAllocation>>(
     {},
   );
@@ -298,7 +306,7 @@ export function AssetAllocationChart({
   // never opens the tag view never pays for one.
   useEffect(() => {
     if (!enableTagGrouping || groupBy !== 'tag') return;
-    if (tagCache[accountKey]) return;
+    if (tagCache[accountKey] || tagFailed[accountKey]) return;
     let cancelled = false;
     const ids = accountKey === 'all' ? undefined : accountKey.split(',');
     investmentsApi
@@ -307,21 +315,17 @@ export function AssetAllocationChart({
         if (!cancelled) setTagCache((prev) => ({ ...prev, [accountKey]: res }));
       })
       .catch(() => {
-        if (!cancelled)
-          setTagCache((prev) => ({
-            ...prev,
-            [accountKey]: { allocation: [], totalValue: 0 },
-          }));
+        if (!cancelled) setTagFailed((prev) => ({ ...prev, [accountKey]: true }));
       });
     return () => {
       cancelled = true;
     };
-  }, [enableTagGrouping, groupBy, accountKey, tagCache]);
+  }, [enableTagGrouping, groupBy, accountKey, tagCache, tagFailed]);
 
   // Fetch the by-key allocation lazily, only while the key view is active.
   useEffect(() => {
     if (groupBy !== 'tagKey' || !resolvedKey || !tagKeyCacheKey) return;
-    if (tagKeyCache[tagKeyCacheKey]) return;
+    if (tagKeyCache[tagKeyCacheKey] || tagKeyFailed[tagKeyCacheKey]) return;
     let cancelled = false;
     const ids = accountKey === 'all' ? undefined : accountKey.split(',');
     investmentsApi
@@ -331,16 +335,12 @@ export function AssetAllocationChart({
           setTagKeyCache((prev) => ({ ...prev, [tagKeyCacheKey]: res }));
       })
       .catch(() => {
-        if (!cancelled)
-          setTagKeyCache((prev) => ({
-            ...prev,
-            [tagKeyCacheKey]: { allocation: [], totalValue: 0 },
-          }));
+        if (!cancelled) setTagKeyFailed((prev) => ({ ...prev, [tagKeyCacheKey]: true }));
       });
     return () => {
       cancelled = true;
     };
-  }, [groupBy, resolvedKey, tagKeyCacheKey, accountKey, tagKeyCache]);
+  }, [groupBy, resolvedKey, tagKeyCacheKey, accountKey, tagKeyCache, tagKeyFailed]);
 
   // If the active grouping is no longer available (e.g. the account filter
   // changed to a set without tags or country data), fall back to "By security"
@@ -369,10 +369,13 @@ export function AssetAllocationChart({
         : isAssetClassView
           ? assetClassAllocation
           : allocation;
+  const activeFailed =
+    (isTagView && tagFailed[accountKey] === true) ||
+    (isTagKeyView && tagKeyCacheKey !== null && tagKeyFailed[tagKeyCacheKey] === true);
   const activeLoading = isTagView
-    ? !tagCache[accountKey]
+    ? !tagCache[accountKey] && !tagFailed[accountKey]
     : isTagKeyView
-      ? !tagKeyCacheKey || !tagKeyCache[tagKeyCacheKey]
+      ? !tagKeyCacheKey || (!tagKeyCache[tagKeyCacheKey] && !tagKeyFailed[tagKeyCacheKey])
       : isCountryView
         ? !countryResult
         : isAssetClassView
@@ -405,7 +408,7 @@ export function AssetAllocationChart({
     return formatCurrency(value);
   };
 
-  const chartData = useMemo(() => {
+  const chartData = useMemo((): AllocationChartSlice[] => {
     if (!activeAllocation) return [];
     return activeAllocation.allocation.map((item) => {
       const label =
@@ -425,26 +428,43 @@ export function AssetAllocationChart({
     });
   }, [activeAllocation, t]);
 
-  // Security/tag legends cap at the top 10 slices; the look-through views are
-  // already bounded to 10 buckets plus their "Other" slice, so show all.
-  const legendData =
-    isCountryView || isAssetClassView ? chartData : chartData.slice(0, 10);
+  // The callout view needs a box per slice, so past the ten it names
+  // the by-security view folds the rest into one slice rather than leaving
+  // them unnamed. The look-through views are already ten plus their own
+  // Other; the by-tag and by-key views count a holding under each of its
+  // tags, so their tail is not summed, and where their boxes do not fit the
+  // chart falls back to its legend.
+  const calloutSlices = useMemo(
+    () =>
+      (effectiveGroupBy === 'security'
+        ? foldAllocationSlices(chartData, {
+            label: (count) => t('assetAllocation.otherHoldings', { count }),
+            color: chartColors.axis,
+          })
+        : chartData
+      ).map((item, index) => ({
+        ...item,
+        key: String(index),
+        name:
+          !foreignCurrency && item.currencyCode && item.currencyCode !== defaultCurrency
+            ? t('assetAllocation.nameWithCurrency', { name: item.name, currency: item.currencyCode })
+            : item.name,
+        // The slice is sized by its share; the box shows the money with the
+        // share in brackets (see `formatValue` below).
+        value: item.percentage,
+        amount: item.value,
+      })),
+    [chartData, effectiveGroupBy, foreignCurrency, defaultCurrency, t],
+  );
 
   const showToggle =
     tagsAvailable || keysAvailable || countryAvailable || assetClassAvailable;
-  const toggleButtonClass = (selected: boolean) =>
-    `px-2 py-1 ${
-      selected
-        ? 'bg-blue-600 text-white'
-        : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300'
-    }`;
-
   const groupToggle = showToggle ? (
-    <div className="inline-flex rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden text-xs">
+    <div role="group" aria-label={t('assetAllocation.title')} className={SEGMENTED_GROUP_CLASS}>
       <button
         type="button"
-        onClick={() => setGroupBy('security')}
-        className={toggleButtonClass(effectiveGroupBy === 'security')}
+        onClick={() => selectGroup('security')}
+        className={`${segmentClass(effectiveGroupBy === 'security')} !px-2 !py-1 !text-xs`}
         aria-pressed={effectiveGroupBy === 'security'}
       >
         {t('assetAllocation.groupBy.security')}
@@ -452,8 +472,8 @@ export function AssetAllocationChart({
       {tagsAvailable && (
         <button
           type="button"
-          onClick={() => setGroupBy('tag')}
-          className={toggleButtonClass(isTagView)}
+          onClick={() => selectGroup('tag')}
+          className={`${segmentClass(isTagView)} !px-2 !py-1 !text-xs`}
           aria-pressed={isTagView}
         >
           {t('assetAllocation.groupBy.tag')}
@@ -462,8 +482,8 @@ export function AssetAllocationChart({
       {keysAvailable && (
         <button
           type="button"
-          onClick={() => setGroupBy('tagKey')}
-          className={toggleButtonClass(isTagKeyView)}
+          onClick={() => selectGroup('tagKey')}
+          className={`${segmentClass(isTagKeyView)} !px-2 !py-1 !text-xs`}
           aria-pressed={isTagKeyView}
         >
           {t('assetAllocation.groupBy.tagKey')}
@@ -472,8 +492,8 @@ export function AssetAllocationChart({
       {countryAvailable && (
         <button
           type="button"
-          onClick={() => setGroupBy('country')}
-          className={toggleButtonClass(isCountryView)}
+          onClick={() => selectGroup('country')}
+          className={`${segmentClass(isCountryView)} !px-2 !py-1 !text-xs`}
           aria-pressed={isCountryView}
         >
           {t('assetAllocation.groupBy.country')}
@@ -482,8 +502,8 @@ export function AssetAllocationChart({
       {assetClassAvailable && (
         <button
           type="button"
-          onClick={() => setGroupBy('assetClass')}
-          className={toggleButtonClass(isAssetClassView)}
+          onClick={() => selectGroup('assetClass')}
+          className={`${segmentClass(isAssetClassView)} !px-2 !py-1 !text-xs`}
           aria-pressed={isAssetClassView}
         >
           {t('assetAllocation.groupBy.assetClass')}
@@ -508,6 +528,10 @@ export function AssetAllocationChart({
       </select>
     ) : null;
 
+  // A flex column, so the donut takes whatever height the row gives the card
+  // beside the Portfolio Summary.
+  const cardClass = `${CARD_CLASS} p-3 sm:p-6 lg:min-h-[420px] flex flex-col`;
+
   const heading = (
     <div className="flex items-center justify-between gap-2 mb-4">
       <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
@@ -523,7 +547,7 @@ export function AssetAllocationChart({
 
   if (activeLoading) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+      <div className={cardClass}>
         {heading}
         <div className="h-64 flex items-center justify-center">
           <div className="animate-pulse skeleton-shimmer w-48 h-48 rounded-full bg-gray-200 dark:bg-gray-700" />
@@ -532,9 +556,20 @@ export function AssetAllocationChart({
     );
   }
 
+  if (activeFailed) {
+    return (
+      <div className={cardClass}>
+        {heading}
+        <p role="alert" className="text-gray-500 dark:text-gray-400">
+          {t('assetAllocation.loadFailed')}
+        </p>
+      </div>
+    );
+  }
+
   if (!activeAllocation || activeAllocation.allocation.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+      <div className={cardClass}>
         {heading}
         <p className="text-gray-500 dark:text-gray-400">
           {isTagView
@@ -564,61 +599,48 @@ export function AssetAllocationChart({
   const foreignAggregateIncomplete =
     foreignCurrency !== null &&
     (holdingsByAccount ?? []).some((a) => a.valuationComplete === false);
+  // The by-tag and by-tag-key views are regrouped from the same valuation, so
+  // each carries its own flag; absent (an older backend) reads as complete.
   const knownValueOnly =
-    effectiveGroupBy === 'security' &&
-    (valuationComplete === false || foreignAggregateIncomplete);
+    (effectiveGroupBy === 'security' &&
+      (activeAllocation?.valuationComplete === false || foreignAggregateIncomplete)) ||
+    ((isTagView || isTagKeyView) && activeAllocation?.valuationComplete === false);
+  // What is missing, by name: the server's symbols for holdings with no price
+  // (never an id) and the pairs with no rate.
+  const notValued = [
+    ...(activeAllocation?.unpricedSymbols ?? []),
+    ...(activeAllocation?.missingRatePairs ?? []),
+  ];
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6 lg:min-h-[420px]">
+    <div className={cardClass}>
       {heading}
       {knownValueOnly && (
         <p className="text-xs text-amber-700 dark:text-amber-300 mb-2">
-          {t('assetAllocation.knownValueOnly')}
+          {notValued.length > 0
+            ? t('assetAllocation.knownValueOnlyMissing', {
+                items: format.list(notValued, { type: 'conjunction' }),
+              })
+            : t('assetAllocation.knownValueOnly')}
         </p>
       )}
-      <div className="h-64">
-        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-          <PieChart>
-            <Pie
-              data={chartData}
-              cx="50%"
-              cy="50%"
-              innerRadius={50}
-              outerRadius={80}
-              paddingAngle={2}
-              dataKey="value"
-            >
-              {chartData.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={entry.color} />
-              ))}
-            </Pie>
-            <Tooltip content={<AllocationTooltip fmtVal={fmtVal} foreignCurrency={foreignCurrency} foreignTotal={foreignTotal} />} />
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
-      {/* One vertical column on a phone, three from `sm` up -- the desktop
-          density this legend carried before the mobile-first redesign, restored;
-          a three-column legend on a 320px screen wrapped every name onto its own
-          cramped third, which is why the phone stays single-column. */}
-      <ChartLegend
-        className="mt-4"
-        columnsClassName="sm:grid-cols-3"
-        items={legendData.map((item, index) => {
-          const isForeign = !foreignCurrency && item.currencyCode && item.currencyCode !== defaultCurrency;
-          return {
-            key: String(index),
-            color: item.color,
-            name: (
-              <>
-                {item.name}
-                {isForeign && (
-                  <span className="ml-1 text-xs text-amber-600 dark:text-amber-400">({item.currencyCode})</span>
-                )}
-              </>
-            ),
-            trailing: formatPercent(item.percentage, 1),
-          };
-        })}
+      <DonutCalloutChart
+        slices={calloutSlices}
+        view="callouts"
+        label={t('assetAllocation.title')}
+        formatValue={(share, slice) =>
+          `${fmtVal(foreignCurrency ? (share / 100) * foreignTotal : slice.amount)} (${formatPercent(share, 1)})`
+        }
+        legendColumnsClassName="sm:grid-cols-2"
+        renderTooltip={(slice) => (
+          <AllocationTooltip
+            active
+            payload={[{ payload: { ...slice, value: slice.amount } }]}
+            fmtVal={fmtVal}
+            foreignCurrency={foreignCurrency}
+            foreignTotal={foreignTotal}
+          />
+        )}
       />
     </div>
   );

@@ -1,4 +1,6 @@
+import { BudgetPeriodService } from "./budget-period.service";
 import { DataSource } from "typeorm";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { BudgetReportsService } from "./budget-reports.service";
@@ -69,8 +71,18 @@ function spending(
     transferIncomeMap: new Map(),
     incompleteTransferIncomeAccountIds: new Set(),
     outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
     outsideTransferIncomeComplete: true,
     missingRatePairs: extra.incomplete ? ["JPY->USD"] : [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
 
@@ -78,6 +90,7 @@ describe("BudgetReportsService", () => {
   let scopedDataSource: DataSourceMock;
   let scopedManager: ManagerMock;
   let service: BudgetReportsService;
+  const closedMonths = { findClosedMonth: jest.fn() };
   let periodsRepository: Record<string, jest.Mock>;
   let periodCategoriesRepository: Record<string, jest.Mock>;
   let transactionsRepository: Record<string, jest.Mock>;
@@ -94,7 +107,7 @@ describe("BudgetReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -110,7 +123,7 @@ describe("BudgetReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -173,7 +186,7 @@ describe("BudgetReportsService", () => {
       ...mockCategory,
       id: "cat-income",
       name: "Salary",
-      isIncome: true,
+      categoryType: "income",
     },
     categoryGroup: null,
     transferAccountId: null,
@@ -219,6 +232,7 @@ describe("BudgetReportsService", () => {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
+    leftJoin: jest.fn().mockReturnThis(),
     groupBy: jest.fn().mockReturnThis(),
     addGroupBy: jest.fn().mockReturnThis(),
     setParameter: jest.fn().mockReturnThis(),
@@ -268,6 +282,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -278,6 +296,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 50,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-income",
@@ -288,6 +310,10 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 100,
             isIncome: true,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       }),
@@ -310,6 +336,10 @@ describe("BudgetReportsService", () => {
         BudgetActivityReportsService,
         BudgetBucketReportsService,
         BudgetReportsService,
+        {
+          provide: BudgetPeriodService,
+          useValue: closedMonths,
+        },
         {
           provide: getRepositoryToken(BudgetPeriod),
           useValue: periodsRepository,
@@ -362,7 +392,10 @@ describe("BudgetReportsService", () => {
         },
       ];
 
-      periodsRepository.find.mockResolvedValueOnce(closedPeriods);
+      // The read is newest first, so `take` keeps the latest periods.
+      periodsRepository.find.mockResolvedValueOnce(
+        [...closedPeriods].reverse(),
+      );
       periodsRepository.findOne.mockResolvedValueOnce(null);
 
       const result = await service.getTrend("user-1", "budget-1", 6);
@@ -559,7 +592,7 @@ describe("BudgetReportsService", () => {
         budgetedAmount: 5000,
         actualAmount: 5000,
         budgetCategory: incomeCategory,
-        category: { ...mockCategory, id: "cat-income", isIncome: true },
+        category: { ...mockCategory, id: "cat-income", categoryType: "income" },
       };
 
       const periods: Partial<BudgetPeriod>[] = [
@@ -668,6 +701,10 @@ describe("BudgetReportsService", () => {
             remaining: 300,
             percentUsed: 40,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -678,6 +715,10 @@ describe("BudgetReportsService", () => {
             remaining: 200,
             percentUsed: 33.33,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -710,6 +751,10 @@ describe("BudgetReportsService", () => {
             remaining: -200,
             percentUsed: 140,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -720,6 +765,10 @@ describe("BudgetReportsService", () => {
             remaining: -100,
             percentUsed: 133.33,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -750,6 +799,10 @@ describe("BudgetReportsService", () => {
             remaining: -150,
             percentUsed: 130,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -814,6 +867,10 @@ describe("BudgetReportsService", () => {
             remaining: 450,
             percentUsed: 10,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -845,6 +902,10 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 0,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -875,6 +936,10 @@ describe("BudgetReportsService", () => {
             remaining: -2500,
             percentUsed: 600,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -885,6 +950,10 @@ describe("BudgetReportsService", () => {
             remaining: -1700,
             percentUsed: 666.67,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1078,7 +1147,7 @@ describe("BudgetReportsService", () => {
 
       for (const group of result) {
         expect(group.remaining).toBe(
-          Math.round((group.totalBudgeted - group.totalSpent) * 100) / 100,
+          Math.round((group.totalBudgeted - group.totalSpent!) * 100) / 100,
         );
       }
     });
@@ -1087,8 +1156,8 @@ describe("BudgetReportsService", () => {
       const result = await service.getFlexGroupStatus("user-1", "budget-1");
 
       for (let i = 1; i < result.length; i++) {
-        expect(result[i - 1].percentUsed).toBeGreaterThanOrEqual(
-          result[i].percentUsed,
+        expect(result[i - 1].percentUsed!).toBeGreaterThanOrEqual(
+          result[i].percentUsed!,
         );
       }
     });
@@ -1117,6 +1186,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -1127,6 +1200,10 @@ describe("BudgetReportsService", () => {
             remaining: 150,
             percentUsed: 50,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1167,6 +1244,10 @@ describe("BudgetReportsService", () => {
             remaining: 0,
             percentUsed: 0,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -1962,6 +2043,10 @@ describe("BudgetReportsService", () => {
             remaining: 300,
             percentUsed: 40,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -2016,6 +2101,10 @@ describe("BudgetReportsService", () => {
             remaining: 50,
             percentUsed: 90,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -2270,6 +2359,10 @@ describe("BudgetReportsService", () => {
           remaining: -150,
           percentUsed: 130,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
         {
           budgetCategoryId: "bc-2",
@@ -2280,6 +2373,10 @@ describe("BudgetReportsService", () => {
           remaining: 200,
           percentUsed: 86.67,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
         {
           budgetCategoryId: "bc-3",
@@ -2290,6 +2387,10 @@ describe("BudgetReportsService", () => {
           remaining: 900,
           percentUsed: 10,
           isIncome: false,
+          valuationComplete: true,
+          missingRatePairs: [],
+          budgetedComplete: true,
+          budgetedMissingRatePairs: [],
         },
       ],
     };
@@ -2331,6 +2432,36 @@ describe("BudgetReportsService", () => {
       ).healthReports.getHealthScore = jest.fn().mockResolvedValue(healthScore);
     });
 
+    it("reads an explicitly requested closed current month and preserves the unknown funding split in an older snapshot", async () => {
+      const month = new Date().toISOString().slice(0, 7);
+      closedMonths.findClosedMonth.mockResolvedValueOnce({
+        periodStart: month + "-01",
+        periodEnd: month + "-28",
+        actualIncome: "65",
+        actualExpenses: "-5",
+        totalBudgeted: "0",
+        transferFunding: null,
+        categoryIncome: null,
+        periodCategories: [],
+        periodBuckets: [],
+      });
+      const result = await service.getLlmBudgetStatus("user-1", month);
+      expect(result).toMatchObject({
+        totalIncome: null,
+        totalSpent: null,
+        remaining: null,
+        percentUsed: null,
+        recordedAtClose: {
+          funding: 65,
+          spent: -5,
+          categoryIncome: null,
+          transferFunding: null,
+        },
+      });
+      expect(budgetsService.getSummary).not.toHaveBeenCalled();
+      expect(budgetsService.getVelocity).not.toHaveBeenCalled();
+    });
+
     it("returns a full status payload for the first active budget when no name given", async () => {
       const result = await service.getLlmBudgetStatus("user-1");
 
@@ -2343,6 +2474,134 @@ describe("BudgetReportsService", () => {
       expect(result.nearLimitCategories[0].category).toBe("Rent");
       expect(result.velocity?.safeDailySpend).toBe(75);
       expect(result.healthScore?.score).toBe(82);
+    });
+
+    it("carries the withheld totals, known subtotal and missing pair through (audit #2365 p)", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        totalSpent: null,
+        knownTotalSpent: 20,
+        remaining: null,
+        percentUsed: null,
+        valuationComplete: false,
+        missingRatePairs: ["QQQ->USD"],
+        budgetedComplete: true,
+        budgetedMissingRatePairs: [],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result).toMatchObject({
+        totalSpent: null,
+        knownTotalSpent: 20,
+        remaining: null,
+        percentUsed: null,
+        valuationComplete: false,
+        missingRatePairs: ["QQQ->USD"],
+        budgetedComplete: true,
+        budgetedMissingRatePairs: [],
+      });
+    });
+
+    it("keeps an incomplete line out of the over-budget and near-limit lists and lists it apart", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            budgetCategoryId: "bc-1",
+            categoryId: "cat-1",
+            categoryName: "Groceries",
+            budgeted: 1000,
+            spent: 20,
+            remaining: 980,
+            percentUsed: 2,
+            isIncome: false,
+            valuationComplete: false,
+            missingRatePairs: ["QQQ->USD"],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+          {
+            budgetCategoryId: "bc-2",
+            categoryId: "cat-2",
+            categoryName: "Dining",
+            budgeted: 100,
+            spent: 150,
+            remaining: -50,
+            percentUsed: 150,
+            isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result.overBudgetCategories.map((c) => c.category)).toEqual([
+        "Dining",
+      ]);
+      expect(result.nearLimitCategories).toEqual([]);
+      expect(result.incompleteCategories).toEqual([
+        {
+          category: "Groceries",
+          budgeted: 1000,
+          knownSpent: 20,
+          missingRatePairs: ["QQQ->USD"],
+        },
+      ]);
+    });
+
+    it("names Actual Income and Transfer Funding beside Total Budget Funding", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        totalIncome: 6650,
+        categoryIncome: 5000,
+        transferFunding: 1650,
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+
+      if ("error" in result) throw new Error("unexpected error payload");
+      expect(result).toMatchObject({
+        totalIncome: 6650,
+        categoryIncome: 5000,
+        transferFunding: 1650,
+      });
+    });
+
+    it("reports a shortfall on a category with no positive spending base", async () => {
+      budgetsService.getSummary.mockResolvedValue({
+        ...summary,
+        categoryBreakdown: [
+          {
+            ...summary.categoryBreakdown[0],
+            budgeted: -100,
+            spent: 120,
+            remaining: -220,
+            percentUsed: 0,
+          },
+          {
+            ...summary.categoryBreakdown[1],
+            budgeted: -100,
+            spent: -300,
+            remaining: 200,
+            percentUsed: 0,
+          },
+        ],
+      });
+
+      const result = await service.getLlmBudgetStatus("user-1");
+      if ("error" in result) throw new Error("unexpected error payload");
+
+      expect(result.overBudgetCategories.map((row) => row.category)).toEqual([
+        "Groceries",
+      ]);
+      expect(result.nearLimitCategories).toEqual([]);
     });
 
     it("returns error when no active budgets exist", async () => {

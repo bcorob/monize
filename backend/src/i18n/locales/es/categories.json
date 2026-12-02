@@ -367,6 +367,16 @@
         "tips": "Propinas",
         "vacationPay": "Pago de vacaciones"
       }
+    },
+    "transfers": {
+      "name": "Transferencias",
+      "sub": {
+        "betweenOwnAccounts": "Entre cuentas propias",
+        "cashWithdrawals": "Retiradas de efectivo",
+        "creditCardPayments": "Pagos de tarjeta de crédito",
+        "investmentContributions": "Aportaciones de inversión",
+        "savingsContributions": "Aportaciones de ahorro"
+      }
     }
   }
 }

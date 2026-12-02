@@ -1,4 +1,5 @@
 import { DataSource } from "typeorm";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { BudgetTrendReportsService } from "./budget-trend-reports.service";
@@ -62,8 +63,18 @@ function spending(
     transferIncomeMap: new Map(),
     incompleteTransferIncomeAccountIds: new Set(),
     outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
     outsideTransferIncomeComplete: true,
     missingRatePairs: incomplete.length > 0 ? ["JPY->USD"] : [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
 
@@ -97,7 +108,7 @@ describe("BudgetTrendReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -113,7 +124,7 @@ describe("BudgetTrendReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -129,7 +140,7 @@ describe("BudgetTrendReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -145,7 +156,7 @@ describe("BudgetTrendReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -232,7 +243,7 @@ describe("BudgetTrendReportsService", () => {
       ...mockCategory,
       id: "cat-income",
       name: "Salary",
-      isIncome: true,
+      categoryType: "income",
     },
     categoryGroup: null,
     transferAccountId: null,
@@ -373,11 +384,20 @@ describe("BudgetTrendReportsService", () => {
         },
       ];
 
-      periodsRepository.find.mockResolvedValueOnce(closedPeriods);
+      // The read is newest first, so `take` keeps the latest periods.
+      periodsRepository.find.mockResolvedValueOnce(
+        [...closedPeriods].reverse(),
+      );
       periodsRepository.findOne.mockResolvedValueOnce(null);
 
       const result = await service.getTrend("user-1", "budget-1", 6);
 
+      expect(periodsRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          order: { periodStart: "DESC" },
+          take: 6,
+        }),
+      );
       expect(result).toHaveLength(2);
       expect(result[0].monthKey).toBe("2025-12");
       expect(result[0].budgeted).toBe(800);
@@ -386,6 +406,32 @@ describe("BudgetTrendReportsService", () => {
       expect(result[1].monthKey).toBe("2026-01");
       expect(result[1].actual).toBe(820);
       expect(result[1].variance).toBe(20);
+    });
+
+    it("reads each figure once at the budget currency's places (issue #2410)", async () => {
+      // 50.005 spent against 100.0049 planned is -49.9999, which reads -50.00;
+      // the difference of the two readings, 50.01 - 100.00, would read -49.99.
+      periodsRepository.find.mockResolvedValueOnce([
+        {
+          id: "p-1",
+          budgetId: "budget-1",
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          totalBudgeted: "100.0049",
+          actualExpenses: "50.005",
+          actualIncome: 0,
+          status: PeriodStatus.CLOSED,
+        },
+      ]);
+      periodsRepository.findOne.mockResolvedValueOnce(null);
+
+      const [point] = await service.getTrend("user-1", "budget-1", 6);
+
+      expect(point).toMatchObject({
+        budgeted: 100,
+        actual: 50.01,
+        variance: -50,
+      });
     });
 
     it("should include current open period with computed actuals", async () => {
@@ -793,6 +839,52 @@ describe("BudgetTrendReportsService", () => {
       expect(result[0].data[0].actual).toBe(420);
     });
 
+    it("reads the newest periods and returns them oldest first", async () => {
+      const periodCat = (periodId: string, actual: number) =>
+        ({
+          id: `bpc-${periodId}`,
+          budgetPeriodId: periodId,
+          budgetCategoryId: "bc-1",
+          categoryId: "cat-1",
+          budgetedAmount: 500,
+          actualAmount: actual,
+          effectiveBudget: 500,
+          rolloverIn: 0,
+          rolloverOut: 0,
+          budgetCategory: mockBudgetCategory,
+          category: mockCategory,
+        }) as unknown as BudgetPeriodCategory;
+      // What the DESC read returns: the open February first.
+      periodsRepository.find.mockResolvedValueOnce([
+        {
+          id: "p-2",
+          budgetId: "budget-1",
+          periodStart: "2026-02-01",
+          periodEnd: "2026-02-28",
+          status: PeriodStatus.OPEN,
+          periodCategories: [periodCat("p-2", 100)],
+        },
+        {
+          id: "p-1",
+          budgetId: "budget-1",
+          periodStart: "2026-01-01",
+          periodEnd: "2026-01-31",
+          status: PeriodStatus.CLOSED,
+          periodCategories: [periodCat("p-1", 420)],
+        },
+      ]);
+
+      const result = await service.getCategoryTrend("user-1", "budget-1", 2);
+
+      expect(periodsRepository.find).toHaveBeenCalledWith(
+        expect.objectContaining({ order: { periodStart: "DESC" }, take: 2 }),
+      );
+      expect(result[0].data.map((d) => d.monthKey)).toEqual([
+        "2026-01",
+        "2026-02",
+      ]);
+    });
+
     it("should show parent:child category name when category has parent", async () => {
       const mockPeriodCat: Partial<BudgetPeriodCategory> = {
         id: "bpc-child",
@@ -981,17 +1073,15 @@ describe("BudgetTrendReportsService", () => {
       expect(result).toEqual([]);
     });
 
-    it("shows a net-refund month as nothing spent, not its magnitude", async () => {
+    it("reports a net-refund month as negative spending", async () => {
       periodsRepository.find.mockResolvedValueOnce([]);
-      // cat-1 refunded 120 more than it spent: the budget page's 0, where the
-      // old ABS(SUM) read 120 of spending.
       mockCurrentMonth(spending({ "cat-1": 120, "cat-2": -40 }));
 
       const result = await service.getCategoryTrend("user-1", "budget-1", 1);
 
       const current = (id: string) =>
         result.find((s) => s.categoryId === id)!.data[0];
-      expect(current("cat-1").actual).toBe(0);
+      expect(current("cat-1").actual).toBe(-120);
       expect(current("cat-2").actual).toBe(40);
     });
 
@@ -1096,6 +1186,141 @@ describe("BudgetTrendReportsService", () => {
           expect(point.actual).toBe(0);
         }
       }
+    });
+  });
+  describe("a startMonth/endMonth window", () => {
+    it("answers a 60-month window from the transactions, one point per month", async () => {
+      const result = await service.getTrend("user-1", "budget-1", 6, {
+        startMonth: "2021-12",
+        endMonth: "2026-11",
+      });
+
+      expect(result).toHaveLength(60);
+      expect(result[0].monthKey).toBe("2021-12");
+      expect(result[59].monthKey).toBe("2026-11");
+      expect(mockedBuckets).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "user-1",
+        expect.anything(),
+        "2021-12-01",
+        "2026-11-30",
+        expect.any(Function),
+      );
+    });
+
+    it("reads the closed periods in the window and leaves out an open one after it", async () => {
+      periodsRepository.find.mockResolvedValueOnce([
+        {
+          id: "p-sep",
+          budgetId: "budget-1",
+          periodStart: "2025-09-01",
+          periodEnd: "2025-09-30",
+          totalBudgeted: 800,
+          actualExpenses: 700,
+          status: PeriodStatus.CLOSED,
+        },
+        {
+          id: "p-oct",
+          budgetId: "budget-1",
+          periodStart: "2025-10-01",
+          periodEnd: "2025-10-31",
+          totalBudgeted: 800,
+          actualExpenses: 900,
+          status: PeriodStatus.CLOSED,
+        },
+      ]);
+      // The open period is this month's, after the stepped-back window.
+      periodsRepository.findOne.mockResolvedValueOnce({
+        id: "p-open",
+        budgetId: "budget-1",
+        periodStart: "2026-11-01",
+        periodEnd: "2026-11-30",
+        totalBudgeted: 800,
+        status: PeriodStatus.OPEN,
+      });
+
+      const result = await service.getTrend("user-1", "budget-1", 6, {
+        startMonth: "2025-09",
+        endMonth: "2025-11",
+      });
+
+      const [options] = periodsRepository.find.mock.calls[0];
+      expect(options.take).toBeUndefined();
+      expect(options.where.periodStart).toEqual(
+        expect.objectContaining({
+          _type: "between",
+          _value: ["2025-09-01", "2025-11-30"],
+        }),
+      );
+      expect(result.map((p) => p.monthKey)).toEqual(["2025-09", "2025-10"]);
+      expect(mockedPeriodSpending).not.toHaveBeenCalled();
+    });
+
+    it("keeps to the closed periods when the window misses them", async () => {
+      // None in the window, but the budget has one: no invented live months.
+      periodsRepository.find.mockResolvedValueOnce([]);
+      periodsRepository.findOne
+        .mockResolvedValueOnce({ id: "p-any", status: PeriodStatus.CLOSED })
+        .mockResolvedValueOnce(null);
+
+      const result = await service.getTrend("user-1", "budget-1", 6, {
+        startMonth: "2020-01",
+        endMonth: "2020-03",
+      });
+
+      expect(result).toEqual([]);
+      expect(mockedBuckets).not.toHaveBeenCalled();
+    });
+
+    it("returns a window's category figures, rounded once per month", async () => {
+      mockedBuckets.mockImplementation(
+        monthBuckets((key) =>
+          key === "2026-02" ? spending({ "cat-1": -250.123 }) : spending({}),
+        ),
+      );
+
+      const result = await service.getCategoryTrend(
+        "user-1",
+        "budget-1",
+        6,
+        undefined,
+        { startMonth: "2026-01", endMonth: "2026-03" },
+      );
+
+      const groceries = result.find((s) => s.categoryId === "cat-1")!;
+      expect(groceries.data.map((d) => d.monthKey)).toEqual([
+        "2026-01",
+        "2026-02",
+        "2026-03",
+      ]);
+      expect(groceries.data[1]).toEqual({
+        monthKey: "2026-02",
+        budgeted: 500,
+        actual: 250.12,
+        variance: -249.88,
+        percentUsed: 50.02,
+        valuationComplete: true,
+        missingRatePairs: [],
+      });
+    });
+
+    it("hands the health score the unrounded figures and the line they belong to", async () => {
+      mockedBuckets.mockImplementation(
+        monthBuckets(() => spending({ "cat-1": -250.123 })),
+      );
+
+      const figures = await service.getCategoryTrendFigures(
+        "user-1",
+        mockBudget,
+        6,
+        undefined,
+        { startMonth: "2026-01", endMonth: "2026-02" },
+      );
+
+      const groceries = figures.find((s) => s.categoryId === "cat-1")!;
+      expect(groceries.budgetCategoryId).toBe("bc-1");
+      expect(groceries.data.map((d) => d.actual)).toEqual([250.123, 250.123]);
     });
   });
 });

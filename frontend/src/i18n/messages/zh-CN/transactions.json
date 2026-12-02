@@ -49,7 +49,9 @@
     "editAria": "编辑分类",
     "collapseAria": "隐藏分类信息",
     "show": "显示分类信息",
-    "amountUnavailable": "无汇率"
+    "amountUnavailable": "无汇率",
+    "transfer": "转账",
+    "totalTransferred": "转账总额"
   },
   "accountWidget": {
     "currentBalance": "当前余额",
@@ -125,7 +127,9 @@
       "attachments": "附件",
       "status": "状态",
       "statusHelp": "未对账、已结算或已对账是与银行对账单匹配的几个阶段。作废会取消一笔交易，但保留其记录；它不再影响账户余额。",
-      "actions": "操作"
+      "actions": "操作",
+      "payment": "付款",
+      "deposit": "存款"
     },
     "sort": {
       "balanceHiddenHint": "按日期排序即可查看余额",
@@ -150,7 +154,11 @@
       "transferTitle": "删除转账",
       "transactionTitle": "删除交易",
       "transferMessage": "确定要删除此转账吗？两笔关联交易均将被删除。",
+      "splitLegTitle": "从拆分中移除转账",
+      "splitLegMessage": "此转账是 {date} 拆分交易{hasPayee, select, true {（{payee}）} other {}}的一行。删除只会移除这一行，并重新计算拆分合计。拆分及其其他行会保留。",
       "transactionMessage": "确定要删除此交易吗？此操作无法撤销。",
+      "investmentTitle": "删除投资交易",
+      "investmentMessage": "这是一笔投资交易的现金部分。删除它也会删除该投资交易及其对您持仓的影响。此操作无法撤销。",
       "success": "交易已删除",
       "transferSuccess": "转账已删除",
       "error": "删除交易失败",
@@ -191,7 +199,26 @@
       "editButton": "编辑",
       "deleteButton": "删除"
     },
-    "itemNamePlural": "笔交易"
+    "itemNamePlural": "笔交易",
+    "folio": {
+      "entriesShown": "{count, plural, other {显示 # 条记录}}",
+      "legendCleared": "已结算",
+      "legendReconciled": "已对账",
+      "legendRule": "每个余额下方的线条表示该余额与本页最高余额的比较。",
+      "markCleared": "结",
+      "markReconciled": "对"
+    },
+    "pebble": {
+      "inspectorLabel": "所选交易",
+      "balanceAfter": "交易后余额",
+      "splits": "拆分明细",
+      "yesterday": "昨天"
+    },
+    "dayHeading": {
+      "closingBalance": "日终余额",
+      "continuedPrevious": "接上一页",
+      "continuedNext": "接下一页"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "复制",
     "scheduleRecurring": "设为定期计划",
     "delete": "删除"
+  },
+  "provisional": {
+    "label": "估算金额",
+    "tooltip": "Monize 在导入此转账另一账户一侧时，按历史汇率估算了此金额。在导入此账户自己的文件或您确认金额之前，它仍是估算值。",
+    "confirmAction": "确认金额",
+    "confirmActionTitle": "将此金额保留为实际收到或支付的金额",
+    "confirmed": "金额已确认",
+    "confirmFailed": "无法确认金额"
   },
   "filter": {
     "favourites": "收藏：",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "以下操作适用于整笔交易，包括隐藏的明细：{fields}。",
+      "category": "仅更改符合条件的明细的类别。",
+      "match": "报表中显示",
+      "hidden": "报表中隐藏",
+      "exclude": "从选择中排除此交易"
+    },
     "banner": {
       "selected": "{count, plural, one {已选 # 笔交易} other {已选 # 笔交易}}",
       "selectAllMatching": "选择全部 {count} 笔匹配交易",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "此转账的另一方位于不再与您共享的账户中。其金额、日期和账户已锁定，但您仍可以编辑此交易自身的详细信息。",
-    "transferCategoryNote": "可选。该转账仍不计为收入或支出，但此类别可让它显示在每月类别细分中（例如每月投资缴款）。",
+    "transferCategoryNote": "可选。转账仍不计为收入或支出。选择转账类别后，它会显示在月度类别明细中该类别之下（例如每月投资缴款）；收入或支出类别仍按原方式计算。",
     "amountReceivedNote": "货币兑换后收到的金额",
     "splitTransaction": "拆分交易",
     "splitDisabledDuringTour": "引导式导览期间不可用",
@@ -482,9 +524,32 @@
       "expires": "{date} 到期",
       "loading": "正在加载保修",
       "loadError": "无法加载此交易的保修。",
-      "empty": "还没有保修"
+      "empty": "还没有保修",
+      "linkExisting": "关联已有保修",
+      "link": {
+        "title": "关联保修",
+        "help": "选择一份已有的保修，将其关联到此交易。一份保修只能关联一笔购买，因此已关联到其他交易的保修会移到这里。",
+        "searchPlaceholder": "搜索保修",
+        "loadFailed": "无法加载保修。",
+        "retry": "重试",
+        "empty": "没有其他可关联的保修。请改为添加一份。",
+        "emptySearch": "没有与搜索匹配的保修。",
+        "bought": "购于 {date}",
+        "boughtFrom": "{date} 购于 {vendor}",
+        "linkedElsewhere": "已关联到另一笔购买；关联后会移到这里。",
+        "linkRow": "关联 {name}",
+        "linkButton": "关联",
+        "hasMore": "仅显示前 {count} 条。请搜索以找到所需保修。",
+        "failed": "无法关联保修。",
+        "linked": "已关联保修",
+        "moveTitle": "移动保修",
+        "moveMessage": "“{name}”已关联到另一笔购买。要改为关联到此交易吗？另一笔购买将不再列出它。",
+        "moveConfirm": "移到这里"
+      }
     },
-    "conversionLockedNote": "此转账属于拆分交易或其他所有者的账户，因此在此只能保留为转账。请从拆分中更改，或删除后新建所需的条目。"
+    "conversionLockedNote": "此转账属于拆分交易或其他所有者的账户，因此在此只能保留为转账。请从拆分中更改，或删除后新建所需的条目。",
+    "modeGroupLabel": "交易类型",
+    "entryHint": "按 Tab 在字段间切换，按 Esc 关闭。"
   },
   "splitEditor": {
     "header": "拆分详情",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "以 {code} 显示和编辑拆分金额"
     },
     "splitLabel": "拆分项 {number}",
+    "accountForSplit": "拆分 {number} 的账户",
+    "transferCategoryForSplit": "拆分 {number} 的类别",
+    "transferCategoryPlaceholder": "类别（可选）",
     "columns": {
       "type": "类型",
       "categoryAccount": "分类/账户",
@@ -570,7 +638,9 @@
       "message": "所选账户的余额均为零，因此没有可显示的余额图表。"
     },
     "monthlyTotals": {
-      "title": "月度合计",
+      "titleMonthly": "月度合计",
+      "titleQuarterly": "季度合计",
+      "titleYearly": "年度合计",
       "noData": "无交易数据",
       "monthlyAvg": "月均",
       "quarterlyAvg": "季均",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "转账",
         "split": "拆分交易",
-        "uncategorized": "未分类"
+        "uncategorized": "未分类",
+        "provisional": "估算金额"
       },
       "has": {
         "attachment": "有附件",
@@ -696,5 +767,145 @@
         "tag": "有标签"
       }
     }
+  },
+  "quickAdd": {
+    "button": "快速添加",
+    "title": "快速添加",
+    "description": "输入你花费、收到或转移的内容，例如 84.37 Loblaws 杂货。选择识别结果的任意部分即可修改。",
+    "inputLabel": "输入",
+    "placeholder": "例如 84.37 Loblaws 杂货",
+    "readAs": "识别为",
+    "memoLabel": "描述：",
+    "reading": "正在识别输入...",
+    "readFailed": "识别输入失败",
+    "tooLong": "这一行太长，无法识别。请缩短后继续。",
+    "tryAgain": "重试",
+    "pinRefused": {
+      "title": "你选择的某项已不可用",
+      "description": "在标签上选择的账户、收款人或分类此后已被关闭或删除。清除更改以重新识别输入。",
+      "clearChanges": "清除更改"
+    },
+    "fullForm": "完整表单",
+    "save": "保存",
+    "saveAndNew": "保存并新建",
+    "saveAndNewDescription": "保存后清空输入行，准备下一条。",
+    "cannotSave": "此条目无法按现状保存。请使用“完整表单”完成。",
+    "kinds": {
+      "payment": "付款",
+      "deposit": "存款",
+      "transfer": "转账"
+    },
+    "fields": {
+      "kind": "类型"
+    },
+    "chipName": {
+      "typed": "{field}：{value}",
+      "guessed": "{field}：{value}，推测",
+      "assumed": "{field}：{value}，未输入",
+      "missing": "{field}：缺失",
+      "matches": "{field}：{value}，{count, plural, other {# 个匹配}}",
+      "new": "{field}：{value}，新收款人"
+    },
+    "need": {
+      "missing": "缺失",
+      "matches": "{count, plural, other {# 个匹配}}",
+      "new": "新建"
+    },
+    "cleared": {
+      "payee": "无收款人",
+      "category": "无分类"
+    },
+    "editor": {
+      "alternatives": "其他匹配",
+      "done": "完成",
+      "categoryPlaceholder": "选择分类..."
+    },
+    "balance": {
+      "after": "{account}：当前 {current}，保存后 {after}",
+      "movesOn": "{account}：当前 {current}。余额将于 {date} 变动。",
+      "current": "{account}：当前 {current}",
+      "nowLabel": "当前",
+      "afterLabel": "保存后",
+      "movesOnNote": "{date} 变动"
+    },
+    "blockers": {
+      "missingAmount": "请输入金额。",
+      "zeroAmount": "金额不能为零。",
+      "amountPrecision": "金额的小数位数超过了账户币种可输入的位数。",
+      "missingAccount": "请选择账户。",
+      "ambiguousAccount": "有多个账户匹配。请选择一个。",
+      "missingToAccount": "请选择收款账户。",
+      "sameAccount": "转账需要两个不同的账户。",
+      "amountTooLarge": "金额超出了单笔交易可容纳的范围。",
+      "foreignCurrency": "金额的币种与账户不同。请使用“完整表单”输入。",
+      "crossCurrencyTransfer": "两个账户的币种不同。请使用“完整表单”办理此笔转账。",
+      "unknown": "此条目无法在此保存。请使用“完整表单”完成。"
+    },
+    "assumedNote": "虚线字段不是您输入的，而是自动填写的，请检查。",
+    "hints": {
+      "enter": "Enter 保存",
+      "shiftEnter": "Shift Enter 保存并继续新增",
+      "tab": "Tab 在字段间切换",
+      "esc": "Esc 关闭"
+    }
+  },
+  "deleted": {
+    "title": "已删除的交易",
+    "subtitle": "你删除的交易记录。此页面只读。",
+    "columns": {
+      "date": "日期",
+      "account": "账户",
+      "payee": "收款方",
+      "category": "类别",
+      "amount": "金额",
+      "deletedAt": "删除时间",
+      "deletedBy": "删除者",
+      "via": "途径",
+      "status": "状态"
+    },
+    "filters": {
+      "searchPlaceholder": "按收款方、类别或说明搜索...",
+      "account": "账户",
+      "allAccounts": "所有账户",
+      "from": "删除起始日",
+      "to": "删除截止日",
+      "showReplaced": "显示被编辑替换的行"
+    },
+    "by": {
+      "self": "我",
+      "delegate": "代理人",
+      "other": "其他用户"
+    },
+    "via": {
+      "app": "应用",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AI 助手",
+      "import": "导入",
+      "bank_sync": "银行同步",
+      "system": "系统"
+    },
+    "unknown": "未知",
+    "accountDeleted": "已删除的账户",
+    "restoredAt": "已于 {date} 恢复",
+    "replaced": "已被编辑替换",
+    "deletedCaption": "{date} 由 {by} 通过 {via} 删除",
+    "forbiddenTitle": "不可用",
+    "forbiddenBody": "只有账户所有者可以查看已删除的交易。请切换回你自己的数据来查看。",
+    "loadFailedTitle": "无法加载已删除的交易",
+    "loadFailedBody": "请检查网络连接后重试。",
+    "tryAgain": "重试",
+    "loading": "正在加载已删除的交易...",
+    "emptyTitle": "没有已删除的交易",
+    "emptyBody": "你删除的交易会显示在这里。",
+    "itemName": "笔已删除的交易",
+    "count": "{count, plural, other {# 笔已删除的交易}}",
+    "filteredEmptyTitle": "没有符合这些筛选条件的已删除交易",
+    "filteredEmptyBody": "更改或清除筛选条件以查看更多。",
+    "dateRangeHint": "“删除起始日”不能晚于“删除截止日”。",
+    "accountsFailed": "无法加载账户。",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "查看已删除的交易"
   }
 }

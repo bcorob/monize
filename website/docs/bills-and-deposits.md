@@ -44,6 +44,7 @@ The summary at the top counts your **Active Bills** and **Active Deposits**, the
 | **Active** | No | Turn off to pause the schedule without deleting it |
 | **Auto-post on due date** | No | Whether to create the transaction automatically on the due date (see [Auto-Posting](#auto-posting)) |
 | **Tags** | No | One or more [tags](tags.md) applied when the transaction is posted |
+| **Payment Website** | No | The website where you pay the bill, beside **Tags**. Type a full address or just the domain (`billpay.example.com`); Monize adds `https://` when you leave it out. The **Post Transaction** dialog links to it |
 
 ### Estimated Amounts
 
@@ -53,10 +54,11 @@ For a bill whose amount changes from month to month, such as heating or electric
 - When two years of payments show the same pattern by month, both years, each month is shaped by that pattern: a bill that costs more in winter is forecast to cost more in winter. A bill that costs the same every month, or one whose price simply changed, is not treated as seasonal.
 - When every month went up (or down) by about the same share from one year to the next, the estimate carries that trend forward.
 - A payment in another currency is converted at the current exchange rate. Refunds from the biller are left out.
+- A bill entered in the currency the biller charges (the currency button beside the **Amount**) is estimated in that currency: a payment you recorded in it counts at the amount you were charged, and the form shows what the estimate comes to in the account's currency at the current exchange rate. When you post an occurrence, its estimate is converted at the rate for the posting date.
 
 ![A schedule with Estimate on](images/scheduled-transaction-estimate.png)
 
-The estimate follows new payments as you record them. Under the **Amount**, the form says which payments set the estimate (those of the last 12 months, or your three most recent) and when the latest was, or what is missing when there is not enough to estimate from: no payments yet, or no exchange rate for a payment's currency. An estimated schedule needs a **Payee** and a **Category**, is available for a single-category transaction in the account's own currency (not a split, investment, or foreign-currency amount) or for a transfer (see [Estimated Transfers](#estimated-transfers)), and is never posted automatically, so **Auto-post on due date** is turned off.
+The estimate follows new payments as you record them. Under the **Amount**, the form says which payments set the estimate (those of the last 12 months, or your three most recent) and when the latest was, or what is missing when there is not enough to estimate from: no payments yet, or no exchange rate for a payment's currency or for the bill's currency into the account's. An estimated schedule needs a **Payee** and a **Category**, is available for a single-category transaction in any currency (not a split or an investment) or for a transfer (see [Estimated Transfers](#estimated-transfers)), and is not posted automatically, so **Auto-post on due date** is turned off. Once you enter an occurrence's own amount in **Edit Occurrence**, you can turn on auto-posting for that one occurrence (see [Modifying an Occurrence](#modifying-an-occurrence)).
 
 You still decide every occurrence: the bills list labels the amount **Estimated**, **Edit Occurrence** shows each upcoming occurrence's estimate and lets you change any of them, and the **Post Transaction** dialog opens on the estimate for you to correct before posting. An occurrence you change keeps your amount; one you leave alone keeps following the estimate.
 
@@ -142,10 +144,12 @@ Below the forecast, the list shows all scheduled transactions with:
 | **Category** | The category, the transfer's destination, or a **Split** badge |
 | **Amount** | The amount of the next occurrence |
 | **Schedule** | The next due date with an **Overdue**, **Due Today**, or **Due Soon** (within a week) badge, the frequency, and how many occurrences are left |
-| **Auto-Post** | **On** when the schedule posts itself |
+| **Auto-Post** | **On** when the schedule posts itself. **Next on** marks a bill you post by hand whose next occurrence is set to post itself, and **Next off** an auto-posting bill whose next occurrence is left for you to post; the help icon beside either says which date it is |
 | **Actions** | **Post Transaction**, **Skip Occurrence**, **Edit Occurrence**, **Edit Schedule**, and **Delete** |
 
 ![The list of scheduled transactions](images/bills-list.png)
+
+**Delete** removes the schedule's own split lines, changed occurrences and payroll deduction rules with it. If a loan account uses the schedule as its payment schedule, deleting it unlinks it from the loan.
 
 A **modified** badge counts the upcoming occurrences you have changed (see [Overriding Individual Occurrences](#overriding-individual-occurrences)), and paused schedules are marked inactive.
 
@@ -167,7 +171,7 @@ The **Table** and **Calendar** buttons switch between the list and a month calen
 
 ## Posting a Transaction
 
-To record an occurrence yourself, click **Post Transaction** on its row. The **Post Transaction** dialog lets you change the **Transaction Date**, the **Amount**, the **Category**, the **Description**, and the **Reference Number** for this posting only, or split it with **Split this transaction**. It shows what the posting does to the account's balance, and warns you when posting on that date would take an account below zero or over its credit limit.
+To record an occurrence yourself, click **Post Transaction** on its row. The **Post Transaction** dialog lets you change the **Transaction Date**, the **Amount**, the **Category**, the **Description**, and the **Reference Number** for this posting only, or split it with **Split this transaction**. It shows what the posting does to the account's balance, and warns you when posting on that date would take an account below zero or over its credit limit. When the schedule has a **Payment Website**, the dialog shows it as a link (**Payment website**) that opens the site in a new tab, so you can pay the bill before you post it.
 
 ![The Post Transaction dialog](images/bills-post-transaction.png)
 
@@ -183,7 +187,7 @@ When **Auto-post on due date** is turned on for a scheduled transaction, Monize 
 
 ### How It Works
 
-1. Every hour, Monize checks for active, auto-posting scheduled transactions that are due today or overdue in your timezone
+1. Every hour, Monize checks for active scheduled transactions whose next occurrence is due today or overdue in your timezone and set to post automatically, by the schedule or by that occurrence's own **Auto-post on due date** in **Edit Occurrence**
 2. Each due occurrence is created in the designated account, with any changes you made to that occurrence
 3. The next due date is calculated based on the frequency
 4. When the end date or the number of occurrences is reached, the schedule ends
@@ -197,7 +201,7 @@ A posting that fails (for example, for want of an exchange rate) raises a notifi
 
 ### When NOT to Use Auto-Posting
 
-- **Variable-amount bills** (e.g., utilities, credit card payments) -- Use reminders instead and enter the actual amount manually, or turn on [Estimate](#estimated-amounts) so the forecast follows your history (an estimated bill is never auto-posted)
+- **Variable-amount bills** (e.g., utilities, credit card payments) -- Use reminders instead and enter the actual amount manually, or turn on [Estimate](#estimated-amounts) so the forecast follows your history (an estimated bill is auto-posted only for an occurrence whose amount you entered and set to auto-post)
 - **Bills your bank's import already brings in** -- the imported row and the auto-posted one would both be recorded
 
 ---
@@ -212,7 +216,8 @@ You can modify or skip individual occurrences of a scheduled transaction without
 2. In **Select Occurrence Date**, choose which upcoming occurrence to change (occurrences you already changed are marked **Modified**)
 3. In the **Edit Occurrence** dialog, change the **Occurrence Date**, **Amount**, **Category**, or **Description** for this occurrence only
 4. To split just this occurrence across multiple categories, turn on **Split this occurrence** and add category/amount rows (independent of whether the underlying schedule is split)
-5. Click **Save Override** (or **Update Override** for one you changed before)
+5. Turn **Auto-post on due date** on to have Monize post just this occurrence automatically on its date, or off to post it yourself when the schedule otherwise posts automatically. For an [estimated](#estimated-amounts) bill the switch stays off until you enter this occurrence's own amount. When the next occurrence's choice differs from the bill's, the list's **Auto-Post** column shows **Next on** or **Next off**, and the dashboard's upcoming bills and the Upcoming Bills report mark that occurrence **Manual** or not by its own choice
+6. Click **Save Override** (or **Update Override** for one you changed before)
 
 ![The Edit Occurrence dialog](images/bills-edit-occurrence.png)
 
@@ -241,6 +246,8 @@ The **Cash Flow Forecast** at the top of the page projects your account balances
 - **Hide chart** (the arrow at the top right) folds the forecast to a thin strip; click the strip to bring it back. This browser remembers the choice
 
 An occurrence that fell due and was neither posted nor skipped counts on the first day of the forecast. If an exchange rate is missing for one of the currencies involved, the forecast says so rather than showing a total that leaves it out. Likewise, if an estimated bill's amount cannot be worked out yet, the forecast names the bill and why, until you enter that occurrence's amount or record a payment.
+
+A split that has a transfer line (for example a mortgage payment with interest on a category line and the principal as a transfer to the loan) moves money into the receiving account too. The forecast of that account counts the line as money arriving, and the **Total of Accounts** line moves only by the category lines. The forecast cannot state some of these credits in advance, and then says so instead of drawing a line: a line into an account in another currency (the amount that lands is set when the payment posts, so adding an exchange rate does not help), and a loan payment after its next occurrence (how much of it is principal depends on the loan's balance then). The account's own balance forecast names the loan account when the principal of a payment is not stated.
 
 This helps you:
 - Anticipate when account balances will be low

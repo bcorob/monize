@@ -35,12 +35,6 @@
   "more": "その他",
   "loggedOut": "ログアウトしました",
   "logoutNotConfirmed": "このデバイスのみサインアウトしました — サーバーは確認していません。サインイン画面のお知らせをご覧ください。",
-  "search": {
-    "placeholder": "取引を検索...",
-    "label": "取引を検索",
-    "open": "検索を開く",
-    "submit": "検索"
-  },
   "backups": "バックアップ",
   "sharedExpenses": "共同支出",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "{name}のすべての取引",
     "searchTransactions": "「{query}」の取引を検索",
     "searchHelp": "ヘルプを検索",
-    "keyboardShortcuts": "キーボードショートカット"
-  }
+    "keyboardShortcuts": "キーボードショートカット",
+    "quickAdd": {
+      "amount": "クイック追加: {amount}",
+      "payee": "クイック追加: {amount} {payee}",
+      "category": "クイック追加: {amount} {category}",
+      "payeeCategory": "クイック追加: {amount} {payee}、{category}",
+      "transfer": "クイック追加: {amount} {from}から{to}へ"
+    },
+    "trigger": "検索または移動"
+  },
+  "quickAdd": "クイック追加",
+  "accountButton": "{name}、設定"
 }

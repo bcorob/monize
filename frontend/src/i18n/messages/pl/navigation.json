@@ -35,12 +35,6 @@
   "more": "Więcej",
   "loggedOut": "Wylogowano pomyślnie",
   "logoutNotConfirmed": "Wylogowano tylko na tym urządzeniu — serwer tego nie potwierdził. Zobacz komunikat na ekranie logowania.",
-  "search": {
-    "placeholder": "Szukaj transakcji...",
-    "label": "Szukaj transakcji",
-    "open": "Otwórz wyszukiwanie",
-    "submit": "Szukaj"
-  },
   "backups": "Kopie zapasowe",
   "sharedExpenses": "Rozliczenia",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "Wszystkie transakcje dla {name}",
     "searchTransactions": "Szukaj transakcji dla „{query}”",
     "searchHelp": "Szukaj w pomocy",
-    "keyboardShortcuts": "Skróty klawiaturowe"
-  }
+    "keyboardShortcuts": "Skróty klawiaturowe",
+    "quickAdd": {
+      "amount": "Szybkie dodawanie: {amount}",
+      "payee": "Szybkie dodawanie: {amount} {payee}",
+      "category": "Szybkie dodawanie: {amount} {category}",
+      "payeeCategory": "Szybkie dodawanie: {amount} {payee}, {category}",
+      "transfer": "Szybkie dodawanie: {amount} z {from} na {to}"
+    },
+    "trigger": "Szukaj lub przejdź do"
+  },
+  "quickAdd": "Szybkie dodawanie",
+  "accountButton": "{name}, ustawienia"
 }

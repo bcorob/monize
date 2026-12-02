@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "Nie udało się wyznaczyć kwoty jednego lub więcej harmonogramów",
     "summaryDueNow": "Do zapłaty teraz",
     "loadingText": "Wczytywanie zaplanowanych transakcji...",
-    "chartUnavailable": "Wykres chwilowo niedostępny"
+    "chartUnavailable": "Wykres chwilowo niedostępny",
+    "eyebrow": "Cykliczne"
   },
   "viewTabs": {
     "filterLabel": "Typ harmonogramu",
@@ -58,7 +59,9 @@
     "untitledTransaction": "Transakcja",
     "tooltipEstimated": "(szacowane)",
     "unavailableUnknownEstimates": "Tej prognozy nie można jeszcze pokazać: szacowana kwota jednego z rachunków jest nieznana, a prognozowane saldo opiera się na każdym wcześniejszym dniu. Wprowadź kwotę tego wystąpienia albo wyłącz Szacuj w rachunku.",
-    "unknownEstimateItem": "{name}: {reason}"
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanCredits": "Tej prognozy nie można jeszcze pokazać: po następnym wystąpieniu to, jaka część raty kredytu trafia na kredyt, zależy od salda kredytu, którego prognozowane saldo nie może tu obliczyć. Dotyczy: {names}.",
+    "unavailableCrossCurrencyCredits": "Tej prognozy nie można jeszcze pokazać: część płatności trafia na konto w innej walucie, a kwota, która tam wpływa, jest ustalana w chwili zaksięgowania płatności, więc nie można jej zaprognozować z wyprzedzeniem. Dotyczy: {names}."
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "Eksportuj",
     "exportTitle": "Eksportuj rachunki i wpłaty do CSV",
     "exported": "{count, plural, one {Wyeksportowano # harmonogram} few {Wyeksportowano # harmonogramy} many {Wyeksportowano # harmonogramów} other {Wyeksportowano # harmonogramu}}"
+  },
+  "outlook": {
+    "title": "Najbliższe czternaście dni",
+    "stripLabel": "Zaplanowane rachunki i wpłaty w ciągu najbliższych czternastu dni: wpływy nad linią, wydatki pod nią",
+    "today": "Dziś",
+    "nextUpOn": "Następne, {date}",
+    "daysLabel": "Najbliższe czternaście dni, jeden znacznik na dzień"
   }
 }

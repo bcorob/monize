@@ -71,13 +71,23 @@ import {
   CapitalGainEntry,
 } from "./portfolio-calculation.service";
 import { SecuritiesService } from "./securities.service";
+import {
+  assertSecuritiesActiveIn,
+  assertSecurityActive,
+} from "./inactive-security.util";
 import { SecurityPriceService } from "./security-price.service";
 import { NetWorthService } from "../net-worth/net-worth.service";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { resolveUserDefaultCurrency } from "../common/default-currency.util";
 import { attachInvestmentRowReportingRates } from "./investment-row-reporting-rates";
 import { CurrenciesService } from "../currencies/currencies.service";
-import { roundToDecimals, roundMoney, sumMoney } from "../common/round.util";
+import {
+  FIAT_MONEY_DECIMALS,
+  moneyUnits,
+  roundToDecimals,
+  roundMoney,
+  sumMoney,
+} from "../common/round.util";
 import { stripHtml } from "../common/sanitization.util";
 import {
   BulkCreateResult,
@@ -106,9 +116,26 @@ import {
 } from "./cash-impact.util";
 import {
   INVESTMENT_PRICE_DECIMALS,
-  deriveInvestmentTotal,
+  resolveEditedInvestmentAmounts,
   resolveInvestmentAmounts,
 } from "./investment-amount.util";
+import {
+  assertChargesWithinGross,
+  ChargeLineInput,
+  ChargePlan,
+  ChargeRefusalFormat,
+  investmentGrossAmount,
+  resolveChargePlan,
+  resolveIncomeCategoryId,
+  StoredChargeLine,
+} from "./investment-charges.util";
+import {
+  attachInvestmentCharges,
+  chargeRefusalFormatFor,
+  fitInvestmentCategories,
+  loadStoredChargeLines,
+  writeInvestmentCharges,
+} from "./investment-charge-lines";
 import {
   AiActionPreviewRow,
   BatchUpdateInvestmentTransactionRow,
@@ -185,7 +212,7 @@ function addIncomeScaled(
   byCurrency: Map<string, number>,
   row: InvestmentTransaction,
 ): void {
-  const scaled = Math.round(investmentIncomeAmount(row) * 10000);
+  const scaled = moneyUnits(investmentIncomeAmount(row), FIAT_MONEY_DECIMALS);
   if (scaled === 0) return;
   const currency = llmIncomeCurrency(row) ?? "";
   byCurrency.set(currency, (byCurrency.get(currency) ?? 0) + scaled);
@@ -350,6 +377,19 @@ export interface CreateInvestmentTransactionPreview {
    * figures and the split could not be worked out.
    */
   redemptionSplit: BondRedemptionSplitPreview | null;
+  /**
+   * The charge lines the commit will write, in order, or `null` when it leaves
+   * the row's stored lines as they are. `commission` above is their sum, by
+   * the resolution the commit uses (`resolveChargePlan`).
+   */
+  charges: ChargePlan["lines"];
+  /** The income category the row will hold; null for none. */
+  incomeCategoryId: string | null;
+  /**
+   * What a cash distribution pays before its charges, `totalAmount +
+   * commission`; `null` for every other action (INV-CHARGE-002).
+   */
+  grossAmount: number | null;
 }
 
 /**
@@ -828,13 +868,13 @@ export class InvestmentTransactionsService {
     return Number(rate);
   }
 
-  private async createCashTransactionInTransaction(
-    manager: EntityManager,
+  // One computation for create and in-place update, so both write identical fields.
+  private async computeCashLeg(
     userId: string,
     cashAccount: Account,
     investmentTransaction: InvestmentTransaction,
     sourceAmount: number,
-  ): Promise<string> {
+  ): Promise<{ payeeName: string; exchangeRate: number; cashAmount: number }> {
     let symbol: string | null = null;
     let sourceCurrency = cashAccount.currencyCode;
     if (investmentTransaction.securityId) {
@@ -877,6 +917,23 @@ export class InvestmentTransactionsService {
       cashCurrency.decimalPlaces,
     );
 
+    return { payeeName, exchangeRate, cashAmount };
+  }
+
+  private async createCashTransactionInTransaction(
+    manager: EntityManager,
+    userId: string,
+    cashAccount: Account,
+    investmentTransaction: InvestmentTransaction,
+    sourceAmount: number,
+  ): Promise<string> {
+    const { payeeName, exchangeRate, cashAmount } = await this.computeCashLeg(
+      userId,
+      cashAccount,
+      investmentTransaction,
+      sourceAmount,
+    );
+
     // The cash leg is created with the investment row's status -- the two rows
     // describe one event, and a VOID trade's cash leg saying CLEARED would be
     // the pair describing two different events. Afterwards only the VOID
@@ -914,6 +971,102 @@ export class InvestmentTransactionsService {
     return saved.id;
   }
 
+  /**
+   * Update the linked cash row in place. An edit keeps the cash row's identity:
+   * its tags, attachments, links and reconciliation survive (#2370). Returns
+   * null when the row is gone, so the caller creates a fresh one.
+   */
+  private async updateCashTransactionInTransaction(
+    manager: EntityManager,
+    userId: string,
+    cashAccount: Account,
+    investmentTransaction: InvestmentTransaction,
+    sourceAmount: number,
+    cashTransactionId: string,
+  ): Promise<string | null> {
+    const row = await lockTransactionRow(manager, cashTransactionId, userId);
+    if (!row) return null;
+    const current = await manager.findOne(Transaction, {
+      where: { id: cashTransactionId, userId },
+    });
+    if (!current) return null;
+
+    const { payeeName, exchangeRate, cashAmount } = await this.computeCashLeg(
+      userId,
+      cashAccount,
+      investmentTransaction,
+      sourceAmount,
+    );
+    const transactionDate = investmentTransaction.transactionDate;
+    const isVoid = investmentTransaction.status === TransactionStatus.VOID;
+
+    const moved =
+      row.accountId !== cashAccount.id ||
+      row.transactionDate !== transactionDate ||
+      Number(row.amount) !== cashAmount ||
+      current.currencyCode !== cashAccount.currencyCode;
+    const voidChanged = (row.status === TransactionStatus.VOID) !== isVoid;
+    // Reconciliation is per-ledger: it survives an edit that changes nothing financial.
+    const status =
+      moved || voidChanged
+        ? (investmentTransaction.status ?? TransactionStatus.UNRECONCILED)
+        : (row.status as TransactionStatus | null);
+
+    const changes: Partial<Transaction> = {};
+    if (row.accountId !== cashAccount.id) changes.accountId = cashAccount.id;
+    if (current.currencyCode !== cashAccount.currencyCode) {
+      changes.currencyCode = cashAccount.currencyCode;
+    }
+    if (row.transactionDate !== transactionDate) {
+      changes.transactionDate = transactionDate;
+    }
+    if (Number(row.amount) !== cashAmount) changes.amount = cashAmount;
+    if (Number(current.exchangeRate) !== exchangeRate) {
+      changes.exchangeRate = exchangeRate;
+    }
+    if (current.payeeName !== payeeName) changes.payeeName = payeeName;
+    if (
+      (current.description ?? null) !==
+      (investmentTransaction.description ?? null)
+    ) {
+      changes.description = investmentTransaction.description;
+    }
+    if (status !== row.status) changes.status = status as TransactionStatus;
+
+    if (Object.keys(changes).length === 0) return cashTransactionId;
+
+    // Refuse before the first write: a rejected command must not already have written.
+    await assertReconciledRowsMutable(manager, userId, [row]);
+
+    if (moved || voidChanged) {
+      const effect = deletionBalanceEffect(row);
+      if (effect.delta !== 0) {
+        await this.accountsService.updateBalance(row.accountId, effect.delta);
+      }
+      if (effect.needsRecalc) {
+        await this.accountsService.recalculateCurrentBalance(
+          userId,
+          row.accountId,
+        );
+      }
+    }
+
+    await manager.update(
+      Transaction,
+      { id: cashTransactionId, userId },
+      changes,
+    );
+
+    if (
+      (moved || voidChanged) &&
+      status !== TransactionStatus.VOID &&
+      !isTransactionInFuture(transactionDate)
+    ) {
+      await this.accountsService.updateBalance(cashAccount.id, cashAmount);
+    }
+    return cashTransactionId;
+  }
+
   private async deleteCashTransactionInTransaction(
     manager: EntityManager,
     userId: string,
@@ -931,6 +1084,9 @@ export class InvestmentTransactionsService {
     );
 
     if (cashTransaction) {
+      // The cash row an edit replaces or a delete removes is still a
+      // reconciled row: the strict lock applies before the first delete.
+      await assertReconciledRowsMutable(manager, userId, [cashTransaction]);
       const removed = await manager.delete(Transaction, {
         id: transactionId,
         userId,
@@ -1158,6 +1314,52 @@ export class InvestmentTransactionsService {
     }
   }
 
+  /**
+   * Run a charge rule that may refuse, spelling the amounts of its refusal in
+   * the caller's own number format (spec 7.2). The preferences are read only
+   * when the rule refuses: the rule runs once with the plain format, and a
+   * refusal is raised again with the caller's.
+   */
+  private async withChargeRefusalFormat<T>(
+    userId: string,
+    manager: EntityManager | null,
+    rule: (format?: ChargeRefusalFormat) => T,
+  ): Promise<T> {
+    try {
+      return rule();
+    } catch (error) {
+      if (!(error instanceof BadRequestException)) throw error;
+      const format = manager
+        ? await chargeRefusalFormatFor(manager, userId)
+        : await withScopedDb(this.dataSource, (m) =>
+            chargeRefusalFormatFor(m, userId),
+          );
+      return rule(format);
+    }
+  }
+
+  /**
+   * The lines and the `commission` a write stores, or its refusal
+   * (`resolveChargePlan`, spec 7.2): the one resolution `create`, `update`,
+   * the embedded split line, the transfer edit and the previews all go
+   * through (INV-CHARGE-003).
+   */
+  private planCharges(
+    userId: string,
+    manager: EntityManager | null,
+    input: {
+      action: InvestmentAction;
+      storedLines: readonly StoredChargeLine[];
+      storedCommission: number | string | null | undefined;
+      charges?: readonly ChargeLineInput[] | null;
+      commission?: number | string | null;
+    },
+  ): Promise<ChargePlan> {
+    return this.withChargeRefusalFormat(userId, manager, (format) =>
+      resolveChargePlan(input, format),
+    );
+  }
+
   async create(
     userId: string,
     createDto: CreateInvestmentTransactionDto,
@@ -1219,12 +1421,39 @@ export class InvestmentTransactionsService {
       );
     }
 
+    // The lines this row is created with and the commission they come to: a
+    // request that states only the legacy `commission` becomes one FEE line
+    // (spec 7.2). Refused here, before the transaction opens: nothing about a
+    // new row's lines depends on stored state. Their categories are checked
+    // inside the transaction.
+    const chargePlan = await this.planCharges(userId, null, {
+      action: createDto.action,
+      storedLines: [],
+      storedCommission: 0,
+      charges: createDto.charges,
+      commission: createDto.commission,
+    });
+    const commission = chargePlan.commission;
+    const incomeCategoryId = resolveIncomeCategoryId({
+      action: createDto.action,
+      stored: null,
+      requested: createDto.incomeCategoryId,
+    });
+
     // The executed total is the fact and the price follows it, so the price
     // this write stores -- and the one the acquisition guard judges -- is the
     // resolved one, not the (possibly cent-rounded) figure the caller typed.
-    const amounts = resolveInvestmentAmounts(createDto);
+    const amounts = resolveInvestmentAmounts({ ...createDto, commission });
 
     this.assertAcquisitionPriced(createDto.action, amounts.price);
+    await this.withChargeRefusalFormat(userId, null, (format) =>
+      assertChargesWithinGross(
+        createDto.action,
+        amounts.totalAmount,
+        commission,
+        format,
+      ),
+    );
 
     if (
       createDto.action === InvestmentAction.SPLIT &&
@@ -1267,6 +1496,17 @@ export class InvestmentTransactionsService {
       // xact lock is re-entrant, so taking it here costs nothing and is what
       // keeps this path in the one order every holdings writer uses.
       await lockHoldingScope(manager, [createDto.accountId]);
+
+      // The categories the row names are the caller's own and of the type
+      // their holder takes (INV-CHARGE-004), under the category owner's shared
+      // lock: after the holdings lock, before any row lock (spec 7.5).
+      await fitInvestmentCategories(manager, userId, {
+        charges: chargePlan.lines,
+        incomeCategoryId,
+      });
+
+      // A deactivated security takes no new rows until it is activated (#2323).
+      await assertSecuritiesActiveIn(manager, userId, [createDto.securityId]);
 
       await options.beforeWrite?.(manager);
 
@@ -1311,7 +1551,7 @@ export class InvestmentTransactionsService {
                 )
               : null,
           totalAmount: createDto.totalAmount,
-          commission: Number(createDto.commission ?? 0),
+          commission,
           accruedInterest: 0,
           series: {
             id: bondInstrumentId,
@@ -1325,7 +1565,7 @@ export class InvestmentTransactionsService {
             action: createDto.action,
             quantity: createDto.quantity ?? 0,
             price: redemption.filled.price,
-            commission: Number(createDto.commission ?? 0),
+            commission,
             totalAmount: redemption.filled.totalAmount,
           }));
           accruedInterest = redemption.filled.accruedInterest;
@@ -1345,7 +1585,8 @@ export class InvestmentTransactionsService {
         // "it cost nothing" stay two different rows; `?? 0` made every
         // unpriced action indistinguishable from a free one downstream.
         price,
-        commission: createDto.commission || 0,
+        commission,
+        incomeCategoryId,
         totalAmount,
         exchangeRate,
         description: createDto.description,
@@ -1355,6 +1596,9 @@ export class InvestmentTransactionsService {
       });
 
       const saved = await manager.save(investmentTransaction);
+
+      // The lines, with the commission they sum to (INV-CHARGE-001).
+      await writeInvestmentCharges(manager, userId, saved.id, chargePlan);
 
       // Before the effects: the cash row the effects create carries the
       // interest as well as the proceeds, and there is only one of them.
@@ -1668,6 +1912,10 @@ export class InvestmentTransactionsService {
       quantity?: number;
       price?: number;
       commission?: number;
+      /** The row's fees and taxes; see `create()`. */
+      charges?: readonly ChargeLineInput[] | null;
+      /** The Income category of a distribution's gross. */
+      incomeCategoryId?: string | null;
       /** The executed total, when the caller knows it; see `create()`. */
       totalAmount?: number;
       accruedInterest?: number;
@@ -1695,6 +1943,26 @@ export class InvestmentTransactionsService {
          * adapters commit is the one this preview returns.
          */
         exchangeRate?: number;
+        /**
+         * The row's stored lines, commission and income category: what a
+         * request that states only `commission`, or none of them, is resolved
+         * against, as `update()` resolves it (spec 7.2).
+         */
+        charges?: readonly StoredChargeLine[];
+        commission?: number;
+        incomeCategoryId?: string | null;
+        /**
+         * The row's stored quantity, price and total. With them the preview
+         * resolves its figures as `update()` does
+         * (`resolveEditedInvestmentAmounts`): an edit that moves none of them
+         * keeps the stored total instead of re-deriving it from a price that
+         * is only a rounded quotient, or absent on an imported row.
+         */
+        stored?: {
+          quantity: number | null;
+          price: number | null;
+          totalAmount: number;
+        };
       };
     },
   ): Promise<CreateInvestmentTransactionPreview> {
@@ -1738,6 +2006,9 @@ export class InvestmentTransactionsService {
       }
       security = resolved.match;
     }
+    // What create() refuses in its transaction (#2323), told before a card is
+    // offered.
+    if (security) assertSecurityActive(security);
 
     // Mirror create()'s action-specific requirements so a preview rejected here
     // is exactly what the real write would reject.
@@ -1787,7 +2058,47 @@ export class InvestmentTransactionsService {
       input.quantity !== undefined && input.quantity !== null
         ? roundToDecimals(Number(input.quantity), 8)
         : null;
-    const commission = roundToDecimals(Number(input.commission ?? 0), 4);
+    // The lines and the commission the commit will store, by the commit's own
+    // resolution, so a preview refuses what the write refuses (spec 7.2, 7.3).
+    // A stated charge is rounded to the four places the confirm-time DTO
+    // caps it at, so the figure the person approves is the one that validates
+    // and is stored; a stored one keeps the places it has.
+    const statedMoney = (value: number): number =>
+      roundToDecimals(Number(value) || 0, FIAT_MONEY_DECIMALS);
+    const chargePlan = await this.planCharges(userId, null, {
+      action: input.action,
+      storedLines: input.editing?.charges ?? [],
+      storedCommission: input.editing?.commission ?? 0,
+      charges: input.charges?.map((line) => ({
+        ...line,
+        amount: statedMoney(line.amount),
+      })),
+      commission:
+        input.commission === undefined || input.commission === null
+          ? undefined
+          : statedMoney(input.commission),
+    });
+    const commission = chargePlan.commission;
+    const incomeCategoryId = resolveIncomeCategoryId({
+      action: input.action,
+      stored: input.editing?.incomeCategoryId ?? null,
+      requested: input.incomeCategoryId,
+    });
+    // Only the categories this request names: a stored one was checked when
+    // it was written, and cannot have changed type since (INV-CHARGE-004).
+    const namedIncomeCategoryId =
+      input.incomeCategoryId === undefined ? null : incomeCategoryId;
+    if (
+      namedIncomeCategoryId !== null ||
+      chargePlan.lines?.some((line) => line.categoryId !== null)
+    ) {
+      await withScopedDb(this.dataSource, (m) =>
+        fitInvestmentCategories(m, userId, {
+          charges: chargePlan.lines,
+          incomeCategoryId: namedIncomeCategoryId,
+        }),
+      );
+    }
     const suppliedInterest = roundToDecimals(
       Number(input.accruedInterest ?? 0),
       4,
@@ -1830,6 +2141,7 @@ export class InvestmentTransactionsService {
     let suppliedTotal = input.totalAmount;
     let accruedInterest = suppliedInterest;
     let redemptionSplit: BondRedemptionSplitPreview | null = null;
+    let redemptionFilled = false;
     if (
       input.action === InvestmentAction.REDEEM &&
       security &&
@@ -1856,19 +2168,49 @@ export class InvestmentTransactionsService {
         suppliedTotal = redemption.filled.totalAmount;
         accruedInterest = redemption.filled.accruedInterest;
         redemptionSplit = redemption.filled.split;
+        redemptionFilled = true;
       }
     }
 
     // The same door the write goes through, so a preview of a trade entered by
     // its executed total shows the total the commit will store and the price it
-    // will derive -- at the price column's own ten decimals, not six.
-    const { totalAmount, price } = resolveInvestmentAmounts({
-      action: input.action,
-      quantity,
-      price: suppliedPrice,
-      commission,
-      totalAmount: suppliedTotal,
-    });
+    // will derive -- at the price column's own ten decimals, not six. An edit
+    // goes through the edit's door, compared by value against the stored row
+    // as `update()` compares it, unless the server has just worked out a
+    // redemption's figures itself.
+    const storedAmounts = input.editing?.stored;
+    const { totalAmount, price } =
+      storedAmounts && input.editing && !redemptionFilled
+        ? resolveEditedInvestmentAmounts({
+            prior: {
+              action: input.editing.action,
+              quantity: storedAmounts.quantity,
+              price: storedAmounts.price,
+              commission: input.editing.commission ?? 0,
+              totalAmount: storedAmounts.totalAmount,
+            },
+            next: {
+              action: input.action,
+              quantity,
+              price: suppliedPrice,
+              commission,
+            },
+            stated: {
+              quantity,
+              price: suppliedPrice,
+              totalAmount: suppliedTotal ?? undefined,
+            },
+          })
+        : resolveInvestmentAmounts({
+            action: input.action,
+            quantity,
+            price: suppliedPrice,
+            commission,
+            totalAmount: suppliedTotal,
+          });
+    await this.withChargeRefusalFormat(userId, null, (format) =>
+      assertChargesWithinGross(input.action, totalAmount, commission, format),
+    );
 
     // An edit that names no rate and keeps the security keeps the row's own
     // rate: the account and the funding account cannot change through the
@@ -1938,7 +2280,11 @@ export class InvestmentTransactionsService {
       securityCurrency: security?.currencyCode ?? null,
       quantity,
       price,
-      commission,
+      // At the four places a request can state: the adapters sign this figure
+      // and send it back through the write's DTO. A stored commission of more
+      // places resent at four is the stored one, not a change
+      // (`resolveChargePlan`), so the row keeps every place it has.
+      commission: statedMoney(commission),
       accruedInterest,
       totalAmount,
       exchangeRate,
@@ -1950,6 +2296,13 @@ export class InvestmentTransactionsService {
       bondInstrumentId: series.id,
       bondSeriesCode: series.code,
       redemptionSplit,
+      charges: chargePlan.lines,
+      incomeCategoryId,
+      grossAmount: investmentGrossAmount({
+        action: input.action,
+        totalAmount,
+        commission,
+      }),
     };
   }
 
@@ -1971,6 +2324,8 @@ export class InvestmentTransactionsService {
       quantity?: number;
       price?: number;
       commission?: number;
+      charges?: readonly ChargeLineInput[] | null;
+      incomeCategoryId?: string | null;
       accruedInterest?: number;
       exchangeRate?: number;
       description?: string;
@@ -1978,6 +2333,8 @@ export class InvestmentTransactionsService {
     },
   ): Promise<UpdateInvestmentTransactionPreview> {
     const existing = await this.findOne(userId, transactionId);
+    // update() refuses an edit of a deactivated security's row (#2323).
+    if (existing.security) assertSecurityActive(existing.security);
 
     const hasChange =
       input.action !== undefined ||
@@ -1986,6 +2343,8 @@ export class InvestmentTransactionsService {
       input.quantity !== undefined ||
       input.price !== undefined ||
       input.commission !== undefined ||
+      input.charges !== undefined ||
+      input.incomeCategoryId !== undefined ||
       input.accruedInterest !== undefined ||
       input.exchangeRate !== undefined ||
       input.description !== undefined ||
@@ -2014,7 +2373,11 @@ export class InvestmentTransactionsService {
         (existing.price !== null && existing.price !== undefined
           ? Number(existing.price)
           : undefined),
-      commission: input.commission ?? Number(existing.commission ?? 0),
+      // Only what the request states: an unstated commission is resolved
+      // against the stored lines below, as `update()` resolves it.
+      commission: input.commission,
+      charges: input.charges,
+      incomeCategoryId: input.incomeCategoryId,
       // `findOne` reads it off the companion, so an edit that does not mention
       // the interest keeps it -- the same rule `update()` applies.
       accruedInterest:
@@ -2039,6 +2402,27 @@ export class InvestmentTransactionsService {
         transactionDate: existing.transactionDate,
         bondInstrumentId: existing.bondInstrumentId,
         exchangeRate: Number(existing.exchangeRate),
+        charges: (existing.charges ?? []).map((line) => ({
+          kind: line.kind,
+          amount: line.amount,
+          categoryId: line.categoryId,
+          memo: line.memo,
+          needsReview: line.needsReview,
+          categoryName: line.category?.name ?? null,
+        })),
+        commission: Number(existing.commission ?? 0),
+        incomeCategoryId: existing.incomeCategoryId,
+        stored: {
+          quantity:
+            existing.quantity !== null && existing.quantity !== undefined
+              ? Number(existing.quantity)
+              : null,
+          price:
+            existing.price !== null && existing.price !== undefined
+              ? Number(existing.price)
+              : null,
+          totalAmount: Number(existing.totalAmount ?? 0),
+        },
       },
     });
 
@@ -2056,6 +2440,9 @@ export class InvestmentTransactionsService {
     transactionId: string,
   ): Promise<DeleteInvestmentTransactionPreview> {
     const existing = await this.findOne(userId, transactionId);
+    this.assertNotEmbedded(existing);
+    // remove() refuses it too (#2323).
+    if (existing.security) assertSecurityActive(existing.security);
     return {
       transactionId,
       accountName: existing.account?.name ?? "",
@@ -2469,7 +2856,7 @@ export class InvestmentTransactionsService {
     await this.securitiesService.findOne(userId, dto.securityId);
 
     // Transfer legs carry no cash, so totalAmount is 0 -- matching how
-    // calculateTotalAmount() treats TRANSFER_IN/TRANSFER_OUT on the edit path.
+    // `deriveInvestmentTotal` treats TRANSFER_IN/TRANSFER_OUT on the edit path.
     // Cost basis flows through quantity * price (per-share cost) instead.
     const totalAmount = 0;
 
@@ -2479,6 +2866,8 @@ export class InvestmentTransactionsService {
         // First statement of the transaction: advisory before row locks
         // (`common/db/locks.ts`), both accounts, ascending inside the helper.
         await lockHoldingScope(manager, [dto.fromAccountId, dto.toAccountId]);
+
+        await assertSecuritiesActiveIn(manager, userId, [dto.securityId]);
 
         // Optional for a transfer (it moves lots, keeping their series); named,
         // it must belong to the security's program and both legs carry it.
@@ -2646,20 +3035,6 @@ export class InvestmentTransactionsService {
     return { transferOut, transferIn };
   }
 
-  /**
-   * The total a price implies. Only for a caller that has no executed total of
-   * its own -- one that does goes through `resolveInvestmentAmounts`, which
-   * stores the total as the fact and derives the price from it.
-   */
-  private calculateTotalAmount(dto: {
-    action: InvestmentAction;
-    quantity?: number | null;
-    price?: number | null;
-    commission?: number | null;
-  }): number {
-    return deriveInvestmentTotal(dto);
-  }
-
   private async processTransactionEffectsInTransaction(
     manager: EntityManager,
     userId: string,
@@ -2672,6 +3047,8 @@ export class InvestmentTransactionsService {
      * cost basis.
      */
     accruedInterest: number = 0,
+    /** The cash row an edit keeps; updated in place, or deleted if the row loses its cash side. */
+    existingCashTransactionId: string | null = null,
   ): Promise<void> {
     // Holdings are NOT written here. A stored holding is a projection of the
     // ledger, rebuilt for the touched (account, security) scopes by
@@ -2703,24 +3080,26 @@ export class InvestmentTransactionsService {
     switch (baseInvestmentAction(action)) {
       case InvestmentAction.BUY:
         if (createCashSide && cashAccount) {
-          cashTransactionId = await this.createCashTransactionInTransaction(
+          cashTransactionId = await this.writeCashTransactionInTransaction(
             manager,
             userId,
             cashAccount,
             transaction,
             -Number(totalAmount),
+            existingCashTransactionId,
           );
         }
         break;
 
       case InvestmentAction.SELL:
         if (createCashSide && cashAccount) {
-          cashTransactionId = await this.createCashTransactionInTransaction(
+          cashTransactionId = await this.writeCashTransactionInTransaction(
             manager,
             userId,
             cashAccount,
             transaction,
             disposalCashAmount(totalAmount, accruedInterest),
+            existingCashTransactionId,
           );
         }
         break;
@@ -2730,12 +3109,13 @@ export class InvestmentTransactionsService {
       case InvestmentAction.CAPITAL_GAIN:
       case InvestmentAction.RETURN_OF_CAPITAL:
         if (createCashSide && cashAccount) {
-          cashTransactionId = await this.createCashTransactionInTransaction(
+          cashTransactionId = await this.writeCashTransactionInTransaction(
             manager,
             userId,
             cashAccount,
             transaction,
             Number(totalAmount),
+            existingCashTransactionId,
           );
         }
         break;
@@ -2749,6 +3129,50 @@ export class InvestmentTransactionsService {
         transactionId: cashTransactionId,
       });
     }
+
+    // The edited row no longer has a cash side: clear the FK, then delete, as the reversal does.
+    if (
+      createCashSide &&
+      existingCashTransactionId &&
+      cashTransactionId !== existingCashTransactionId
+    ) {
+      await manager.update(InvestmentTransaction, transaction.id, {
+        transactionId: cashTransactionId,
+      });
+      await this.deleteCashTransactionInTransaction(
+        manager,
+        userId,
+        existingCashTransactionId,
+      );
+    }
+  }
+
+  private async writeCashTransactionInTransaction(
+    manager: EntityManager,
+    userId: string,
+    cashAccount: Account,
+    investmentTransaction: InvestmentTransaction,
+    sourceAmount: number,
+    existingCashTransactionId: string | null,
+  ): Promise<string> {
+    if (existingCashTransactionId) {
+      const kept = await this.updateCashTransactionInTransaction(
+        manager,
+        userId,
+        cashAccount,
+        investmentTransaction,
+        sourceAmount,
+        existingCashTransactionId,
+      );
+      if (kept) return kept;
+    }
+    return this.createCashTransactionInTransaction(
+      manager,
+      userId,
+      cashAccount,
+      investmentTransaction,
+      sourceAmount,
+    );
   }
 
   /**
@@ -2774,6 +3198,10 @@ export class InvestmentTransactionsService {
       quantity?: number | null;
       price?: number | null;
       commission?: number | null;
+      /** The line's fees and taxes; `commission` alone becomes one FEE line. */
+      charges?: readonly ChargeLineInput[] | null;
+      /** The Income category of a distribution's gross. */
+      incomeCategoryId?: string | null;
       accruedInterest?: number | null;
       exchangeRate?: number | null;
       description?: string | null;
@@ -2799,7 +3227,28 @@ export class InvestmentTransactionsService {
      * a parent-only edit rebuilds the embedded rows, and must not ask for a
      * series the row never needed to be re-inferred for (INV-BOND-007).
      */
-    carriedSeries?: { readonly bondInstrumentId: string | null } | null,
+    carriedSeries?: {
+      readonly bondInstrumentId: string | null;
+      /**
+       * The predecessor's charge lines, commission and income category: what
+       * the line's one `commission` is resolved against, so a parent-only
+       * edit puts the row's lines back as they were (spec 7.2).
+       */
+      readonly commission?: number;
+      readonly incomeCategoryId?: string | null;
+      readonly charges?: readonly StoredChargeLine[];
+    } | null,
+    /**
+     * The row this one takes its charge lines and income category from when
+     * `carriedSeries` is none: the same security and action, with a date or a
+     * quantity the edit changed (`takeCarriedCharges`). Never a source of the
+     * bond series, which such an edit makes a new decision.
+     */
+    carriedCharges?: {
+      readonly commission?: number;
+      readonly incomeCategoryId?: string | null;
+      readonly charges?: readonly StoredChargeLine[];
+    } | null,
   ): Promise<InvestmentTransaction> {
     // First database statement this method makes; the rebuild at the end takes
     // the same re-entrant lock. It is *not* the first statement of the caller's
@@ -2856,18 +3305,65 @@ export class InvestmentTransactionsService {
 
     if (dto.securityId) {
       await this.securitiesService.findOne(userId, dto.securityId);
+      // A split rebuild recreates its embedded rows: refused for a deactivated
+      // security, as a standalone row's create is (#2323).
+      await assertSecuritiesActiveIn(manager, userId, [dto.securityId]);
     }
 
     this.assertAcquisitionPriced(dto.action, dto.price);
 
-    const totalAmount = Math.abs(
-      computeInvestmentCashImpact(
-        dto.action,
-        Number(dto.quantity ?? 0),
-        Number(dto.price ?? 0),
-        Number(dto.commission ?? 0),
-      ),
+    // The same resolution a free-standing row gets (spec 7.2, INV-CHARGE-003),
+    // against the lines of the row this one replaces: a parent edit tears its
+    // embedded rows down and recreates them, and a line that resends its
+    // commission unchanged keeps the lines it had (kind, category, memo and
+    // review marker), where resolving against nothing collapsed them into one
+    // new fee line and cleared the marker. The predecessor is the same action
+    // by the carry's own matching rule, so what it held still fits.
+    const predecessor = carriedSeries ?? carriedCharges ?? null;
+    const carriedLines = predecessor?.charges ?? [];
+    const resolvedPlan = await this.planCharges(userId, manager, {
+      action: dto.action,
+      storedLines: carriedLines,
+      storedCommission: predecessor?.commission ?? 0,
+      charges: dto.charges,
+      commission: dto.commission,
+    });
+    // "Leave the stored lines" means, for a row being recreated, write them.
+    const chargePlan: ChargePlan = {
+      commission: resolvedPlan.commission,
+      lines:
+        resolvedPlan.lines ??
+        carriedLines.map((line) => ({
+          kind: line.kind,
+          amount: line.amount,
+          categoryId: line.categoryId,
+          memo: line.memo,
+          needsReview: line.needsReview,
+        })),
+    };
+    const commission = chargePlan.commission;
+    const incomeCategoryId = resolveIncomeCategoryId({
+      action: dto.action,
+      stored: predecessor?.incomeCategoryId ?? null,
+      requested: dto.incomeCategoryId,
+    });
+    await fitInvestmentCategories(manager, userId, {
+      charges: chargePlan.lines,
+      incomeCategoryId,
+    });
+
+    const cashImpact = computeInvestmentCashImpact(
+      dto.action,
+      Number(dto.quantity ?? 0),
+      Number(dto.price ?? 0),
+      commission,
     );
+    // A distribution's charges cannot exceed what it paid (spec 5.1); the
+    // impact is its net, and a negative one is a deposit below zero.
+    await this.withChargeRefusalFormat(userId, manager, (format) =>
+      assertChargesWithinGross(dto.action, cashImpact, commission, format),
+    );
+    const totalAmount = Math.abs(cashImpact);
 
     const exchangeRate = await this.resolveCashExchangeRate(
       userId,
@@ -2890,7 +3386,7 @@ export class InvestmentTransactionsService {
         dto.action,
         Number(dto.quantity ?? 0),
         Number(dto.price ?? 0),
-        Number(dto.commission ?? 0),
+        commission,
         exchangeRate,
       );
       if (expected !== roundMoney(Number(splitAmount))) {
@@ -2940,7 +3436,8 @@ export class InvestmentTransactionsService {
       // Null, not zero -- the same distinction `create` keeps. An action with
       // no price has an unknown cost, and stored as zero it is a free one.
       price: dto.price ?? null,
-      commission: dto.commission ?? 0,
+      commission,
+      incomeCategoryId,
       totalAmount,
       exchangeRate,
       description: dto.description ?? null,
@@ -2948,6 +3445,9 @@ export class InvestmentTransactionsService {
     });
 
     const saved = await manager.save(investmentTransaction);
+
+    // The lines, with the commission they sum to (INV-CHARGE-001).
+    await writeInvestmentCharges(manager, userId, saved.id, chargePlan);
 
     await this.processTransactionEffectsInTransaction(
       manager,
@@ -3000,6 +3500,9 @@ export class InvestmentTransactionsService {
       bondGuard?: BondWriteGuard;
     },
   ): Promise<void> {
+    await assertSecuritiesActiveIn(manager, userId, [
+      investmentTransaction.securityId,
+    ]);
     const bondGuard =
       options?.bondGuard ??
       (await beginBondWriteGuard(manager, userId, [
@@ -3141,6 +3644,16 @@ export class InvestmentTransactionsService {
     // price per bond, is refused and the parent's whole change rolls back.
     const bondGuard = createBondWriteGuard(manager, userId);
     await bondGuard.track(rowsBySplit.flat().map((row) => row.securityId));
+    // A row that crosses the VOID boundary moves shares: refused for a
+    // deactivated security before the first row changes (#2323).
+    await assertSecuritiesActiveIn(
+      manager,
+      userId,
+      rowsBySplit
+        .flat()
+        .filter((row) => (row.status === TransactionStatus.VOID) !== isVoid)
+        .map((row) => row.securityId),
+    );
     const changedRowIds: string[] = [];
 
     for (const rows of rowsBySplit) {
@@ -3409,6 +3922,7 @@ export class InvestmentTransactionsService {
     limit?: number,
     symbol?: string,
     action?: string,
+    securityId?: string,
   ): Promise<PaginatedResult<InvestmentTransaction>> {
     const {
       page: pageNum,
@@ -3466,6 +3980,10 @@ export class InvestmentTransactionsService {
         query.andWhere("it.action = :action", { action });
       }
 
+      if (securityId) {
+        query.andWhere("it.securityId = :securityId", { securityId });
+      }
+
       const total = await query.getCount();
 
       const data = await query
@@ -3476,6 +3994,7 @@ export class InvestmentTransactionsService {
         .getMany();
 
       await this.attachAccruedInterest(m, userId, data);
+      await attachInvestmentCharges(m, userId, data);
       // The unit travels with the figure: price, commission and total are the
       // security's currency, never the account's for a trade (issue #1394),
       // and the investment account's for a row that names no security, which
@@ -3787,16 +4306,23 @@ export class InvestmentTransactionsService {
       if (e.realizedGain === null) {
         totalsRealizedIncomplete = true;
       } else {
-        totalsRealizedScaled += Math.round(e.realizedGain * 10000);
+        totalsRealizedScaled += moneyUnits(e.realizedGain, FIAT_MONEY_DECIMALS);
       }
-      totalsRealizedKnownScaled += Math.round(
-        (e.realizedGainKnownSubtotal ?? 0) * 10000,
+      totalsRealizedKnownScaled += moneyUnits(
+        e.realizedGainKnownSubtotal ?? 0,
+        FIAT_MONEY_DECIMALS,
       );
       if (e.unrealizedGain === null || e.totalCapitalGain === null) {
         totalsIncomplete = true;
       } else {
-        totalsUnrealizedScaled += Math.round(e.unrealizedGain * 10000);
-        totalsCapitalScaled += Math.round(e.totalCapitalGain * 10000);
+        totalsUnrealizedScaled += moneyUnits(
+          e.unrealizedGain,
+          FIAT_MONEY_DECIMALS,
+        );
+        totalsCapitalScaled += moneyUnits(
+          e.totalCapitalGain,
+          FIAT_MONEY_DECIMALS,
+        );
       }
 
       let key: string;
@@ -3849,10 +4375,11 @@ export class InvestmentTransactionsService {
       if (e.realizedGain === null) {
         b.realizedIncomplete = true;
       } else {
-        b.realizedScaled += Math.round(e.realizedGain * 10000);
+        b.realizedScaled += moneyUnits(e.realizedGain, FIAT_MONEY_DECIMALS);
       }
-      b.realizedKnownScaled += Math.round(
-        (e.realizedGainKnownSubtotal ?? 0) * 10000,
+      b.realizedKnownScaled += moneyUnits(
+        e.realizedGainKnownSubtotal ?? 0,
+        FIAT_MONEY_DECIMALS,
       );
       if (
         e.startValue === null ||
@@ -3862,10 +4389,10 @@ export class InvestmentTransactionsService {
       ) {
         b.incomplete = true;
       } else {
-        b.startValueScaled += Math.round(e.startValue * 10000);
-        b.endValueScaled += Math.round(e.endValue * 10000);
-        b.unrealizedScaled += Math.round(e.unrealizedGain * 10000);
-        b.totalScaled += Math.round(e.totalCapitalGain * 10000);
+        b.startValueScaled += moneyUnits(e.startValue, FIAT_MONEY_DECIMALS);
+        b.endValueScaled += moneyUnits(e.endValue, FIAT_MONEY_DECIMALS);
+        b.unrealizedScaled += moneyUnits(e.unrealizedGain, FIAT_MONEY_DECIMALS);
+        b.totalScaled += moneyUnits(e.totalCapitalGain, FIAT_MONEY_DECIMALS);
       }
     }
 
@@ -3945,7 +4472,10 @@ export class InvestmentTransactionsService {
         .where("it.id = :id", { id })
         .andWhere("it.userId = :userId", { userId })
         .getOne();
-      if (row) await this.attachAccruedInterest(m, userId, [row]);
+      if (row) {
+        await this.attachAccruedInterest(m, userId, [row]);
+        await attachInvestmentCharges(m, userId, [row]);
+      }
       return row;
     });
 
@@ -4025,6 +4555,33 @@ export class InvestmentTransactionsService {
       )) {
         await lockUnchangedInvestmentRow(manager, userId, leg);
       }
+
+      // A transfer leg takes no charge lines and no income category: lines, a
+      // changed non-zero `commission` and an income category are refused before
+      // anything is written. A legacy commission already on the legs may be
+      // resent unchanged, or set to zero (spec 7.2, 11.2).
+      const legCommission = (
+        await this.planCharges(userId, manager, {
+          action: editedLeg.action,
+          storedLines: [],
+          storedCommission: editedLeg.commission,
+          charges: updateDto.charges,
+          commission: updateDto.commission,
+        })
+      ).commission;
+      resolveIncomeCategoryId({
+        action: editedLeg.action,
+        stored: null,
+        requested: updateDto.incomeCategoryId,
+      });
+
+      // Neither the pair's security nor one it moves to may be deactivated
+      // (#2323).
+      await assertSecuritiesActiveIn(manager, userId, [
+        editedLeg.securityId,
+        linkedLeg.securityId,
+        updateDto.securityId,
+      ]);
 
       const bondGuard = await beginBondWriteGuard(manager, userId, [
         editedLeg.securityId,
@@ -4161,8 +4718,7 @@ export class InvestmentTransactionsService {
         // `updateDto.price` is deliberately not applied: a transfer leg's price
         // is the basis the source released, recomputed from the ledger below
         // (A26-M22), never a figure the client sends.
-        if (updateDto.commission !== undefined)
-          leg.commission = updateDto.commission;
+        if (updateDto.commission !== undefined) leg.commission = legCommission;
         if (updateDto.transactionDate !== undefined)
           leg.transactionDate = updateDto.transactionDate;
         if (updateDto.description !== undefined)
@@ -4387,6 +4943,14 @@ export class InvestmentTransactionsService {
           legs.push(linkedLeg);
         }
       }
+
+      // Crossing the VOID boundary moves shares, so it is refused for a
+      // deactivated security; a non-VOID status change above is not (#2323).
+      await assertSecuritiesActiveIn(
+        manager,
+        userId,
+        legs.map((leg) => leg.securityId),
+      );
 
       // Each leg's cash row crosses with it (below), so a reconciled cash row
       // under the strict lock refuses the crossing before anything is written
@@ -4695,11 +5259,83 @@ export class InvestmentTransactionsService {
         manager,
         [accountId, updateDto.accountId].filter((id): id is string => !!id),
       );
+      // The categories the request names are the caller's own and of the type
+      // their holder takes (INV-CHARGE-004), under the category owner's shared
+      // lock: after the holdings lock, before the row lock (spec 7.5).
+      await fitInvestmentCategories(manager, userId, {
+        charges: updateDto.charges,
+        incomeCategoryId: updateDto.incomeCategoryId,
+      });
       // Everything below is derived from the row read before this transaction
       // (the cash row the reversal deletes, the values the save writes back),
       // so it has to still be the row as it is now: a concurrent edit or delete
       // is refused before anything is written (A26-H04).
       await lockUnchangedInvestmentRow(manager, userId, transaction);
+
+      // The row's lines after this edit and the commission they come to, read
+      // under the row lock every writer of the lines holds, and refused before
+      // anything is written: a legacy `commission` across several lines, lines
+      // or an income category the row's new action does not take (spec 7.2,
+      // 7.3).
+      const chargePlan = await this.planCharges(userId, manager, {
+        action: updateDto.action ?? transaction.action,
+        storedLines: await loadStoredChargeLines(
+          manager,
+          userId,
+          transaction.id,
+        ),
+        storedCommission: transaction.commission,
+        charges: updateDto.charges,
+        commission: updateDto.commission,
+      });
+      const incomeCategoryId = resolveIncomeCategoryId({
+        action: updateDto.action ?? transaction.action,
+        stored: transaction.incomeCategoryId,
+        requested: updateDto.incomeCategoryId,
+      });
+
+      // The total and the price this edit stores, resolved here, before the
+      // first write, so a refusal of the arithmetic leaves nothing behind
+      // (spec 7.3). One resolution for the commit and for the edit preview
+      // (`resolveEditedInvestmentAmounts`, spec 5.2): a changed total is the
+      // fact and the price follows it; a changed quantity, price or action
+      // re-derives the total; a change of the charges alone holds the
+      // principal and leaves the price; and an edit that moved none of them
+      // writes neither figure.
+      const nextAction = updateDto.action ?? transaction.action;
+      const edited = resolveEditedInvestmentAmounts({
+        prior: {
+          action: priorAction,
+          quantity: priorQuantity,
+          price: priorPrice,
+          commission: priorCommission,
+          totalAmount: priorTotalAmount,
+        },
+        next: {
+          action: nextAction,
+          quantity:
+            updateDto.quantity !== undefined
+              ? updateDto.quantity
+              : transaction.quantity,
+          price:
+            updateDto.price !== undefined ? updateDto.price : transaction.price,
+          commission: chargePlan.commission,
+        },
+        stated: {
+          quantity: updateDto.quantity,
+          price: updateDto.price,
+          totalAmount: updateDto.totalAmount,
+        },
+      });
+      // A distribution's charges cannot exceed what it paid (spec 5.1).
+      await this.withChargeRefusalFormat(userId, manager, (format) =>
+        assertChargesWithinGross(
+          nextAction,
+          edited.totalAmount,
+          chargePlan.commission,
+          format,
+        ),
+      );
 
       // The security and account the row is moved to are the caller's, as
       // `create` checks: a foreign id satisfies the foreign key (which RLS
@@ -4719,6 +5355,13 @@ export class InvestmentTransactionsService {
       ) {
         await this.accountsService.findOne(userId, updateDto.accountId);
       }
+
+      // A deactivated security's rows are not edited, nor is a row moved onto
+      // one (#2323).
+      await assertSecuritiesActiveIn(manager, userId, [
+        oldSecurityId,
+        updateDto.securityId,
+      ]);
 
       const bondGuard = await beginBondWriteGuard(manager, userId, [
         oldSecurityId,
@@ -4773,11 +5416,13 @@ export class InvestmentTransactionsService {
         isEmbedded,
       );
 
-      // Reverse the original transaction effects
+      // An edit keeps the cash row's identity: its tags, attachments, links and reconciliation survive (#2370).
+      const existingCashTransactionId = transaction.transactionId;
       await this.reverseTransactionEffectsInTransaction(
         manager,
         userId,
         transaction,
+        { keepCashSide: true },
       );
 
       // Update entity properties directly
@@ -4838,8 +5483,8 @@ export class InvestmentTransactionsService {
       if (updateDto.quantity !== undefined)
         transaction.quantity = updateDto.quantity;
       if (updateDto.price !== undefined) transaction.price = updateDto.price;
-      if (updateDto.commission !== undefined)
-        transaction.commission = updateDto.commission;
+      transaction.commission = chargePlan.commission;
+      transaction.incomeCategoryId = incomeCategoryId;
       if (updateDto.description !== undefined)
         transaction.description = updateDto.description;
       // The reversal above ran against the stored (old) status, so a VOID row
@@ -4854,47 +5499,15 @@ export class InvestmentTransactionsService {
       // stored price on a description-only edit -- and a price is a rounded
       // quotient, so a sale entered at its statement total of 820.9100 came
       // back as 141 x 5.82 = 820.6200.
-      const quantityChanged =
-        updateDto.quantity !== undefined &&
-        Number(updateDto.quantity) !== Number(priorQuantity ?? 0);
-      const priceChanged =
-        updateDto.price !== undefined &&
-        Number(updateDto.price) !== Number(priorPrice ?? 0);
-      const commissionChanged =
-        updateDto.commission !== undefined &&
-        Number(updateDto.commission) !== Number(priorCommission ?? 0);
-      const totalChanged =
-        updateDto.totalAmount !== undefined &&
-        Number(updateDto.totalAmount) !== Number(priorTotalAmount ?? 0);
-
-      if (totalChanged) {
-        // The caller stated what the trade actually came to. That is the fact;
-        // the price follows it -- unless the caller changed the price in the
-        // same edit and the two already agree, in which case nothing is lost
-        // by keeping the price exactly as sent.
-        const amounts = resolveInvestmentAmounts({
-          action: transaction.action,
-          quantity: transaction.quantity,
-          price: priceChanged ? transaction.price : null,
-          commission: transaction.commission,
-          totalAmount: updateDto.totalAmount,
-        });
-        transaction.totalAmount = amounts.totalAmount;
-        if (amounts.price !== null) transaction.price = amounts.price;
-      } else if (
-        quantityChanged ||
-        priceChanged ||
-        commissionChanged ||
-        // A different action puts the commission on the other side of the
-        // total, so the row's figure is no longer the one it was stored with.
-        transaction.action !== priorAction
-      ) {
-        transaction.totalAmount = this.calculateTotalAmount({
-          action: transaction.action,
-          quantity: transaction.quantity,
-          price: transaction.price,
-          commission: transaction.commission,
-        });
+      // Resolved before the first write (`edited`, above): the same figures,
+      // now that the request's fields are on the row.
+      const { quantityChanged, priceChanged, commissionChanged, totalChanged } =
+        edited;
+      if (edited.rederived) {
+        transaction.totalAmount = edited.totalAmount;
+        if (totalChanged && edited.price !== null) {
+          transaction.price = edited.price;
+        }
       }
 
       // A program-linked redemption left without accrued interest is split by
@@ -5039,6 +5652,9 @@ export class InvestmentTransactionsService {
 
       const saved = await manager.save(transaction);
 
+      // The lines, with the commission they sum to (INV-CHARGE-001).
+      await writeInvestmentCharges(manager, userId, saved.id, chargePlan);
+
       await this.syncAccruedInterestCompanion(
         manager,
         userId,
@@ -5062,6 +5678,7 @@ export class InvestmentTransactionsService {
         saved,
         !isEmbedded,
         accruedInterest,
+        existingCashTransactionId,
       );
 
       if (isEmbedded) {
@@ -5220,7 +5837,8 @@ export class InvestmentTransactionsService {
        * Leave the linked cash Transaction row in place. Used by updateStatus,
        * which flips the existing cash leg across the VOID boundary instead of
        * deleting and recreating it -- a status change is not an edit of the
-       * financial rows.
+       * financial rows -- and by update(), which updates the cash row in place
+       * (#2370).
        */
       keepCashSide?: boolean;
     },
@@ -5244,8 +5862,20 @@ export class InvestmentTransactionsService {
     }
   }
 
+  /** An embedded row belongs to its parent split line; see update(). */
+  private assertNotEmbedded(transaction: InvestmentTransaction): void {
+    if (transaction.transactionSplitId == null) return;
+    throw new BadRequestException(
+      tr(
+        "errors.securities.embeddedDeleteLocked",
+        "This investment transaction is part of a split transaction. Edit or remove the split line on its parent transaction instead, so both sides change together.",
+      ),
+    );
+  }
+
   async remove(userId: string, id: string): Promise<void> {
     const transaction = await this.findOne(userId, id);
+    this.assertNotEmbedded(transaction);
     const beforeData: Record<string, unknown> = { ...transaction };
     const { accountId } = transaction;
 
@@ -5310,6 +5940,18 @@ export class InvestmentTransactionsService {
       )) {
         await lockUnchangedInvestmentRow(manager, userId, leg);
       }
+
+      // The row's charge lines as they are under the lock, for the undo
+      // snapshot. A concurrent edit that replaced the lines with others of the
+      // same sum changes no column of the row, so the check above cannot see
+      // it; the lines read before this transaction could be stale.
+      await attachInvestmentCharges(manager, userId, [transaction]);
+      beforeData.charges = transaction.charges;
+      beforeData.incomeCategory = transaction.incomeCategory;
+      beforeData.grossAmount = transaction.grossAmount;
+
+      // A deleted row would move a deactivated security's position (#2323).
+      await assertSecuritiesActiveIn(manager, userId, affectedSecurityIds);
 
       // Deleting an acquisition can leave a later removal uncovered: refused
       // after the mutation, in this transaction, so nothing commits
@@ -5488,12 +6130,15 @@ export class InvestmentTransactionsService {
 
     // round4 here is reserved for per-share prices (4dp price precision);
     // monetary amounts use the shared roundMoney, quantities use round8 (1e-8).
-    const round4 = (n: number): number => Math.round(n * 10000) / 10000;
-    const round8 = (n: number): number => Math.round(n * 1e8) / 1e8;
+    // Totals are summed exactly by sumMoney, never as Math.round(x * 1e8)
+    // units in a double, which misreads a large amount (Discussion #2343) and
+    // passes 2^53 at 90 million shares.
+    const round4 = (n: number): number => roundToDecimals(n, 4);
+    const round8 = (n: number): number => roundToDecimals(n, 8);
 
-    let totalAmountScaled = 0;
-    let totalCommissionScaled = 0;
-    let totalQuantityScaled = 0;
+    const amounts: number[] = [];
+    const commissions: number[] = [];
+    const quantities: number[] = [];
     const incomeScaledByCurrency = new Map<string, number>();
     const actionCounts: Record<string, number> = {};
 
@@ -5501,11 +6146,11 @@ export class InvestmentTransactionsService {
       // Rows as effects for the sums: a VOID row is listed below, flagged, but
       // moved no money or shares, so it joins no total.
       if (!investmentRowHasEffect(r)) continue;
-      totalAmountScaled += Math.round(Number(r.totalAmount) * 10000);
+      amounts.push(Number(r.totalAmount));
       addIncomeScaled(incomeScaledByCurrency, r);
-      totalCommissionScaled += Math.round(Number(r.commission || 0) * 10000);
+      commissions.push(Number(r.commission || 0));
       if (r.quantity !== null && r.quantity !== undefined) {
-        totalQuantityScaled += Math.round(Number(r.quantity) * 1e8);
+        quantities.push(Number(r.quantity));
       }
       actionCounts[r.action] = (actionCounts[r.action] || 0) + 1;
     }
@@ -5541,9 +6186,9 @@ export class InvestmentTransactionsService {
       const buckets = new Map<
         string,
         {
-          amountScaled: number;
-          commissionScaled: number;
-          quantityScaled: number;
+          amounts: number[];
+          commissions: number[];
+          quantities: number[];
           incomeScaled: Map<string, number>;
           count: number;
         }
@@ -5552,17 +6197,17 @@ export class InvestmentTransactionsService {
         if (!investmentRowHasEffect(r)) continue;
         const key = this.getLlmInvestmentGroupKey(r, options.groupBy);
         const b = buckets.get(key) ?? {
-          amountScaled: 0,
-          commissionScaled: 0,
-          quantityScaled: 0,
+          amounts: [],
+          commissions: [],
+          quantities: [],
           incomeScaled: new Map<string, number>(),
           count: 0,
         };
-        b.amountScaled += Math.round(Number(r.totalAmount) * 10000);
+        b.amounts.push(Number(r.totalAmount));
         addIncomeScaled(b.incomeScaled, r);
-        b.commissionScaled += Math.round(Number(r.commission || 0) * 10000);
+        b.commissions.push(Number(r.commission || 0));
         if (r.quantity !== null && r.quantity !== undefined) {
-          b.quantityScaled += Math.round(Number(r.quantity) * 1e8);
+          b.quantities.push(Number(r.quantity));
         }
         b.count += 1;
         buckets.set(key, b);
@@ -5571,9 +6216,9 @@ export class InvestmentTransactionsService {
         .map(([key, b]) => ({
           key,
           transactionCount: b.count,
-          totalQuantity: round8(b.quantityScaled / 1e8),
-          totalAmount: roundMoney(b.amountScaled / 10000),
-          totalCommission: roundMoney(b.commissionScaled / 10000),
+          totalQuantity: sumMoney(b.quantities, 8),
+          totalAmount: sumMoney(b.amounts, FIAT_MONEY_DECIMALS),
+          totalCommission: sumMoney(b.commissions, FIAT_MONEY_DECIMALS),
           incomeByCurrency: incomeByCurrencyOf(b.incomeScaled),
         }))
         .sort((a, b) =>
@@ -5585,10 +6230,10 @@ export class InvestmentTransactionsService {
 
     return {
       transactionCount: rows.length,
-      totalAmount: roundMoney(totalAmountScaled / 10000),
-      totalCommission: roundMoney(totalCommissionScaled / 10000),
+      totalAmount: sumMoney(amounts, FIAT_MONEY_DECIMALS),
+      totalCommission: sumMoney(commissions, FIAT_MONEY_DECIMALS),
       incomeByCurrency: incomeByCurrencyOf(incomeScaledByCurrency),
-      totalQuantity: round8(totalQuantityScaled / 1e8),
+      totalQuantity: sumMoney(quantities, 8),
       actionCounts,
       groupedBy: options.groupBy ?? null,
       groups,
@@ -5686,6 +6331,16 @@ export class InvestmentTransactionsService {
       const transactions = await manager.find(InvestmentTransaction, {
         where: { userId },
       });
+      // Refused as a whole, before any write: an embedded row is the cash side
+      // of a split line, and removing it would leave the line charging cash.
+      if (transactions.some((t) => t.transactionSplitId != null)) {
+        throw new BadRequestException(
+          tr(
+            "errors.securities.embeddedDeleteAllLocked",
+            "Some investment transactions are part of split transactions. Remove those split lines on their parent transactions first, then delete all investment transactions.",
+          ),
+        );
+      }
       const transactionsDeleted = transactions.length;
       deletedSecurityIds = transactions.map((t) => t.securityId);
 
@@ -5701,6 +6356,10 @@ export class InvestmentTransactionsService {
           linkedCashTxIds,
           userId,
         );
+
+        await assertReconciledRowsMutable(manager, userId, [
+          ...cashTransactions.values(),
+        ]);
 
         for (const cashTx of cashTransactions.values()) {
           const removed = await manager.delete(Transaction, {

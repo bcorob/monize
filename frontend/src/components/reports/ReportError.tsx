@@ -2,12 +2,15 @@
 
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/Button';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface ReportErrorProps {
   /** Optional override message; defaults to a generic load-failure note. */
   message?: string;
   /** When provided, renders a "Try Again" button that re-runs the fetch. */
   onRetry?: () => void;
+  /** Drops the card chrome, for use inside a panel that is already a card. */
+  inline?: boolean;
 }
 
 /**
@@ -16,10 +19,16 @@ interface ReportErrorProps {
  * genuinely no data or the request had failed. Paired with `useReportData`, this
  * gives every adopting report a visible, retryable error state.
  */
-export function ReportError({ message, onRetry }: ReportErrorProps) {
+export function ReportError({
+  message,
+  onRetry,
+  inline = false,
+}: ReportErrorProps) {
   const t = useTranslations('reports');
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6 text-center">
+    <div
+      className={inline ? 'py-4 text-center' : `${CARD_CLASS} p-6 text-center`}
+    >
       <p className="text-sm text-red-600 dark:text-red-400">
         {message || t('error.defaultMessage')}
       </p>

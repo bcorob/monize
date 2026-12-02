@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "Asistente AI",
-    "subtitle": "Haz preguntas sobre tus finanzas en lenguaje natural"
+    "subtitle": "Haz preguntas sobre tus finanzas en lenguaje natural",
+    "eyebrow": "Asistente"
   },
   "bubble": {
     "launcherAriaLabel": "Abrir el asistente AI",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "Omitida",
     "reconciledBadge": "Conciliada",
     "reconciledWarning": "Esta transacción está conciliada. Modificarla afectará a una conciliación completada.",
+    "splitLineDeleteNote": "Esto elimina solo esta línea de transferencia de la transacción dividida con {payee} del {date} y recalcula el total de la división. La división y sus otras líneas se conservan.",
+    "splitLineDeleteNoteNoPayee": "Esto elimina solo esta línea de transferencia de la transacción dividida del {date} y recalcula el total de la división. La división y sus otras líneas se conservan.",
     "investmentActions": {
       "BUY": "Comprar",
       "SELL": "Vender",
@@ -232,7 +235,7 @@
     "tagColor": "Color",
     "tagIcon": "Icono",
     "tagRemovedFrom": "Se quita de",
-    "tagCarriedCount": "{count, plural, =0 {ninguna transacción} one {# transacción o línea de división} other {# transacciones y líneas de división}}",
+    "tagCarriedCount": "{count, plural, =0 {ningún registro} one {# registro (transacción, línea de división, transacción programada o valor)} other {# registros (transacciones, líneas de división, transacciones programadas y valores)}}",
     "createRuleTitle": "¿Crear esta regla?",
     "updateRuleTitle": "¿Aplicar esta edición de la regla?",
     "deleteRuleTitle": "¿Eliminar esta regla?",

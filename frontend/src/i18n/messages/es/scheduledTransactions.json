@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Fecha modificada para esta ocurrencia",
     "splitBadge": "División ({count})",
     "autoPostBadge": "Activo",
+    "autoPostNextOnBadge": "Próxima sí",
+    "autoPostNextOffBadge": "Próxima no",
+    "autoPostNextOnTitle": "La ocurrencia del {date} se registra automáticamente, aunque esta factura normalmente se registra a mano. Cámbialo en Editar ocurrencia.",
+    "autoPostNextOffTitle": "La ocurrencia del {date} queda para que la registres tú, aunque esta factura normalmente se registra automáticamente. Cámbialo en Editar ocurrencia.",
     "inactiveSuffix": " — Inactiva",
     "actionTitles": {
       "post": "Registrar transacción",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "Registrar {action} {security} en {account}. Ajusta la cantidad / precio / total a continuación si esta ocurrencia difiere.",
     "descriptionTransfer": "Registrar transferencia \"{name}\" desde {sourceAccount} hacia {targetAccount}.",
     "descriptionRegular": "Registrar \"{name}\" en {account}. Modifica los valores a continuación si es necesario solo para este registro.",
+    "paymentWebsite": "Sitio web de pago: <link>{site}</link>",
     "transactionDateLabel": "Fecha de transacción",
     "todayButton": "Hoy",
     "quantityLabel": "Cantidad (acciones)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "El monto total es obligatorio"
     },
     "estimatedHint": "Este importe es la estimación para esta ocurrencia. Si lo deja tal cual, la ocurrencia seguirá la estimación a medida que lleguen nuevos pagos. {detail}",
-    "keepEstimate": "Mantener este importe aunque nuevos pagos cambien la estimación"
+    "keepEstimate": "Mantener este importe aunque nuevos pagos cambien la estimación",
+    "autoPostLabel": "Registrar automáticamente al vencer",
+    "autoPostNeedsAmount": "Introduce el importe de esta ocurrencia para registrarla automáticamente. Mientras siga la estimación, la confirmas registrándola tú mismo."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Seleccionar cuenta destino...",
     "transferAmountLabel": "Monto de transferencia",
     "transferCategoryLabel": "Categoría (opcional)",
-    "transferCategoryNote": "Opcional: categoriza esta transferencia (p. ej., una aportación de inversión periódica) para que aparezca en el desglose mensual por categorías. No cuenta como ingreso ni como gasto.",
+    "transferCategoryNote": "Opcional: categorice esta transferencia (p. ej., una aportación de inversión recurrente). Una categoría de transferencia la muestra bajo esa categoría en el desglose mensual por categorías. No cuenta como ingreso ni como gasto.",
     "actionLabel": "Acción",
     "securityLabel": "Valor",
     "securityPlaceholder": "Seleccionar valor...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Registrar automáticamente al vencer",
     "tagsLabel": "Etiquetas",
     "tagsPlaceholder": "Seleccionar etiquetas...",
+    "paymentWebsiteLabel": "Sitio web de pago",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Crear nueva etiqueta...",
     "newTagTitle": "Nueva etiqueta",
     "noPriceHistory": "No hay historial de precios para este valor. Ingresa el precio manualmente.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "El nombre es obligatorio",
-    "dueDateRequired": "La fecha de vencimiento es obligatoria"
+    "dueDateRequired": "La fecha de vencimiento es obligatoria",
+    "paymentWebsiteInvalid": "Introduce una dirección web, p. ej., example.com"
   },
   "estimate": {
     "thePayee": "este beneficiario",

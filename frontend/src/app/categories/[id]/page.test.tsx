@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act, fireEvent, waitFor, within } from '@/test/render';
 import CategoryDetailPage from './page';
+import { notifyUndoRedo } from '@/lib/undoRedoSignal';
+import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import type { Category, CategoryDetail } from '@/types/category';
 import type { TransactionSummary } from '@/types/transaction';
 
@@ -78,7 +80,7 @@ vi.mock('@/lib/categories', () => ({
     getAll: (...args: unknown[]) => mockGetAllCategories(...args),
     update: (...args: unknown[]) => mockUpdateCategory(...args),
     delete: (...args: unknown[]) => mockDeleteCategory(...args),
-    getTransactionCount: (...args: unknown[]) => mockGetTransactionCount(...args),
+    getUsage: (...args: unknown[]) => mockGetTransactionCount(...args),
     reassignTransactions: (...args: unknown[]) => mockReassignTransactions(...args),
   },
 }));
@@ -129,7 +131,7 @@ function categoryFixture(overrides: Partial<Category> = {}): Category {
     effectiveIcon: null,
     autoSign: null,
     effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-15T00:00:00.000Z',
     ...overrides,
@@ -150,7 +152,7 @@ function categoryListFixture(): Category[] {
       autoSign: null,
       effectiveAutoSign: true,
     }),
-    categoryFixture({ id: 'cat-2', name: 'Salary', isIncome: true }),
+    categoryFixture({ id: 'cat-2', name: 'Salary', categoryType: 'income' }),
   ];
 }
 
@@ -253,6 +255,109 @@ describe('CategoryDetailPage', () => {
     expect(screen.getByTestId('chart')).toBeInTheDocument();
   });
 
+  it('says the schedules failed, not that nothing is scheduled, and retries only the schedules', async () => {
+    vi.mocked(scheduledTransactionsApi.getAll).mockRejectedValueOnce(
+      new Error('500'),
+    );
+    await renderPage();
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /Couldn't load the scheduled bills\./,
+    );
+    expect(
+      screen.queryByText('Nothing scheduled in this category'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('Top Payees')).toBeInTheDocument();
+    const categoryCalls = mockGetAllCategories.mock.calls.length;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByText('Nothing scheduled in this category'),
+    ).toBeInTheDocument();
+    expect(mockGetAllCategories).toHaveBeenCalledTimes(categoryCalls);
+  });
+
+  it('says the category list failed where it is needed, and retries only the categories', async () => {
+    mockGetAllCategories.mockRejectedValueOnce(new Error('500'));
+    await renderPage();
+
+    const alerts = screen
+      .getAllByRole('alert')
+      .map((el) => el.textContent ?? '');
+    expect(
+      alerts.some((t) => /category list, so the scheduled bills/.test(t)),
+    ).toBe(true);
+    // The overview's subcategory breakdown says so too, not "no subcategories".
+    expect(
+      alerts.some((t) => /category list, so the subcategories/.test(t)),
+    ).toBe(true);
+    expect(
+      screen.queryByText('This category has no subcategories'),
+    ).not.toBeInTheDocument();
+    // The Subcategories tab is offered even though the list is unknown, and says why.
+    fireEvent.click(screen.getByRole('tab', { name: /Subcategories/ }));
+    expect(
+      screen.getByText(/category list, so the subcategories/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText('Nothing scheduled in this category'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Couldn't load the scheduled bills\./),
+    ).not.toBeInTheDocument();
+    const scheduledCalls = vi.mocked(scheduledTransactionsApi.getAll).mock.calls
+      .length;
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Try Again' })[0]);
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Couldn't load the category list/),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Overview/ }));
+    expect(
+      screen.getByText('Nothing scheduled in this category'),
+    ).toBeInTheDocument();
+    expect(vi.mocked(scheduledTransactionsApi.getAll)).toHaveBeenCalledTimes(
+      scheduledCalls,
+    );
+  });
+
+  it('shows the scheduled panel as loading, not empty, until the schedules answer', async () => {
+    vi.mocked(scheduledTransactionsApi.getAll).mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    await renderPage();
+
+    expect(
+      screen.queryByText('Nothing scheduled in this category'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('re-reads the schedules and the categories after an undo or an AI action', async () => {
+    await renderPage();
+    const scheduledCalls = vi.mocked(scheduledTransactionsApi.getAll).mock.calls
+      .length;
+    const categoryCalls = mockGetAllCategories.mock.calls.length;
+
+    await act(async () => {
+      notifyUndoRedo();
+    });
+
+    expect(vi.mocked(scheduledTransactionsApi.getAll).mock.calls.length).toBe(
+      scheduledCalls + 1,
+    );
+    expect(mockGetAllCategories.mock.calls.length).toBe(categoryCalls + 1);
+  });
+
   it('titles a subcategory page "Parent: Child"', async () => {
     routeParams.current = { id: 'cat-1a' };
     mockGetDetail.mockResolvedValue(
@@ -270,7 +375,7 @@ describe('CategoryDetailPage', () => {
 
   it('frames an income category as received, not spent', async () => {
     mockGetDetail.mockResolvedValue(
-      detailFixture({ category: categoryFixture({ isIncome: true }) }),
+      detailFixture({ category: categoryFixture({ categoryType: 'income' }) }),
     );
 
     await renderPage();
@@ -350,6 +455,17 @@ describe('CategoryDetailPage', () => {
     );
   });
 
+  it('marks an account row that includes an estimated amount', async () => {
+    const base = detailFixture();
+    mockGetDetail.mockResolvedValue(
+      detailFixture({ accounts: [{ ...base.accounts[0], provisionalCount: 1 }] }),
+    );
+    await renderPage();
+
+    const row = screen.getByText('Chequing').closest('li') as HTMLElement;
+    expect(within(row).getByTestId('provisional-mark')).toBeInTheDocument();
+  });
+
   it('filters by category and account together when an account row is clicked', async () => {
     await renderPage();
 
@@ -398,7 +514,7 @@ describe('CategoryDetailPage', () => {
   });
 
   it('deletes the category and leaves for the list', async () => {
-    mockGetTransactionCount.mockResolvedValue(0);
+    mockGetTransactionCount.mockResolvedValue({ count: 0, movableCount: 0 });
     mockDeleteCategory.mockResolvedValue(undefined);
 
     await renderPage();
@@ -411,9 +527,26 @@ describe('CategoryDetailPage', () => {
       fireEvent.click(screen.getAllByRole('button', { name: /Delete/ }).at(-1)!);
     });
 
-    expect(mockDeleteCategory).toHaveBeenCalledWith('cat-1');
+    expect(mockDeleteCategory).toHaveBeenCalledWith('cat-1', undefined);
     expect(mockReassignTransactions).not.toHaveBeenCalled();
     expect(mockPush).toHaveBeenCalledWith('/categories');
+  });
+
+  it('reassigns and deletes in one DELETE request when the category has transactions', async () => {
+    mockGetTransactionCount.mockResolvedValue({ count: 3, movableCount: 3 });
+    mockDeleteCategory.mockResolvedValue(undefined);
+
+    await renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /Delete/ }).at(-1)!);
+    });
+
+    expect(mockDeleteCategory).toHaveBeenCalledWith('cat-1', null);
+    expect(mockReassignTransactions).not.toHaveBeenCalled();
   });
 
   describe('Top Payees range toggle', () => {
@@ -516,7 +649,7 @@ describe('CategoryDetailPage', () => {
       resolveSlowRead = resolve;
     });
     const salary = detailFixture({
-      category: categoryFixture({ id: 'cat-2', name: 'Salary', isIncome: true }),
+      category: categoryFixture({ id: 'cat-2', name: 'Salary', categoryType: 'income' }),
     });
     mockGetDetail.mockImplementation((id: string) =>
       id === 'cat-1' ? slowRead : Promise.resolve(salary),

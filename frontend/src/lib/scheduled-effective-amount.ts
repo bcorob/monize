@@ -114,6 +114,92 @@ export function overrideEffectiveAmount(
 }
 
 /**
+ * The signed sum of a split's transfer lines, read from the TEMPLATE (or from
+ * `override` when it restates the lines). Only for a surface with no server
+ * occurrence; one that has it reads `ScheduledOccurrence.transferLineTotal`.
+ */
+export function templateTransferLineTotal(
+  st: ScheduledTransaction,
+  override?: ScheduledTransactionOverride | null,
+): number {
+  return sumMoney(
+    effectiveTransferLines(st, override).map((l) => Number(l.amount)),
+    moneyDecimalsForCurrency(st.currencyCode),
+  );
+}
+
+/** The transfer lines an occurrence carries: an override's own, none when it unsplits, else the template's. */
+function effectiveTransferLines(
+  st: ScheduledTransaction,
+  override?: ScheduledTransactionOverride | null,
+) {
+  const lines =
+    override?.isSplit === true && override.splits?.length
+      ? override.splits
+      : override?.isSplit === false || !st.isSplit
+        ? []
+        : (st.splits ?? []);
+  return lines.filter((l) => l.transferAccountId);
+}
+
+/**
+ * What the schedule's next occurrence credits to each destination account of
+ * its transfer: a plain transfer's destination receives the source leg
+ * negated, a split's transfer line its own amount negated. `amount` is `null`
+ * when the credit is unknown (the source leg's amount is unknown), and
+ * `currencyCode` is the SOURCE's: the occurrence carries no destination
+ * amount, so a destination in another currency cannot state the credit.
+ */
+export function nextOccurrenceTransferCredits(
+  st: ScheduledTransaction,
+): { destinationId: string; amount: number | null; currencyCode: string }[] {
+  const lines = effectiveTransferLines(st, st.nextOverride);
+  // An override that turns a plain transfer into a split replaces its single
+  // destination with the override's own lines.
+  // Its lines are then the whole answer, even when none is a transfer line
+  // (category lines only credit nothing).
+  // `isSplit: true` with no lines is not one: the posting then still makes the
+  // plain transfer, as `effectiveTransferLines` reads it.
+  const overriddenToSplit = st.nextOverride?.isSplit === true && !!st.nextOverride.splits?.length;
+  if (st.isTransfer && st.transferAccountId && !overriddenToSplit) {
+    const { amount, currencyCode } = nextOccurrenceEffectiveAmount(st);
+    return [{ destinationId: st.transferAccountId, amount: amount === null ? null : -amount, currencyCode }];
+  }
+  // An override that restates only the amount of a split leaves its template
+  // lines in place, and the posting writes those lines under the overridden
+  // parent amount; the credit that results is not what the lines state.
+  // Decided by the stored override (as `occurrenceFollowsEstimate` does), so a
+  // date-only override, or an estimate, keeps the lines' credits known.
+  const amountOnlyOverride = st.nextOverride?.amount != null && st.nextOverride.isSplit == null;
+  // Line amounts are stored in the schedule's own currency.
+  return lines.map((l) => ({
+    destinationId: l.transferAccountId as string,
+    amount: amountOnlyOverride ? null : -Number(l.amount),
+    currencyCode: st.currencyCode,
+  }));
+}
+
+/**
+ * The occurrence as real income or spending: its amount (and the direction it
+ * decides) less the split's transfer lines, which move money between the user's
+ * own accounts. `lineTotal` is signed (negative: out of the source account).
+ * Rounded at the occurrence's own currency; an unknown amount stays unknown.
+ */
+export function withoutTransferLines<
+  T extends { amount: number | null; currencyCode: string; directionAmount?: number | null },
+>(occurrence: T, lineTotal: number): T {
+  if (lineTotal === 0) return occurrence;
+  const decimals = moneyDecimalsForCurrency(occurrence.currencyCode);
+  const less = (v: number) => sumMoney([v, -lineTotal], decimals);
+  return {
+    ...occurrence,
+    // A known direction loses the transfer part even when the amount is unknown.
+    ...(occurrence.amount !== null && { amount: less(occurrence.amount) }),
+    ...(occurrence.directionAmount != null && { directionAmount: less(occurrence.directionAmount) }),
+  };
+}
+
+/**
  * The amount the schedule's *next* occurrence would post today -- the one figure
  * a surface listing "what is coming up" should show. Honours the per-occurrence
  * override on that date when the server sent one.
@@ -157,6 +243,21 @@ export function estimatedOccurrenceAmount(
 ): number | null | undefined {
   if (st.amountIsEstimated !== true) return undefined;
   return estimateAmountOn(st.amountEstimate, dueDate);
+}
+
+/**
+ * A foreign-currency bill's estimate for an occurrence falling on `dueDate`
+ * in the biller's currency (issue #2458), the foreign amount its posting
+ * converts at the posting date's rate: `undefined` when `st` is not an
+ * estimated foreign-currency bill, `null` when the estimate is unknown for
+ * that month.
+ */
+export function estimatedOccurrenceOriginalAmount(
+  st: ScheduledTransaction,
+  dueDate: string,
+): number | null | undefined {
+  if (st.amountIsEstimated !== true || !st.originalCurrencyCode) return undefined;
+  return estimateEntryOn(st.amountEstimate, dueDate)?.originalAmount ?? null;
 }
 
 /**
@@ -287,6 +388,16 @@ export function occurrenceTouchesAccounts(
   return occurrenceAccountIds(occurrence, schedule, accountsById).some((id) =>
     scope.has(id),
   );
+}
+
+/**
+ * Whether the next occurrence posts itself once due: the server's answer, which
+ * folds in that occurrence's own choice (an occurrence opted into or out of the
+ * schedule's auto-posting), never the schedule's `autoPost` alone, which is only
+ * the fallback for an older backend.
+ */
+export function nextOccurrenceAutoPosts(st: ScheduledTransaction): boolean {
+  return st.nextOccurrenceAutoPosts ?? st.autoPost;
 }
 
 /**

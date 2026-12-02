@@ -4,7 +4,8 @@
     "subtitle": "在交易创建或导入时，自动填写标签、分类和收款方",
     "createButton": "创建规则",
     "loading": "正在加载规则...",
-    "totalCount": "{count, plural, other {# 条规则}}"
+    "totalCount": "{count, plural, other {# 条规则}}",
+    "eyebrow": "自动化"
   },
   "empty": {
     "title": "还没有规则",
@@ -232,6 +233,7 @@
       "directionFrom": "收入:资金来自另一个账户",
       "clearCategory": "清除分类",
       "clearCategoryHelp": "转账没有分类。关闭此项可保留交易已有的分类。",
+      "convertCategory": "转账类别（可选）",
       "splitPayee": "交易的收款方(可选)",
       "splitHint": "每个部分的金额取自上方模式中的捕获值,或取剩余部分。各部分之和必须等于交易金额,否则规则不会改动该交易。",
       "splitNoCaptures": "尚未定义任何捕获值。请在上方的模式中用花括号写一个名称,例如 PRINCIPAL: {example},即可在此用作金额。",
@@ -277,7 +279,8 @@
         "interestCategory": "利息分类（可选）",
         "interestCategoryPlaceholder": "该贷款自己的利息分类",
         "autoPostTitle": "该贷款的计划付款会自动过账",
-        "autoPostBody": "该贷款的计划付款已开启自动过账，这样它和此规则结算的银行扣款会同时偿还同一期。请关闭该计划付款的自动过账。"
+        "autoPostBody": "该贷款的计划付款已开启自动过账，这样它和此规则结算的银行扣款会同时偿还同一期。请关闭该计划付款的自动过账。",
+        "autoPostBodyOccurrence": "该贷款计划付款即将到来的某一期已设为自动过账，这样它和此规则结算的银行扣款可能都会偿还这一期。请在“编辑发生”中关闭该期的自动过账。"
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "已对账并被锁定",
-      "transfer_leg_category": "是转账，转账没有分类",
+      "transfer_category_on_category_row": "它不是转账，转账类别只能用于转账",
       "split_category": "已拆分，因此分类属于各拆分项",
       "cross_owner_transfer_payee": "是转给其他所有者的转账，此规则不能更改其收款方",
       "empty_render": "某个操作的文本对它而言为空",

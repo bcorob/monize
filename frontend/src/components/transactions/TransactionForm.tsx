@@ -1,5 +1,6 @@
 'use client';
 
+import { categoryFitsHolder, signByCategoryType, type CategoryHolder } from '@/lib/category-type';
 import { SharedLinkedTransactionNotice } from "@/components/shared-expenses/SharedLinkedTransactionNotice";
 import { isSharedPaymentAccount } from "@/lib/shared-bank-eligibility";
 
@@ -13,6 +14,7 @@ import { z } from 'zod';
 import toast from 'react-hot-toast';
 import { Select } from '@/components/ui/Select';
 import { SplitEditor, SplitRow, createEmptySplits, toSplitRows, toCreateSplitData } from './SplitEditor';
+import { splitTotalSigningCategoryId } from './split-rows';
 import { receivedAmountToSend } from './split-transfer-currency';
 import { NormalTransactionFields } from './NormalTransactionFields';
 import { SplitTransactionFields } from './SplitTransactionFields';
@@ -42,13 +44,16 @@ import { MultiSelect } from '@/components/ui/MultiSelect';
 import { Modal } from '@/components/ui/Modal';
 import { TagForm } from '@/components/tags/TagForm';
 import { transactionsApi } from '@/lib/transactions';
-import { getLocalDateString, resolveTimezone, isoToDatetimeLocal, datetimeLocalToIso, formatDatetimeLocal, parseDatetimeFromFormat } from '@/lib/utils';
+import { resolveTimezone, isoToDatetimeLocal, datetimeLocalToIso, formatDatetimeLocal, parseDatetimeFromFormat } from '@/lib/utils';
 import {
   LAST_TRANSACTION_DATE_KEY,
   getRememberedTransactionDate,
   rememberTransactionDate,
 } from '@/lib/lastTransactionDate';
 import { payeesApi } from '@/lib/payees';
+import { useLastUsedPayeeCategory } from './useLastUsedPayeeCategory';
+import { isLinkablePurchase } from '@/lib/warranties';
+import { createPayeeFromName } from '@/lib/payee-create';
 import { categoriesApi } from '@/lib/categories';
 import { createCategoryFromInput } from '@/lib/category-create';
 import { accountsApi } from '@/lib/accounts';
@@ -65,7 +70,8 @@ import { ContactLookupDialog } from '@/components/payees/ContactLookupDialog';
 import { useContactLookupAvailable } from '@/hooks/useContactLookupAvailable';
 import { usePayeeContactLookup } from '@/hooks/usePayeeContactLookup';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
-import { buildCategoryTree, signAmountByCategory } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions, signAmountByCategory } from '@/lib/categoryUtils';
+import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -88,6 +94,9 @@ import {
 } from '@/hooks/useTransactionSubmitMode';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
 import { NoteLinks } from '@/components/ui/LinkifiedText';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
+import type { TransactionFormDraft } from './transaction-form-draft';
+import { splitTransferParent, splitTransferLine } from '@/lib/split-transfer-leg';
 
 const logger = createLogger('TransactionForm');
 
@@ -116,8 +125,19 @@ function transferSourceAmount(source: Transaction): number {
   return Math.abs(Number(transferSourceLeg(source).amount));
 }
 
-/** The FROM (negative) leg of a transfer, whichever leg the form was opened on. */
+/**
+ * The FROM (negative) leg of a transfer, whichever leg the form was opened on.
+ * For the receiving leg of a split transfer the linked row is the split PARENT,
+ * whose amount is the total of every line, so the source figure is the line's
+ * own (the parent's currency); a line that was not loaded falls back to this
+ * leg, never to the parent's total, which would re-price the transfer on save.
+ */
 function transferSourceLeg(source: Transaction): Transaction {
+  const parent = splitTransferParent(source);
+  if (parent) {
+    const line = splitTransferLine(source);
+    return { ...parent, amount: line ? line.amount : -Math.abs(Number(source.amount)) };
+  }
   const linked = source.linkedTransaction;
   return Number(source.amount) >= 0 && linked ? linked : source;
 }
@@ -214,6 +234,16 @@ interface TransactionFormProps {
    * filled in (the command palette's action). Ignored when editing or duplicating.
    */
   defaultPayee?: { id: string; name: string; defaultCategoryId?: string | null };
+  /**
+   * A new entry started somewhere else (Quick Add's Full Form): its mode,
+   * accounts, signed amount, date, payee, category and description. Read only
+   * when creating; an edit or a duplicate ignores it. It replaces
+   * `defaultPayee` and `defaultCategoryId`, and its account and date win over
+   * `defaultAccountId` and `defaultDate` where it names them: those describe
+   * the page, the draft describes the entry. A seeded form counts as unsaved
+   * work, so closing it asks first.
+   */
+  draft?: TransactionFormDraft;
   onSuccess?: () => void;
   onCancel?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
@@ -260,6 +290,14 @@ interface TransactionFormProps {
    * line lists the warranties without links.
    */
   onOpenWarranty?: (warrantyId: string) => void;
+  /**
+   * The Warranties line's "Link Existing" linked a warranty to this saved
+   * transaction; the host refreshes what shows its warranty count (the
+   * register's badge). Leave it off and the line offers no Link Existing, so
+   * a host that cannot refresh never shows a stale count. Offered only on a
+   * row a warranty can link to (`isLinkablePurchase`).
+   */
+  onWarrantyLinked?: () => void;
 }
 
 interface TransactionFormFieldsProps extends TransactionFormProps {
@@ -273,7 +311,7 @@ type AfterCreate = 'addWarranty';
 // Transaction mode type
 type TransactionMode = 'normal' | 'split' | 'transfer';
 
-function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, defaultCategoryId, defaultDate, defaultPayee, onSuccess, onCancel, onDirtyChange, submitRef, onCreateAnother, initialStagedFiles, onAddWarranty, onAddWarrantyAfterCreate, onShareAfterCreate, onOpenWarranty }: TransactionFormFieldsProps) {
+function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, defaultCategoryId, defaultDate, defaultPayee, draft, onSuccess, onCancel, onDirtyChange, submitRef, onCreateAnother, initialStagedFiles, onAddWarranty, onAddWarrantyAfterCreate, onShareAfterCreate, onOpenWarranty, onWarrantyLinked }: TransactionFormFieldsProps) {
   const t = useTranslations('transactions');
   const th = useTranslations('help');
   const sharedT = useTranslations('sharedExpenses');
@@ -286,6 +324,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   const showCreatedAt = usePreferencesStore((s) => s.preferences?.showCreatedAt ?? false);
   const timeFormat = usePreferencesStore((s) => s.preferences?.timeFormat ?? '24h');
   const timezonePref = usePreferencesStore((s) => s.preferences?.timezone);
+  const userToday = useFinancialToday();
   const [isLoading, setIsLoading] = useState(false);
   // Set on the click, before validation resolves: `isLoading` is set only
   // once it has, so it cannot stop a second click from creating the row twice.
@@ -311,20 +350,32 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   const [tags, setTags] = useState<Tag[]>([]);
   // initSource: the transaction to pre-fill from (either editing or duplicating)
   const initSource = transaction || duplicateFrom;
-  const newEntryPayee = initSource ? undefined : defaultPayee;
+  // A draft seeds a new entry only, and over the page's own defaults.
+  const newEntryDraft = initSource ? undefined : draft;
+  const draftCategoryId = newEntryDraft?.categoryId || undefined;
+  // A transfer's payee is the transfer form's own field, so the draft's payee
+  // goes there in Transfer mode and here otherwise.
+  const draftPayeeId = newEntryDraft?.mode === 'normal' ? newEntryDraft.payeeId || '' : '';
+  const draftPayeeName = newEntryDraft?.mode === 'normal' ? newEntryDraft.payeeName || '' : '';
+  const newEntryPayee = initSource || newEntryDraft ? undefined : defaultPayee;
   const payeeCategoryId = newEntryPayee?.defaultCategoryId || undefined;
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
     initSource?.tags?.map(t => t.id) || []
   );
-  const [selectedPayeeId, setSelectedPayeeId] = useState<string>(initSource?.payeeId || newEntryPayee?.id || '');
+  const [selectedPayeeId, setSelectedPayeeId] = useState<string>(
+    initSource?.payeeId || newEntryPayee?.id || draftPayeeId,
+  );
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
-    initSource?.categoryId || (initSource ? '' : payeeCategoryId || defaultCategoryId || '')
+    initSource?.categoryId ||
+      (initSource ? '' : newEntryDraft ? draftCategoryId || '' : payeeCategoryId || defaultCategoryId || ''),
   );
   const [, setCategoryName] = useState<string>('');
   // Tracks whether the current categoryId was set by the asset-account auto-fill
   // (so we can clear it when switching away to a non-asset account). A payee's
   // category is the reader's choice of payee, as when one is picked in the form.
-  const categoryWasAutoSetRef = useRef<boolean>(!initSource && !!defaultCategoryId && !payeeCategoryId);
+  const categoryWasAutoSetRef = useRef<boolean>(
+    !initSource && !newEntryDraft && !!defaultCategoryId && !payeeCategoryId,
+  );
 
   // ─── new payee's contact details ──────────────────────────────────────
   //
@@ -354,6 +405,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
 
   // Determine initial mode based on transaction or duplicateFrom
   const getInitialMode = (): TransactionMode => {
+    if (newEntryDraft) return newEntryDraft.mode === 'transfer' ? 'transfer' : 'normal';
     if (initSource?.isTransfer) return 'transfer';
     if (initSource?.isSplit) return 'split';
     return 'normal';
@@ -409,7 +461,9 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
 
   // Transfer state - initialize from linked transaction if editing a transfer
   const [transferToAccountId, setTransferToAccountId] = useState<string>(
-    initialTransferAccounts.toAccountId
+    newEntryDraft?.mode === 'transfer'
+      ? newEntryDraft.toAccountId || ''
+      : initialTransferAccounts.toAccountId,
   );
 
   // Target amount for cross-currency transfers
@@ -424,10 +478,14 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   });
   // Transfer payee (optional)
   const [transferPayeeId, setTransferPayeeId] = useState<string>(
-    initSource?.isTransfer ? (initSource.payeeId || '') : '',
+    initSource?.isTransfer
+      ? (initSource.payeeId || '')
+      : newEntryDraft?.mode === 'transfer' ? newEntryDraft.payeeId || '' : '',
   );
   const [transferPayeeName, setTransferPayeeName] = useState<string>(
-    initSource?.isTransfer ? (initSource.payeeName || '') : '',
+    initSource?.isTransfer
+      ? (initSource.payeeName || '')
+      : newEntryDraft?.mode === 'transfer' ? newEntryDraft.payeeName || '' : '',
   );
 
   // Foreign-currency entry state. `entryCurrency` is the currency the user is
@@ -436,11 +494,23 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   // (account-currency units per 1 unit of entryCurrency). On a new transaction
   // the entry currency is seeded from the sticky remembered currency; when
   // editing/duplicating a foreign transaction it comes from the source.
+  // A draft starts in its own entry currency: a figure typed in another
+  // currency comes in as that currency and amount, exactly as a duplicate of a
+  // foreign-entry row does, and anything else in the account's currency rather
+  // than the remembered one. With no stored rate, the rate is fetched for the
+  // date below, as on any new foreign entry.
+  const draftForeign =
+    newEntryDraft?.mode === 'normal' &&
+    newEntryDraft.originalCurrencyCode &&
+    newEntryDraft.originalAmount !== undefined
+      ? { currencyCode: newEntryDraft.originalCurrencyCode, amount: newEntryDraft.originalAmount }
+      : undefined;
   const [entryCurrency, setEntryCurrency] = useState<string>(
-    initSource?.originalCurrencyCode || (initSource ? '' : getRememberedTransactionCurrency()),
+    initSource?.originalCurrencyCode ||
+      (initSource ? '' : newEntryDraft ? draftForeign?.currencyCode ?? '' : getRememberedTransactionCurrency()),
   );
   const [foreignAmount, setForeignAmount] = useState<number | undefined>(
-    initSource?.originalAmount != null ? Number(initSource.originalAmount) : undefined,
+    initSource?.originalAmount != null ? Number(initSource.originalAmount) : draftForeign?.amount,
   );
   const [fxRate, setFxRate] = useState<number | null>(
     initSource?.originalCurrencyCode ? Number(initSource.exchangeRate) : null,
@@ -472,7 +542,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
             ? initialTransferAccounts.fromAccountId
             : initSource.accountId,
           // For duplicates, use today's date; for edits, use the original date
-          transactionDate: duplicateFrom ? getLocalDateString() : initSource.transactionDate,
+          transactionDate: duplicateFrom ? userToday : initSource.transactionDate,
           payeeId: initSource.payeeId || '',
           payeeName: initSource.payeeName || '',
           categoryId: initSource.categoryId || '',
@@ -487,18 +557,36 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           referenceNumber: initSource.referenceNumber || '',
           status: duplicateFrom ? TransactionStatus.UNRECONCILED : (initSource.status || TransactionStatus.UNRECONCILED),
         }
-      : {
-          accountId: defaultAccountId || '',
-          payeeId: defaultPayee?.id || '',
-          payeeName: defaultPayee?.name || '',
-          categoryId: payeeCategoryId || defaultCategoryId || '',
-          transactionDate: defaultDate || getRememberedTransactionDate(LAST_TRANSACTION_DATE_KEY),
-          currencyCode: defaultCurrency,
-          status: TransactionStatus.UNRECONCILED,
-        },
+      : newEntryDraft
+        ? {
+            accountId: newEntryDraft.accountId || defaultAccountId || '',
+            payeeId: draftPayeeId,
+            payeeName: draftPayeeName,
+            // The draft's own; an asset account's category is filled by the
+            // account effect below, for whichever account the draft names.
+            categoryId: draftCategoryId || '',
+            transactionDate:
+              newEntryDraft.date || defaultDate || getRememberedTransactionDate(LAST_TRANSACTION_DATE_KEY, userToday),
+            // A foreign figure's account-currency amount is derived from it once
+            // the rate arrives, so the draft's own is not seeded beside it.
+            ...(newEntryDraft.amount !== undefined && !draftForeign ? { amount: newEntryDraft.amount } : {}),
+            currencyCode: defaultCurrency,
+            description: newEntryDraft.description || '',
+            status: TransactionStatus.UNRECONCILED,
+          }
+        : {
+            accountId: defaultAccountId || '',
+            payeeId: defaultPayee?.id || '',
+            payeeName: defaultPayee?.name || '',
+            categoryId: payeeCategoryId || defaultCategoryId || '',
+            transactionDate: defaultDate || getRememberedTransactionDate(LAST_TRANSACTION_DATE_KEY, userToday),
+            currencyCode: defaultCurrency,
+            status: TransactionStatus.UNRECONCILED,
+          },
   });
 
-  useFormDirtyNotify(isDirty, onDirtyChange);
+  // An entry handed over from elsewhere is unsaved work from the first render.
+  useFormDirtyNotify(isDirty || !!newEntryDraft, onDirtyChange);
 
   const watchedAccountId = useWatch({ control, name: 'accountId' });
   const watchedAmount = useWatch({ control, name: 'amount' });
@@ -640,22 +728,27 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
     [selectedIsJoint, jointRefData, payees],
   );
 
-  // Memoize category tree to avoid rebuilding on every render
-  const categoryTree = useMemo(
-    () => buildCategoryTree(effectiveCategories),
+  // The category pickers, by what holds the category (INV-CATEGORY-001): an
+  // ordinary row offers Income and Expense only; a transfer every type,
+  // Transfer categories first.
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(effectiveCategories, 'category', (category, label) => ({
+        value: category.id,
+        label,
+        icon: categoryPickerIcon(category),
+      })),
     [effectiveCategories],
   );
-
-  // Memoize category options for combobox
-  const categoryOptions = useMemo(() => categoryTree.map(({ category }) => {
-    const parentCategory = category.parentId
-      ? effectiveCategories.find(c => c.id === category.parentId)
-      : null;
-    return {
-      value: category.id,
-      label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-    };
-  }), [categoryTree, effectiveCategories]);
+  const transferCategoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(effectiveCategories, 'transfer', (category, label) => ({
+        value: category.id,
+        label,
+        icon: categoryPickerIcon(category),
+      })),
+    [effectiveCategories],
+  );
 
   // Memoize tag options for multiselect
   // Tags are per-user, so the picker (and its usage lookup) is off on a joint account.
@@ -726,6 +819,20 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
       setIsSplitMode(false);
       setSplits([]);
       setTransferToAccountId('');
+      clearTransferCategory();
+    }
+  };
+
+  // Leaving a transfer for an ordinary row: a Transfer category goes only on a
+  // transfer, so one the form holds is cleared; an Income or Expense one stays
+  // (INV-CATEGORY-001, the conversion's rule).
+  const clearTransferCategory = () => {
+    const held = selectedCategoryId
+      ? effectiveCategories.find((c) => c.id === selectedCategoryId)
+      : undefined;
+    if (held && !categoryFitsHolder(held, 'category')) {
+      setSelectedCategoryId('');
+      setValue('categoryId', '', { shouldDirty: true, shouldValidate: true });
     }
   };
 
@@ -746,11 +853,13 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   };
 
   // Set defaultAccountId when it changes (and we're not editing an existing transaction)
+  // A draft that names its account keeps it.
+  const draftAccountId = newEntryDraft?.accountId;
   useEffect(() => {
-    if (!transaction && defaultAccountId) {
+    if (!transaction && defaultAccountId && !draftAccountId) {
       setValue('accountId', defaultAccountId);
     }
-  }, [defaultAccountId, transaction, setValue]);
+  }, [defaultAccountId, draftAccountId, transaction, setValue]);
 
   // Set defaultCategoryId when it changes (and we're not editing/duplicating).
   // The picker's own state follows during render (the "info from previous
@@ -761,16 +870,16 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
     categoryDefaultFor.initSource !== initSource
   ) {
     setCategoryDefaultFor({ defaultCategoryId, initSource });
-    if (!initSource && defaultCategoryId && !payeeCategoryId) {
+    if (!initSource && !newEntryDraft && defaultCategoryId && !payeeCategoryId) {
       setSelectedCategoryId(defaultCategoryId);
     }
   }
   useEffect(() => {
-    if (!initSource && defaultCategoryId && !payeeCategoryId) {
+    if (!initSource && !newEntryDraft && defaultCategoryId && !payeeCategoryId) {
       setValue('categoryId', defaultCategoryId);
       categoryWasAutoSetRef.current = true;
     }
-  }, [defaultCategoryId, payeeCategoryId, initSource, setValue]);
+  }, [defaultCategoryId, payeeCategoryId, newEntryDraft, initSource, setValue]);
 
   // Load accounts, categories, active payees on mount
   // When editing, also fetch the transaction's payee if it's inactive so it appears in the dropdown
@@ -895,6 +1004,8 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
         if (category) {
           resignActiveAmount(category);
         }
+      } else if (payee && !payee.defaultCategoryId && !selectedCategoryId && offersLastUsedCategory) {
+        fillLastUsedCategory(payeeId);
       }
     } else {
       // Custom payee name (not in database)
@@ -908,19 +1019,17 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
     if (!name.trim()) return;
 
     try {
-      // Check if this name matches an inactive payee
-      const inactiveMatch = await payeesApi.findInactiveByName(name.trim());
-      if (inactiveMatch) {
-        setInactivePayeeMatch(inactiveMatch);
+      const outcome = await createPayeeFromName(name, { deferContactLookup: offerContactLookup });
+      if (!outcome) return;
+      // The name matches an inactive payee: offer it back.
+      if (outcome.kind === 'inactive') {
+        setInactivePayeeMatch(outcome.payee);
         setPendingPayeeName(name.trim());
         setShowReactivateDialog(true);
         return;
       }
 
-      const newPayee = await payeesApi.create({
-        name: name.trim(),
-        ...(offerContactLookup ? { deferContactLookup: true } : {}),
-      });
+      const newPayee = outcome.payee;
       // Add to payees list
       setPayees(prev => [...prev, newPayee]);
       // Select the new payee
@@ -958,6 +1067,8 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
         setSelectedCategoryId(reactivated.defaultCategoryId);
         setValue('categoryId', reactivated.defaultCategoryId, { shouldDirty: true });
         categoryWasAutoSetRef.current = false;
+      } else if (!reactivated.defaultCategoryId && !selectedCategoryId && offersLastUsedCategory) {
+        fillLastUsedCategory(reactivated.id);
       }
 
       toast.success(t('form.toasts.payeeReactivated', { name: reactivated.name }));
@@ -1015,12 +1126,12 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   };
 
   // The category whose income/expense flag drives the amount sign: the selected
-  // category in normal mode, the first split's category in split mode.
+  // category in normal mode, the first split's category in split mode (none
+  // when that line is a transfer line, `splitTotalSigningCategoryId`).
   const activeSigningCategory = (): Category | undefined => {
     if (mode === 'split') {
-      return splits.length > 0 && splits[0].categoryId
-        ? effectiveCategories.find((c) => c.id === splits[0].categoryId)
-        : undefined;
+      const signingId = splitTotalSigningCategoryId(splits);
+      return signingId ? effectiveCategories.find((c) => c.id === signingId) : undefined;
     }
     return selectedCategoryId
       ? effectiveCategories.find((c) => c.id === selectedCategoryId)
@@ -1047,10 +1158,8 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
       setValue('amount', value ?? 0, { shouldValidate: true });
       return;
     }
-    const category =
-      splits.length > 0 && splits[0].categoryId
-        ? categories.find((c) => c.id === splits[0].categoryId)
-        : undefined;
+    const signingId = splitTotalSigningCategoryId(splits);
+    const category = signingId ? categories.find((c) => c.id === signingId) : undefined;
     setValue('amount', signAmountByCategory(value, watchedAmount, category), {
       shouldValidate: true,
     });
@@ -1136,9 +1245,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
     if (category.effectiveAutoSign === false) return;
     if (isForeign) {
       if (foreignAmount === undefined || foreignAmount === 0) return;
-      const signed = category.isIncome
-        ? Math.abs(foreignAmount)
-        : -Math.abs(foreignAmount);
+      const signed = signByCategoryType(category, foreignAmount);
       if (signed !== foreignAmount) {
         setForeignAmount(signed);
         recomputeFx(signed, fxRate);
@@ -1146,13 +1253,36 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
       return;
     }
     if (watchedAmount === undefined || watchedAmount === 0) return;
-    const signed = category.isIncome
-      ? Math.abs(watchedAmount)
-      : -Math.abs(watchedAmount);
+    const signed = signByCategoryType(category, watchedAmount);
     if (signed !== watchedAmount) {
       setValue('amount', signed, { shouldDirty: true, shouldValidate: true });
     }
   };
+
+  // A payee without a default category fills an empty Category field with the
+  // category it was last used with (#2615), on a new ordinary entry in the
+  // reader's own account. The reply is adopted only while the form still holds
+  // that payee and no category, so it never replaces one the reader chose; the
+  // reader can change it like any other.
+  const offersLastUsedCategory = !transaction && !selectedIsJoint && mode === 'normal';
+  const fillLastUsedCategory = useLastUsedPayeeCategory((payeeId, categoryId) => {
+    if (!offersLastUsedCategory) return;
+    if (getValues('payeeId') !== payeeId || getValues('categoryId')) return;
+    const category = categories.find((c) => c.id === categoryId);
+    if (!category) return;
+    setSelectedCategoryId(categoryId);
+    setValue('categoryId', categoryId, { shouldDirty: true });
+    categoryWasAutoSetRef.current = false;
+    resignActiveAmount(category);
+  });
+  // A payee the form opened with (a register filtered by payee) asks once the
+  // categories it would be looked up in have loaded.
+  const presetPayeeId =
+    newEntryPayee && !payeeCategoryId && !defaultCategoryId ? newEntryPayee.id : null;
+  const categoriesLoaded = categories.length > 0;
+  useEffect(() => {
+    if (presetPayeeId && categoriesLoaded) fillLastUsedCategory(presetPayeeId);
+  }, [presetPayeeId, categoriesLoaded, fillLastUsedCategory]);
 
   // User edited the converted account-currency total (fee included) directly ->
   // back the fee out to the pre-fee base, derive the rate (10 dp) so it
@@ -1197,6 +1327,28 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
       setForeignAmount(watchedAmount);
     }
     // The rate-fetch effect fires on the entryCurrency change.
+  };
+
+  // An account whose currency is the one the amount was typed in (a draft that
+  // arrived with a foreign figure and no account yet) makes it an ordinary
+  // entry: the typed figure becomes the amount, not a foreign entry that
+  // would leave the amount empty.
+  const handleAccountChange = (accountId: string) => {
+    const account = accounts.find((a) => a.id === accountId);
+    if (
+      !account ||
+      !entryCurrency ||
+      foreignAmount === undefined ||
+      account.currencyCode.toUpperCase() !== entryCurrency.toUpperCase()
+    ) {
+      return;
+    }
+    rateOverriddenRef.current = false;
+    setEntryCurrency('');
+    setFxRate(null);
+    setFxRateLookupFailed(false);
+    setValue('amount', foreignAmount, { shouldDirty: true, shouldValidate: true });
+    setForeignAmount(undefined);
   };
 
   // Fetch the rate for (entryCurrency -> account currency) on the transaction
@@ -1250,18 +1402,22 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   // the CALLER's, which put an id the owner does not own on the form. Parents
   // are matched against whichever list the pickers are showing, so a
   // `Parent: Child` typed on a joint account reuses the owner's parent.
-  const createCategoryFromTypedName = async (name: string): Promise<Category | null> => {
+  const createCategoryFromTypedName = async (
+    name: string,
+    holder: CategoryHolder = 'category',
+  ): Promise<Category | null> => {
     // The request's own account, kept beside its response: which ledger the
     // create lands on is decided here, and nothing later may read it off a
     // selection that has since moved.
     const originAccountId = watchedAccountId;
     const jointAccountId = selectedIsJoint ? originAccountId : undefined;
     try {
-      const result = await createCategoryFromInput(
-        name,
-        effectiveCategories,
-        jointAccountId ? { jointAccountId } : {},
-      );
+      // Typed on a transfer, the new category is a Transfer one; elsewhere
+      // the server's Income or Expense default (INV-CATEGORY-001).
+      const result = await createCategoryFromInput(name, effectiveCategories, {
+        ...(jointAccountId ? { jointAccountId } : {}),
+        ...(holder === 'transfer' ? { type: 'transfer' as const } : {}),
+      });
       if (!result) return null;
       if (jointAccountId) {
         setJointRef(prev =>
@@ -1278,7 +1434,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
                       parentId: c.parentId,
                       icon: c.icon,
                       color: c.color,
-                      isIncome: c.isIncome,
+                      categoryType: c.categoryType,
                       isSystem: c.isSystem,
                     })),
                   ],
@@ -1327,15 +1483,18 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
   // Undefined when the capability is absent, for the reason above -- which is
   // what takes "+ Create" out of the Category field and the transfer form's,
   // exactly as it does out of the split lines.
-  const handleCategoryCreate = jointSafeCategoryCreator
-    ? async (name: string) => {
-        const newCategory = await jointSafeCategoryCreator(name);
-        if (!newCategory) return;
-        setSelectedCategoryId(newCategory.id);
-        setValue('categoryId', newCategory.id, { shouldDirty: true, shouldValidate: true });
-        categoryWasAutoSetRef.current = false;
-      }
-    : undefined;
+  const categoryCreateHandler = (holder: CategoryHolder) =>
+    jointSafeCategoryCreator
+      ? async (name: string) => {
+          const newCategory = await jointSafeCategoryCreator(name, holder);
+          if (!newCategory) return;
+          setSelectedCategoryId(newCategory.id);
+          setValue('categoryId', newCategory.id, { shouldDirty: true, shouldValidate: true });
+          categoryWasAutoSetRef.current = false;
+        }
+      : undefined;
+  const handleCategoryCreate = categoryCreateHandler('category');
+  const handleTransferCategoryCreate = categoryCreateHandler('transfer');
 
   // Created At override (only when editing and preference is enabled)
   const userTimezone = resolveTimezone(timezonePref);
@@ -1842,17 +2001,18 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
     <form
       {...tourAnchor(TOUR_ANCHORS.transactionForm)}
       onSubmit={(event) => guardedSubmit(undefined, event)}
-      className="space-y-4"
+      className="ui-entry space-y-4"
     >
       {/* Mode selector: every mode, for a new entry and for an edit alike. An
           edit saved in the other family converts the row in place through its
           own route (issue #1937). Only a leg whose pairing is not this form's
           to change (a split-transfer leg, a cross-owner pair) has no tabs. */}
       {!isConversionLocked && (
-        <div className="flex space-x-2 pb-2 border-b dark:border-gray-700">
+        <div role="group" aria-label={t('form.modeGroupLabel')} className="ui-entry-modes flex space-x-2 pb-2 border-b dark:border-gray-700">
           <button
             type="button"
             onClick={() => handleModeChange('normal')}
+            aria-pressed={mode === 'normal'}
             className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${
               mode === 'normal'
                 ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300'
@@ -1866,6 +2026,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           <button
             type="button"
             onClick={() => handleModeChange('split')}
+            aria-pressed={mode === 'split'}
             disabled={splitDisabled || selectedIsJoint}
             title={
               selectedIsJoint
@@ -1885,6 +2046,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           <button
             type="button"
             onClick={() => handleModeChange('transfer')}
+            aria-pressed={mode === 'transfer'}
             className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors ${
               mode === 'transfer'
                 ? 'bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300'
@@ -1918,6 +2080,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           setValue={setValue}
           errors={errors}
           watchedAccountId={watchedAccountId}
+          onAccountChange={handleAccountChange}
           watchedAmount={watchedAmount}
           watchedCurrencyCode={watchedCurrencyCode}
           watchedPayeeName={watchedPayeeName}
@@ -1935,6 +2098,7 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           handleModeChange={handleModeChange}
           onQuickFill={!transaction && !duplicateFrom ? handleQuickFill : undefined}
           transaction={transaction}
+          initialPayeeName={draftPayeeName || undefined}
           createdAtSlot={createdAtSlot}
           currencyPickerSlot={currencyPickerSlot}
           convertedAmountSlot={convertedAmountSlot}
@@ -1998,10 +2162,10 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
           crossCurrencyInfo={crossCurrencyInfo}
           payees={effectivePayees}
           payeeAliasMap={payeeAliasMap}
-          categoryOptions={categoryOptions}
+          categoryOptions={transferCategoryOptions}
           selectedCategoryId={selectedCategoryId}
           handleCategoryChange={handleCategoryChange}
-          handleCategoryCreate={handleCategoryCreate}
+          handleCategoryCreate={handleTransferCategoryCreate}
           transaction={transaction}
           createdAtSlot={createdAtSlot}
         />
@@ -2148,6 +2312,10 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
                 onAddWarranty={addWarranty}
                 isAdding={isSavingForWarranty}
                 onOpenWarranty={onOpenWarranty}
+                canLink={
+                  transaction !== undefined && onWarrantyLinked !== undefined && isLinkablePurchase(transaction, userId)
+                }
+                onLinked={onWarrantyLinked}
               />
             </div>
           )}
@@ -2156,7 +2324,10 @@ function TransactionFormFields({ transaction, duplicateFrom, defaultAccountId, d
 
       {/* What the lookup found for the payee just created -- an offer, saved
           only for the fields the user ticks. */}
+      {/* The slip's rule: a faint engraved band, drawn by the Folio style only. */}
+      <div aria-hidden="true" className="ui-entry-guilloche hidden" />
       <FormActions
+        leading={<span className="ui-entry-hint hidden">{t('form.entryHint')}</span>}
         anchorProps={tourAnchor(TOUR_ANCHORS.transactionFormActions)}
         onCancel={onCancel}
         submitLabel={t(
@@ -2254,6 +2425,8 @@ export function TransactionForm(props: TransactionFormProps) {
       // first one was duplicated from.
       duplicateFrom={restart ? undefined : props.duplicateFrom}
       defaultPayee={restart ? undefined : props.defaultPayee}
+      // The handed-over entry was the one just created.
+      draft={restart ? undefined : props.draft}
       // Same for shared files: they were uploaded to the entry just created, so
       // re-staging them here would attach a second copy to the next one.
       initialStagedFiles={restart ? undefined : props.initialStagedFiles}

@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { EntityManager } from "typeorm";
 import { returnedRows } from "../common/db/query-result";
 import { tr } from "../i18n/translate";
+import { occurrenceAutoPosts } from "../scheduled-transactions/occurrence-auto-post";
 import { todayInTimezone, todayYMD } from "../common/date-utils";
 import { getEffectiveTimezoneOfUser } from "../common/users-by-timezone.util";
 import {
@@ -103,6 +104,8 @@ export async function undoScheduledPosting(
     );
   }
 
+  // Lock order as the posting's: the schedule row above, then the holdings
+  // advisory lock inside the handler (post locks the schedule, then creates).
   await removeMoney(snapshot.money);
 
   await manager.query(
@@ -121,15 +124,23 @@ export async function undoScheduledPosting(
     todayYMD();
   if (snapshot.cursor && locked.length > 0) {
     const { before, after, prunedOverrides } = snapshot.cursor;
+    const rewoundOverride = prunedOverrides.find(
+      (o) => o.originalDate === before.nextDueDate,
+    );
     const rewoundWouldAutoPost = wouldAutoPost(
       {
         autoPost: locked[0].auto_post,
         isActive: before.isActive,
         amountIsEstimated: locked[0].amount_is_estimated,
         nextDueDate: before.nextDueDate,
-        overrideDate:
-          prunedOverrides.find((o) => o.originalDate === before.nextDueDate)
-            ?.overrideDate ?? null,
+        override: rewoundOverride
+          ? {
+              overrideDate: rewoundOverride.overrideDate,
+              autoPost: rewoundOverride.autoPost ?? null,
+              amount: rewoundOverride.amount,
+              isSplit: rewoundOverride.isSplit,
+            }
+          : null,
       },
       today,
     );
@@ -163,7 +174,25 @@ export async function undoScheduledPosting(
       userId,
       await withoutGoneCategories(manager, userId, snapshot.cursor),
     );
-    if (snapshot.estimatedAmount !== undefined) {
+    if (snapshot.estimatedAmount !== undefined && snapshot.estimatedEntry) {
+      // A foreign-currency bill's snapshot is both figures and the rate
+      // (issue #2458): put the three back together, only while the row is
+      // still estimated in the same entry currency (CONC-008).
+      await manager.query(
+        `UPDATE scheduled_transactions
+            SET amount = $1, original_amount = $4, exchange_rate = $5
+          WHERE id = $2 AND user_id = $3 AND amount_is_estimated = true
+            AND original_currency_code = $6`,
+        [
+          snapshot.estimatedAmount,
+          scheduleId,
+          userId,
+          snapshot.estimatedEntry.originalAmount,
+          snapshot.estimatedEntry.exchangeRate,
+          snapshot.estimatedEntry.originalCurrencyCode,
+        ],
+      );
+    } else if (snapshot.estimatedAmount !== undefined) {
       // The estimate of the occurrence the cursor is back on, from a history
       // without the payment just removed: what it was before the posting.
       // Only the snapshot column, and only while the row is still estimated
@@ -203,14 +232,20 @@ interface AutoPostState {
   readonly isActive: boolean;
   readonly amountIsEstimated: boolean;
   readonly nextDueDate: string;
-  /** The date an override of the `nextDueDate` occurrence moved it to. */
-  readonly overrideDate: string | null;
+  /** The override of the `nextDueDate` occurrence, when it has one. */
+  readonly override: {
+    /** The date it moved the occurrence to. */
+    readonly overrideDate: string;
+    readonly autoPost: boolean | null;
+    readonly amount: number | string | null;
+    readonly isSplit: boolean | null;
+  } | null;
 }
 
 /**
  * Whether the hourly auto-post cron would post this schedule's occurrence
- * again at its next run (`processAutoPostWithinContext`: active,
- * auto-posting, not estimated, and due on or before today by the occurrence's
+ * again at its next run (`processAutoPostWithinContext`: the occurrence
+ * auto-posts by `occurrenceAutoPosts`, and is due on or before today by its
  * override date when it has one, an earlier one included, else by
  * `next_due_date`: `findPostponedIds` and the cron's `overrideDueIds`).
  * Putting the schedule back on such an occurrence would only re-post what the
@@ -220,10 +255,8 @@ interface AutoPostState {
  */
 function wouldAutoPost(state: AutoPostState, today: string): boolean {
   return (
-    state.autoPost &&
-    state.isActive &&
-    !state.amountIsEstimated &&
-    (state.overrideDate ?? state.nextDueDate) <= today
+    occurrenceAutoPosts(state, state.override) &&
+    (state.override?.overrideDate ?? state.nextDueDate) <= today
   );
 }
 
@@ -244,8 +277,15 @@ function removedScheduleState(removed: RemovedScheduleSnapshot): AutoPostState {
     isActive: row.is_active === true,
     amountIsEstimated: row.amount_is_estimated === true,
     nextDueDate,
-    overrideDate: override
-      ? String(override.override_date ?? "").slice(0, 10) || null
+    override: override
+      ? {
+          overrideDate:
+            String(override.override_date ?? "").slice(0, 10) || nextDueDate,
+          autoPost:
+            typeof override.auto_post === "boolean" ? override.auto_post : null,
+          amount: (override.amount as number | string | null) ?? null,
+          isSplit: override.is_split === true ? true : null,
+        }
       : null,
   };
 }

@@ -20,6 +20,7 @@
     "englishOnly": "Ghi chú phát hành bên dưới chỉ có bằng tiếng Anh. Bản thân Monize, bao gồm các hướng dẫn tương tác, tuân theo cài đặt ngôn ngữ của bạn."
   },
   "transferPayee": "{direction, select, to {Chuyển khoản đến {name}} other {Chuyển khoản từ {name}}}",
+  "transferBadge": "Chuyển khoản",
   "save": "Lưu",
   "cancel": "Hủy",
   "delete": "Xóa",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Tùy chỉnh",
     "startDate": "Ngày bắt đầu",
-    "endDate": "Ngày kết thúc"
+    "endDate": "Ngày kết thúc",
+    "previousPeriod": "Kỳ trước",
+    "nextPeriod": "Kỳ sau",
+    "choosePeriod": "Kỳ: {period}. Chọn kỳ khác",
+    "periods": "Các kỳ",
+    "startYear": "Năm bắt đầu",
+    "endYear": "Năm kết thúc"
   },
   "colorPicker": {
     "custom": "Tùy chỉnh:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Tạo \"{value}\"",
     "deleteOption": "Xóa \"{value}\""
+  },
+  "iconSelect": {
+    "filter": "Tìm kiếm...",
+    "noMatches": "Không có kết quả phù hợp"
   },
   "passwordInput": {
     "show": "Hiển thị mật khẩu",
@@ -258,6 +269,10 @@
     "explanation": "Tổng một phần: không thể bao gồm {count, plural, other {# khoản}}, vì vậy số liệu hiển thị đã loại trừ chúng. Không có tỷ giá sang {displayCurrency} cho {currencies}.",
     "explanationExcluded": "Tổng một phần: không thể tính được {count, plural, other {# khoản}}, vì vậy số liệu hiển thị đã loại trừ chúng."
   },
+  "provisionalTotal": {
+    "srSuffix": "(bao gồm số tiền ước tính)",
+    "explanation": "Bao gồm số tiền ước tính: {count, plural, other {# số tiền trong con số này là ước tính}} do Monize tính theo tỷ giá lịch sử cho phía bên kia của một giao dịch chuyển tiền giữa các loại tiền tệ. Mỗi khoản vẫn là ước tính cho đến khi tệp riêng của tài khoản đó được nhập hoặc số tiền được xác nhận. Tìm is:provisional trong giao dịch để liệt kê chúng."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Không có số tiền",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Bao gồm {count, plural, one {# giao dịch theo lịch quá hạn} other {# giao dịch theo lịch quá hạn}}"
+  },
+  "recordInUse": {
+    "intro": "Không thể xóa trong khi các mục này còn dùng nó. Mở một mục để xem:",
+    "kinds": {
+      "transactions": "{count, plural, other {# giao dịch}}",
+      "scheduledTransactions": "{count, plural, other {# giao dịch đã lên lịch}}",
+      "warranties": "{count, plural, other {# bảo hành}}",
+      "emailReceiptParsers": "{count, plural, other {# hồ sơ biên lai email}}",
+      "loanOverpaymentPayee": "{count, plural, other {# tài khoản vay (người nhận khoản trả thêm)}}",
+      "sharedPeople": "{count, plural, other {# người chia sẻ chi tiêu}}",
+      "sharedPostings": "{count, plural, other {# bút toán chi tiêu chung}}",
+      "rules": "{count, plural, other {# quy tắc}}",
+      "subcategories": "{count, plural, other {# danh mục con}}",
+      "budgetLines": "{count, plural, other {# dòng ngân sách}}",
+      "budgetPeriods": "{count, plural, other {# kỳ ngân sách}}",
+      "payrollDeductionRules": "{count, plural, other {# quy tắc khấu trừ lương}}",
+      "loanFees": "{count, plural, other {# phí khoản vay}}",
+      "loanAccounts": "{count, plural, other {# tài khoản vay}}",
+      "customReports": "{count, plural, other {# báo cáo tùy chỉnh}}",
+      "monteCarloScenarios": "{count, plural, other {# kịch bản Monte Carlo}}",
+      "investmentReports": "{count, plural, other {# báo cáo đầu tư}}",
+      "holdings": "{count, plural, other {# khoản nắm giữ}}",
+      "investmentTransactions": "{count, plural, other {# giao dịch đầu tư}}",
+      "gemStrategies": "{count, plural, other {# chiến lược GEM}}",
+      "securityDocuments": "{count, plural, other {# tài liệu chứng khoán}}",
+      "bankSyncLinks": "{count, plural, other {# liên kết đồng bộ ngân hàng}}",
+      "sharedIntegrations": "{count, plural, other {# tích hợp chi phí chung}}",
+      "linkedAccounts": "{count, plural, other {# tài khoản liên kết}}",
+      "securities": "{count, plural, other {# chứng khoán}}"
+    },
+    "title": "Không thể xóa \"{name}\"",
+    "close": "Đóng"
   }
 }

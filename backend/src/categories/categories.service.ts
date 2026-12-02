@@ -16,8 +16,6 @@ import {
 import { Transaction } from "../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../transactions/entities/transaction-split.entity";
 import { Payee } from "../payees/entities/payee.entity";
-import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
-import { ScheduledTransactionSplit } from "../scheduled-transactions/entities/scheduled-transaction-split.entity";
 import { CreateCategoryDto } from "./dto/create-category.dto";
 import { UpdateCategoryDto } from "./dto/update-category.dto";
 import { ActionHistoryService } from "../action-history/action-history.service";
@@ -26,7 +24,35 @@ import { getDefaultCategories } from "./country-category-additions";
 import { isSupportedLocale } from "../i18n/config";
 import { ImportDefaultsDto } from "./dto/import-defaults.dto";
 import { withScopedDb } from "../common/db/scoped-db";
+import { returnedRows } from "../common/db/query-result";
+import { hasMovedRows, MovedCategoryRows } from "./category-moved-rows";
+import {
+  recordInUseException,
+  recordInUseSummary,
+} from "../common/helpers/record-in-use";
+import { UNCATEGORIZED } from "./dto/remove-category-query.dto";
+import {
+  countCategoryUsage,
+  findCategoryReferences,
+} from "./category-references";
 import { qualifiedCategoryName } from "./category-name.util";
+import { searchIncludes } from "../common/helpers/search-match";
+import {
+  lockCategoryOwnerExclusive,
+  lockCategoryOwnerShared,
+} from "../common/db/locks";
+import {
+  categoryFits,
+  fitCategory,
+  transferCategoryRefusal,
+} from "./category-fit";
+import {
+  CategoryType,
+  categoryTypeOf,
+  isExpenseCategory,
+  isIncomeCategory,
+  isTransferCategory,
+} from "./category-type.util";
 
 @Injectable()
 export class CategoriesService {
@@ -36,22 +62,42 @@ export class CategoriesService {
     private readonly i18n: I18nService,
   ) {}
 
+  /** A subcategory has its parent's type; a request naming another is refused. */
+  private assertChildTypeMatches(
+    requested: CategoryType | undefined,
+    parentType: CategoryType,
+    parentName: string,
+  ): void {
+    if (requested !== undefined && requested !== parentType) {
+      throw new BadRequestException(
+        tr(
+          "errors.categories.childTypeMismatch",
+          "A subcategory has the type of its parent, {{ parent }} ({{ type }})",
+          { parent: parentName, type: parentType },
+        ),
+      );
+    }
+  }
+
   async create(
     userId: string,
     createCategoryDto: CreateCategoryDto,
   ): Promise<Category> {
-    let isIncome = createCategoryDto.isIncome ?? false;
+    const { type: requestedType, ...rest } = createCategoryDto;
+    let type: CategoryType = requestedType ?? "expense";
 
     if (createCategoryDto.parentId) {
       const parent = await this.findOne(userId, createCategoryDto.parentId);
-      isIncome = parent.isIncome;
+      const parentType = categoryTypeOf(parent);
+      this.assertChildTypeMatches(requestedType, parentType, parent.name);
+      type = parentType;
     }
 
     const saved = await withScopedDb(this.dataSource, (m) => {
       const repo = m.getRepository(Category);
       const category = repo.create({
-        ...createCategoryDto,
-        isIncome,
+        ...rest,
+        categoryType: type,
         userId,
       });
       return repo.save(category);
@@ -67,7 +113,7 @@ export class CategoriesService {
         description: saved.description,
         icon: saved.icon,
         color: saved.color,
-        isIncome: saved.isIncome,
+        categoryType: saved.categoryType,
         autoSign: saved.autoSign,
         parentId: saved.parentId,
         isSystem: saved.isSystem,
@@ -131,7 +177,7 @@ export class CategoriesService {
   /**
    * Effective auto-sign per category: a category's own explicit value wins;
    * otherwise the nearest ancestor's explicit value; a root with none behaves
-   * as on. Unlike isIncome, a category's own `autoSign` is never rewritten to
+   * as on. Unlike the type, a category's own `autoSign` is never rewritten to
    * match an ancestor -- only this computed value is inherited.
    */
   private resolveEffectiveAutoSign<
@@ -167,7 +213,10 @@ export class CategoriesService {
   async findAll(
     userId: string,
     includeSystem = false,
-  ): Promise<(Category & { transactionCount: number })[]> {
+    // The usage counts cost a query per reference kind; only the list pages
+    // that show them ask (`GET /categories?usage=true`).
+    options: { withUsage?: boolean } = {},
+  ): Promise<(Category & { transactionCount: number; usageCount?: number })[]> {
     const categoriesWithCounts = await withScopedDb(
       this.dataSource,
       async (m) => {
@@ -214,9 +263,15 @@ export class CategoriesService {
         const countMap = toCountMap(directCounts, { keyField: "categoryId" });
         toCountMap(splitCounts, { keyField: "categoryId", into: countMap });
 
+        // What the delete refuses for, so the list never reads 0 on a 409.
+        const usageMap = options.withUsage
+          ? await countCategoryUsage(m, userId)
+          : undefined;
+
         return categories.map((category) => ({
           ...category,
           transactionCount: countMap.get(category.id) || 0,
+          ...(usageMap && { usageCount: usageMap.get(category.id) || 0 }),
         }));
       },
     );
@@ -261,9 +316,14 @@ export class CategoriesService {
     return rootCategories;
   }
 
-  async findByType(
+  /** The income (`true`) or expense (`false`) categories of the person. */
+  findByType(userId: string, isIncome: boolean) {
+    return this.findByCategoryType(userId, isIncome ? "income" : "expense");
+  }
+
+  async findByCategoryType(
     userId: string,
-    isIncome: boolean,
+    type: CategoryType,
   ): Promise<
     (Category & {
       effectiveColor: string | null;
@@ -272,7 +332,7 @@ export class CategoriesService {
   > {
     const categories = await withScopedDb(this.dataSource, (m) =>
       m.getRepository(Category).find({
-        where: { userId, isIncome },
+        where: { userId, categoryType: type },
         order: { name: "ASC" },
       }),
     );
@@ -285,16 +345,16 @@ export class CategoriesService {
    * the model can understand hierarchy without parsing nested JSON. Used by
    * both the AI Assistant and the MCP server to keep response shapes in sync.
    *
-   * - `type` narrows to expense or income categories; 'all' (default)
-   *   returns both.
-   * - `search` is a case-insensitive substring match on category name. If the
-   *   matching category is a subcategory, its parent is included so the LLM
-   *   sees the hierarchy context.
+   * - `type` narrows to income, expense or transfer categories; 'all'
+   *   (default) returns every type.
+   * - `search` is a case- and punctuation-insensitive substring match on
+   *   category name. If the matching category is a subcategory, its parent is
+   *   included so the LLM sees the hierarchy context.
    */
   async getLlmCategories(
     userId: string,
     options: {
-      type?: "expense" | "income" | "all";
+      type?: CategoryType | "all";
       search?: string;
     } = {},
   ): Promise<{
@@ -310,28 +370,26 @@ export class CategoriesService {
        * refuses rather than guessing.
        */
       qualifiedName: string;
-      isIncome: boolean;
+      /** income, expense or transfer: a Transfer category goes only on a transfer. */
+      type: CategoryType;
       transactionCount: number;
     }>;
     totalCount: number;
   }> {
     const type = options.type ?? "all";
-    const search = options.search?.trim().toLowerCase();
+    const search = options.search?.trim();
 
     const all = await this.findAll(userId, false);
     const byId = new Map(all.map((c) => [c.id, c]));
 
     let filtered = all;
     if (type !== "all") {
-      const wantIncome = type === "income";
-      filtered = filtered.filter((c) => c.isIncome === wantIncome);
+      filtered = filtered.filter((c) => categoryTypeOf(c) === type);
     }
 
     if (search) {
       const matchIds = new Set(
-        filtered
-          .filter((c) => c.name.toLowerCase().includes(search))
-          .map((c) => c.id),
+        filtered.filter((c) => searchIncludes(c.name, search)).map((c) => c.id),
       );
       // Include parents of matched subcategories so hierarchy stays intact.
       for (const id of Array.from(matchIds)) {
@@ -351,7 +409,7 @@ export class CategoriesService {
           name: c.name,
           parentName,
           qualifiedName: qualifiedCategoryName(c.name, parentName),
-          isIncome: c.isIncome,
+          type: categoryTypeOf(c),
           transactionCount: c.transactionCount,
         };
       })
@@ -436,13 +494,57 @@ export class CategoriesService {
     id: string,
     updateCategoryDto: UpdateCategoryDto,
   ): Promise<Category> {
+    // A type change or a move takes the category-owner lock exclusive as the
+    // first statement of its transaction, before any row lock, so a write that
+    // sets a category on a row either finished before the holders are counted
+    // or waits for this commit (INV-CATEGORY-001, `docs/concurrency-and-idempotency.md`
+    // section 5). The nested `withScopedDb` calls below join this transaction.
+    const mayRetype =
+      updateCategoryDto.type !== undefined ||
+      updateCategoryDto.parentId !== undefined;
+    const { saved, beforeData } = await withScopedDb(
+      this.dataSource,
+      async (m) => {
+        if (mayRetype) await lockCategoryOwnerExclusive(m, userId);
+        return this.updateUnderLock(userId, id, updateCategoryDto, m);
+      },
+    );
+
+    this.actionHistoryService.record(userId, {
+      entityType: "category",
+      entityId: id,
+      action: "update",
+      beforeData,
+      afterData: {
+        name: saved.name,
+        description: saved.description,
+        icon: saved.icon,
+        color: saved.color,
+        categoryType: saved.categoryType,
+        autoSign: saved.autoSign,
+        parentId: saved.parentId,
+      },
+      description: `Updated category "${saved.name}"`,
+      descriptionKey: "updatedCategory",
+      descriptionParams: { name: saved.name },
+    });
+    return saved;
+  }
+
+  private async updateUnderLock(
+    userId: string,
+    id: string,
+    updateCategoryDto: UpdateCategoryDto,
+    m: EntityManager,
+  ): Promise<{ saved: Category; beforeData: Record<string, unknown> }> {
     const category = await this.findOne(userId, id);
+    const beforeType = categoryTypeOf(category);
     const beforeData = {
       name: category.name,
       description: category.description,
       icon: category.icon,
       color: category.color,
-      isIncome: category.isIncome,
+      categoryType: beforeType,
       autoSign: category.autoSign,
       parentId: category.parentId,
     };
@@ -503,62 +605,185 @@ export class CategoriesService {
       category.color = updateCategoryDto.color;
     if (updateCategoryDto.autoSign !== undefined)
       category.autoSign = updateCategoryDto.autoSign;
+    const moved =
+      updateCategoryDto.parentId !== undefined &&
+      updateCategoryDto.parentId !== category.parentId;
     if (updateCategoryDto.parentId !== undefined)
       category.parentId = updateCategoryDto.parentId;
 
-    // Inherit type from parent - child categories must match parent type
+    // A moved category takes its new parent's type, and so does its whole
+    // subtree (INV-CATEGORY-003). One that stays where it is keeps its own
+    // type: an existing child whose type differs from its parent's stays as it
+    // is until it, or an ancestor, is moved or re-typed. A top-level category
+    // takes the type the request names.
+    let newType: CategoryType = beforeType;
     if (category.parentId) {
-      const parent = await this.findOne(userId, category.parentId);
-      category.isIncome = parent.isIncome;
-    } else if (updateCategoryDto.isIncome !== undefined) {
-      category.isIncome = updateCategoryDto.isIncome;
+      if (moved) {
+        const parent = await this.findOne(userId, category.parentId);
+        newType = categoryTypeOf(parent);
+        this.assertChildTypeMatches(
+          updateCategoryDto.type,
+          newType,
+          parent.name,
+        );
+      } else if (updateCategoryDto.type !== undefined) {
+        const parent = await this.findOne(userId, category.parentId);
+        this.assertChildTypeMatches(
+          updateCategoryDto.type,
+          categoryTypeOf(parent),
+          parent.name,
+        );
+      }
+    } else {
+      newType = updateCategoryDto.type ?? beforeType;
+    }
+    category.categoryType = newType;
+
+    const retyped = newType !== beforeType;
+    if (newType === "transfer" && (retyped || moved)) {
+      await this.assertSubtreeNotHeld(userId, category, m);
+    }
+    if (retyped || moved) {
+      await this.assertSubtreeFitsInvestmentHolders(
+        userId,
+        category,
+        newType,
+        m,
+      );
     }
 
     // Save the category and cascade any type change to all descendant
     // subcategories atomically, so a partial failure cannot leave children
     // with a type that disagrees with their parent.
-    const saved = await withScopedDb(this.dataSource, async (m) => {
-      // Pass the explicit entity target: findOne returns a plain object
-      // (spread with effectiveColor), not a Category instance, so the
-      // single-arg form would throw CannotDetermineEntityError.
-      const savedCategory = await m.save(Category, category);
+    // Pass the explicit entity target: findOne returns a plain object
+    // (spread with effectiveColor), not a Category instance, so the
+    // single-arg form would throw CannotDetermineEntityError.
+    const savedCategory = await m.save(Category, category);
+    if (retyped || moved) {
+      await this.updateDescendantTypes(userId, id, newType, m);
+    }
 
-      if (
-        !category.parentId &&
-        updateCategoryDto.isIncome !== undefined &&
-        updateCategoryDto.isIncome !== beforeData.isIncome
-      ) {
-        await this.updateDescendantTypes(userId, id, savedCategory.isIncome, m);
+    return { saved: savedCategory, beforeData };
+  }
+
+  /**
+   * Refuse turning a category, or a subtree, into Transfer categories while a
+   * category row holds one of them (`category_held_by_category_row`: an
+   * ordinary row, a split's category line, a scheduled category row, an
+   * override that can still post, a payee default, an asset category, a
+   * payroll rule, a loan's interest or fee category). A Transfer category
+   * becoming Income or Expense is always allowed: every holder is a transfer
+   * row and a transfer takes any type.
+   */
+  private async assertSubtreeNotHeld(
+    userId: string,
+    category: { id: string; name: string },
+    m: EntityManager,
+  ): Promise<void> {
+    const all =
+      (await m.getRepository(Category).find({
+        where: { userId },
+        select: ["id", "parentId", "name", "categoryType"],
+      })) ?? [];
+    const childrenOf = new Map<string, Category[]>();
+    for (const c of all) {
+      if (c.parentId) {
+        childrenOf.set(c.parentId, [...(childrenOf.get(c.parentId) ?? []), c]);
       }
+    }
+    const subtree: { id: string; name: string }[] = [category];
+    for (let i = 0; i < subtree.length; i++) {
+      for (const child of childrenOf.get(subtree[i].id) ?? []) {
+        subtree.push(child);
+      }
+    }
+    const held = (await m.query(
+      `SELECT id FROM unnest($1::uuid[]) AS id WHERE category_held_by_category_row(id)`,
+      [subtree.map((c) => c.id)],
+    )) as { id: string }[] | undefined;
+    if (held && held.length > 0) {
+      const names = new Map(subtree.map((c) => [c.id, c.name]));
+      throw new BadRequestException(
+        tr(
+          "errors.categories.typeChangeHeld",
+          "{{ name }} cannot become a Transfer category: a transaction, a schedule or a setting that takes only an Income or Expense category uses it. Reassign them first.",
+          { name: names.get(held[0].id) ?? category.name },
+        ),
+      );
+    }
+  }
 
-      return savedCategory;
-    });
-
-    this.actionHistoryService.record(userId, {
-      entityType: "category",
-      entityId: id,
-      action: "update",
-      beforeData,
-      afterData: {
-        name: saved.name,
-        description: saved.description,
-        icon: saved.icon,
-        color: saved.color,
-        isIncome: saved.isIncome,
-        autoSign: saved.autoSign,
-        parentId: saved.parentId,
-      },
-      description: `Updated category "${saved.name}"`,
-      descriptionKey: "updatedCategory",
-      descriptionParams: { name: saved.name },
-    });
-    return saved;
+  /**
+   * Refuse a type change, of a category or of a subtree, that would strand an
+   * investment transaction's category (INV-CHARGE-004): one a charge line
+   * holds stays an Expense category, and one a distribution holds as its
+   * income category stays an Income one. The database's own type trigger
+   * refuses the same change (`category_type_held`); this names the category.
+   */
+  private async assertSubtreeFitsInvestmentHolders(
+    userId: string,
+    category: { id: string; name: string },
+    newType: CategoryType,
+    m: EntityManager,
+  ): Promise<void> {
+    const all =
+      (await m.getRepository(Category).find({
+        where: { userId },
+        select: ["id", "parentId", "name", "categoryType"],
+      })) ?? [];
+    const childrenOf = new Map<string, Category[]>();
+    for (const c of all) {
+      if (c.parentId) {
+        childrenOf.set(c.parentId, [...(childrenOf.get(c.parentId) ?? []), c]);
+      }
+    }
+    const subtree: { id: string; name: string }[] = [category];
+    for (let i = 0; i < subtree.length; i++) {
+      for (const child of childrenOf.get(subtree[i].id) ?? []) {
+        subtree.push(child);
+      }
+    }
+    const ids = subtree.map((c) => c.id);
+    const names = new Map(subtree.map((c) => [c.id, c.name]));
+    const heldBy = async (fn: string): Promise<string | null> => {
+      const held = (await m.query(
+        `SELECT id FROM unnest($1::uuid[]) AS id WHERE ${fn}(id)`,
+        [ids],
+      )) as { id: string }[] | undefined;
+      return held && held.length > 0
+        ? (names.get(held[0].id) ?? category.name)
+        : null;
+    };
+    if (newType !== "expense") {
+      const name = await heldBy("category_held_as_investment_charge");
+      if (name !== null) {
+        throw new BadRequestException(
+          tr(
+            "errors.categories.typeChangeHeldByInvestmentCharge",
+            "{{ name }} must stay an Expense category: a fee or a tax on an investment transaction uses it. Reassign those charges first.",
+            { name },
+          ),
+        );
+      }
+    }
+    if (newType !== "income") {
+      const name = await heldBy("category_held_as_investment_income");
+      if (name !== null) {
+        throw new BadRequestException(
+          tr(
+            "errors.categories.typeChangeHeldByInvestmentIncome",
+            "{{ name }} must stay an Income category: an investment distribution reports its income under it. Reassign those distributions first.",
+            { name },
+          ),
+        );
+      }
+    }
   }
 
   private async updateDescendantTypes(
     userId: string,
     parentId: string,
-    isIncome: boolean,
+    type: CategoryType,
     manager: EntityManager,
   ): Promise<void> {
     const children = await manager.find(Category, {
@@ -571,12 +796,21 @@ export class CategoriesService {
     }
 
     for (const child of children) {
-      await manager.update(Category, { id: child.id, userId }, { isIncome });
-      await this.updateDescendantTypes(userId, child.id, isIncome, manager);
+      await manager.update(
+        Category,
+        { id: child.id, userId },
+        { categoryType: type },
+      );
+      await this.updateDescendantTypes(userId, child.id, type, manager);
     }
   }
 
-  async remove(userId: string, id: string): Promise<void> {
+  /**
+   * Delete a category. With `reassignTo` (a category id or `uncategorized`) its
+   * rows are moved first, in the same transaction as the in-use check, so a
+   * refusal rolls the move back and a refused delete has moved nothing.
+   */
+  async remove(userId: string, id: string, reassignTo?: string): Promise<void> {
     const category = await this.findOne(userId, id);
 
     if (category.isSystem) {
@@ -603,97 +837,147 @@ export class CategoriesService {
       );
     }
 
-    // M23: Check for referencing transactions before deletion
-    const transactionCount = await this.getTransactionCount(userId, id);
-    if (transactionCount > 0) {
-      throw new BadRequestException(
-        tr(
-          "errors.categories.hasTransactions",
-          `Cannot delete category with ${transactionCount} referencing transaction(s). Reassign transactions first.`,
-          { count: transactionCount },
-        ),
-      );
-    }
-
     const beforeData = {
       id: category.id,
       name: category.name,
       description: category.description,
       icon: category.icon,
       color: category.color,
-      isIncome: category.isIncome,
+      categoryType: categoryTypeOf(category),
       parentId: category.parentId,
       isSystem: category.isSystem,
     };
 
-    // Clear the default-category reference on any payees and delete the
-    // category atomically, so a failure cannot leave payees pointing at a
-    // category that no longer exists.
+    // Lock, count and delete in one transaction: a reference committed while
+    // this waits for the lock is counted, and a refusal has written nothing.
+    // The payees' default-category reference is cleared with the delete, so a
+    // failure cannot leave a payee pointing at a category that is gone.
+    let movedRows: MovedCategoryRows | undefined;
     await withScopedDb(this.dataSource, async (m) => {
+      // Rows moved onto a category are fitted under the shared category-owner
+      // lock, taken before any row lock (`common/db/locks.ts`).
+      const targetId = reassignTo?.toLowerCase();
+      if (targetId && targetId !== UNCATEGORIZED) {
+        await lockCategoryOwnerShared(m, userId);
+      }
+      // Both rows are locked in id order, so two deletes that each move rows
+      // into the other cannot deadlock; the target's lookup below re-takes it.
+      if (
+        targetId &&
+        targetId !== UNCATEGORIZED &&
+        targetId < id.toLowerCase()
+      ) {
+        await m.getRepository(Category).findOne({
+          where: { id: targetId, userId },
+          lock: { mode: "pessimistic_read" },
+        });
+      }
+      const locked = await m.getRepository(Category).findOne({
+        where: { id, userId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (!locked) {
+        throw new NotFoundException(
+          tr("errors.categories.notFound", `Category with ID ${id} not found`, {
+            id,
+          }),
+        );
+      }
+      if (reassignTo !== undefined) {
+        let target: string | null = null;
+        // A UUID is valid in either case; stored JSON ids are lowercase.
+        reassignTo = reassignTo.toLowerCase();
+        if (reassignTo !== UNCATEGORIZED) {
+          if (reassignTo === id.toLowerCase()) {
+            throw new BadRequestException(
+              tr(
+                "errors.categories.reassignToSelf",
+                "Cannot reassign a category's rows to the category being deleted",
+              ),
+            );
+          }
+          // Locked FOR SHARE: a concurrent delete of the target waits.
+          const found = await m.getRepository(Category).findOne({
+            where: { id: reassignTo, userId },
+            lock: { mode: "pessimistic_read" },
+          });
+          if (!found) {
+            throw new NotFoundException(
+              tr(
+                "errors.categories.notFound",
+                `Category with ID ${reassignTo} not found`,
+                { id: reassignTo },
+              ),
+            );
+          }
+          target = reassignTo;
+        }
+        // A Transfer target takes no category row (INV-CATEGORY-001): the
+        // delete is refused with nothing moved, as the reassign route is.
+        await this.assertReassignTargetFits(m, userId, id, target);
+        const result = await this.reassignCategoryRows(m, userId, id, target);
+        if (hasMovedRows(result.moved)) movedRows = result.moved;
+      }
+      const references = await findCategoryReferences(m, userId, id);
+      if (references.length > 0) {
+        const summary = recordInUseSummary(references);
+        throw recordInUseException(
+          tr(
+            "errors.categories.inUse",
+            `Category "${locked.name}" cannot be deleted: it is still used by ${summary}. Reassign or remove these first.`,
+            { name: locked.name, summary },
+          ),
+          references,
+        );
+      }
       await m.update(
         Payee,
         { userId, defaultCategoryId: id },
         { defaultCategoryId: null },
       );
-      // Explicit entity target: `category` here is a plain object from
-      // findOne (spread with effectiveColor), not a Category instance.
-      await m.remove(Category, category);
+      await m.remove(Category, locked);
     });
 
     this.actionHistoryService.record(userId, {
       entityType: "category",
       entityId: id,
       action: "delete",
-      beforeData,
+      // The moved ids let the undo move them back; an entry over the history's
+      // size limit is not recorded at all, which is safer than a wrong undo.
+      beforeData: movedRows ? { ...beforeData, movedRows } : beforeData,
       description: `Deleted category "${beforeData.name}"`,
       descriptionKey: "deletedCategory",
       descriptionParams: { name: beforeData.name },
     });
   }
 
-  async getTransactionCount(
+  /**
+   * How many records use the category, as the delete guard counts them
+   * (`findCategoryReferences`: transactions, schedules and their changed
+   * occurrences, budgets, rules and the rest), so the delete dialog and the
+   * 409 agree. Its subcategories are refused on their own and not counted.
+   * `movableCount` is the part a reassign moves (`reassignCategoryRows`:
+   * transactions, splits, schedules and their lines and overrides); the other
+   * kinds stay and make the delete refuse, so no reassign target helps them.
+   */
+  async getUsage(
     userId: string,
     categoryId: string,
-  ): Promise<number> {
+  ): Promise<{ count: number; movableCount: number }> {
     await this.findOne(userId, categoryId);
 
     return withScopedDb(this.dataSource, async (m) => {
-      const transactionCount = await m
-        .getRepository(Transaction)
-        .count({ where: { userId, categoryId } });
-      const splitCount = await m
-        .getRepository(TransactionSplit)
-        .createQueryBuilder("split")
-        .innerJoin("split.transaction", "transaction")
-        .where("split.categoryId = :categoryId", { categoryId })
-        .andWhere("transaction.userId = :userId", { userId })
-        .getCount();
-      const scheduledCount = await m.getRepository(ScheduledTransaction).count({
-        where: { userId, categoryId },
-      });
-      const userScheduledTxIds = await m
-        .getRepository(ScheduledTransaction)
-        .createQueryBuilder("st")
-        .select("st.id")
-        .where("st.userId = :userId", { userId })
-        .getMany();
-
-      let scheduledSplitCount = 0;
-      if (userScheduledTxIds.length > 0) {
-        const scheduledTxIds = userScheduledTxIds.map((st) => st.id);
-        scheduledSplitCount = await m
-          .getRepository(ScheduledTransactionSplit)
-          .createQueryBuilder("ss")
-          .where("ss.categoryId = :categoryId", { categoryId })
-          .andWhere("ss.scheduledTransactionId IN (:...scheduledTxIds)", {
-            scheduledTxIds,
-          })
-          .getCount();
-      }
-
-      return (
-        transactionCount + splitCount + scheduledCount + scheduledSplitCount
+      const used = (await findCategoryReferences(m, userId, categoryId)).filter(
+        (r) => r.kind !== "subcategories",
       );
+      const total = (kinds?: string[]) =>
+        used
+          .filter((r) => !kinds || kinds.includes(r.kind))
+          .reduce((n, r) => n + r.count, 0);
+      return {
+        count: total(),
+        movableCount: total(["transactions", "scheduledTransactions"]),
+      };
     });
   }
 
@@ -708,88 +992,214 @@ export class CategoriesService {
   }> {
     await this.findOne(userId, fromCategoryId);
 
-    if (toCategoryId) {
-      await this.findOne(userId, toCategoryId);
-    }
-
     // M22: All UPDATE operations run in a single transaction.
     return withScopedDb(this.dataSource, async (m) => {
-      const transactionResult = await m.update(
-        Transaction,
-        { userId, categoryId: fromCategoryId },
-        { categoryId: toCategoryId },
+      // The target is the person's, read under the shared owner lock (taken
+      // first, before any row lock), and fits the rows the reassign moves
+      // (INV-CATEGORY-001). Decided before the first write.
+      if (toCategoryId) await lockCategoryOwnerShared(m, userId);
+      await this.assertReassignTargetFits(
+        m,
+        userId,
+        fromCategoryId,
+        toCategoryId,
       );
-
-      const userTransactionIds = await m
-        .createQueryBuilder(Transaction, "t")
-        .select("t.id")
-        .where("t.userId = :userId", { userId })
-        .getMany();
-
-      const transactionIds = userTransactionIds.map((t) => t.id);
-
-      let splitsUpdated = 0;
-      if (transactionIds.length > 0) {
-        const splitResult = await m
-          .createQueryBuilder()
-          .update(TransactionSplit)
-          .set({ categoryId: toCategoryId })
-          .where("categoryId = :fromCategoryId", { fromCategoryId })
-          .andWhere("transactionId IN (:...transactionIds)", { transactionIds })
-          .execute();
-
-        splitsUpdated = splitResult.affected || 0;
-      }
-
-      const scheduledResult = await m.update(
-        ScheduledTransaction,
-        { userId, categoryId: fromCategoryId },
-        { categoryId: toCategoryId },
+      const r = await this.reassignCategoryRows(
+        m,
+        userId,
+        fromCategoryId,
+        toCategoryId,
       );
-
-      const userScheduledTxIds = await m
-        .createQueryBuilder(ScheduledTransaction, "st")
-        .select("st.id")
-        .where("st.userId = :userId", { userId })
-        .getMany();
-
-      if (userScheduledTxIds.length > 0) {
-        const scheduledTxIds = userScheduledTxIds.map((st) => st.id);
-        await m
-          .createQueryBuilder()
-          .update(ScheduledTransactionSplit)
-          .set({ categoryId: toCategoryId })
-          .where("categoryId = :fromCategoryId", { fromCategoryId })
-          .andWhere("scheduledTransactionId IN (:...scheduledTxIds)", {
-            scheduledTxIds,
-          })
-          .execute();
-      }
-
       return {
-        transactionsUpdated: transactionResult.affected || 0,
-        splitsUpdated,
-        scheduledUpdated: scheduledResult.affected || 0,
+        transactionsUpdated: r.transactionsUpdated,
+        splitsUpdated: r.splitsUpdated,
+        scheduledUpdated: r.scheduledUpdated,
       };
     });
+  }
+
+  /**
+   * Whether a row a reassign moves is a category row holding the category:
+   * an ordinary transaction, a split's category line, a scheduled ordinary
+   * transaction or a scheduled split's category line.
+   */
+  private async categoryRowsHold(
+    m: EntityManager,
+    userId: string,
+    categoryId: string,
+  ): Promise<boolean> {
+    const [row] = await m.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM transactions
+          WHERE user_id = $1 AND category_id = $2 AND is_transfer IS NOT TRUE
+         UNION ALL SELECT 1 FROM transaction_splits s
+           JOIN transactions t ON t.id = s.transaction_id
+          WHERE t.user_id = $1 AND s.category_id = $2
+            AND s.transfer_account_id IS NULL
+         UNION ALL SELECT 1 FROM scheduled_transactions
+          WHERE user_id = $1 AND category_id = $2 AND is_transfer IS NOT TRUE
+         UNION ALL SELECT 1 FROM scheduled_transaction_splits ss
+           JOIN scheduled_transactions st ON st.id = ss.scheduled_transaction_id
+          WHERE st.user_id = $1 AND ss.category_id = $2
+            AND ss.transfer_account_id IS NULL
+       ) AS held`,
+      [userId, categoryId],
+    );
+    return row?.held === true;
+  }
+
+  /**
+   * A reassign's target fits the rows it moves (INV-CATEGORY-001): the
+   * person's category, and a Transfer category only while no category row
+   * holds `fromCategoryId` (a transfer takes any type). A refusal moves
+   * nothing. The caller holds the shared category-owner lock.
+   */
+  private async assertReassignTargetFits(
+    m: EntityManager,
+    userId: string,
+    fromCategoryId: string,
+    toCategoryId: string | null,
+  ): Promise<void> {
+    const target = await fitCategory(m, userId, toCategoryId, "transfer", {
+      notFound: () =>
+        new NotFoundException(
+          tr(
+            "errors.categories.notFound",
+            `Category with ID ${toCategoryId} not found`,
+            { id: toCategoryId },
+          ),
+        ),
+    });
+    if (
+      target &&
+      !categoryFits(target, "category") &&
+      (await this.categoryRowsHold(m, userId, fromCategoryId))
+    ) {
+      throw transferCategoryRefusal(target.name);
+    }
+  }
+
+  /**
+   * Point every row of `fromCategoryId` at `toCategoryId` (null clears it) on
+   * the caller's manager, so a delete can run it in its own transaction.
+   */
+  private async reassignCategoryRows(
+    m: EntityManager,
+    userId: string,
+    fromCategoryId: string,
+    toCategoryId: string | null,
+  ): Promise<{
+    transactionsUpdated: number;
+    splitsUpdated: number;
+    scheduledUpdated: number;
+    moved: MovedCategoryRows;
+  }> {
+    fromCategoryId = fromCategoryId.toLowerCase();
+    toCategoryId = toCategoryId?.toLowerCase() ?? null;
+    const ids = async (sql: string) =>
+      returnedRows<{ id: string }>(
+        await m.query(sql, [toCategoryId, userId, fromCategoryId]),
+      ).map((r) => r.id);
+    // Each UPDATE returns the ids it moved, for the delete's undo. The two
+    // entity tables keep the `updated_at` the entity update used to stamp.
+    const transactions = await ids(
+      // category-fit-ok: the caller fitted the target (assertReassignTargetFits)
+      `UPDATE transactions SET category_id = $1, updated_at = CURRENT_TIMESTAMP
+        WHERE user_id = $2 AND category_id = $3 RETURNING id`,
+    );
+    // Joins, not an id list: a user's ids can exceed the 65535 bind limit.
+    const transactionSplits = await ids(
+      // category-fit-ok: the caller fitted the target (assertReassignTargetFits)
+      `UPDATE transaction_splits s SET category_id = $1
+           FROM transactions t
+          WHERE t.id = s.transaction_id AND t.user_id = $2
+            AND s.category_id = $3 RETURNING s.id`,
+    );
+    const scheduled = await ids(
+      // category-fit-ok: the caller fitted the target (assertReassignTargetFits)
+      `UPDATE scheduled_transactions SET category_id = $1, updated_at = CURRENT_TIMESTAMP
+        WHERE user_id = $2 AND category_id = $3 RETURNING id`,
+    );
+    const scheduledSplits = await ids(
+      // category-fit-ok: the caller fitted the target (assertReassignTargetFits)
+      `UPDATE scheduled_transaction_splits s SET category_id = $1
+           FROM scheduled_transactions t
+          WHERE t.id = s.scheduled_transaction_id AND t.user_id = $2
+            AND s.category_id = $3 RETURNING s.id`,
+    );
+
+    // Overrides keep a category of their own and, in `splits` JSON, one per
+    // split line; neither is reached by the updates above.
+    const overrides = await ids(
+      // category-fit-ok: the caller fitted the target (assertReassignTargetFits)
+      `UPDATE scheduled_transaction_overrides o SET category_id = $1
+           FROM scheduled_transactions t
+          WHERE t.id = o.scheduled_transaction_id AND t.user_id = $2
+            AND o.category_id = $3 RETURNING o.id`,
+    );
+    // shortcut: a text replace of the quoted UUID in the JSON; exact for
+    // UUIDs, which are unique and appear only as category ids in a split.
+    // The CTE locks the rows and keeps the value read, so `before` is the one
+    // the rewrite replaced.
+    const overrideSplits = returnedRows<{
+      id: string;
+      before: unknown;
+      after: unknown;
+    }>(
+      await m.query(
+        `WITH old AS (
+           SELECT o.id, o.splits FROM scheduled_transaction_overrides o
+             JOIN scheduled_transactions t ON t.id = o.scheduled_transaction_id
+            WHERE t.user_id = $2 AND o.splits::text LIKE '%' || $3::text || '%'
+              FOR UPDATE OF o)
+         UPDATE scheduled_transaction_overrides o
+            SET splits = replace(old.splits::text, '"' || $3::text || '"', $1::text)::jsonb
+           FROM old
+          WHERE o.id = old.id
+      RETURNING o.id, old.splits AS before, o.splits AS after`,
+        [
+          toCategoryId ? JSON.stringify(toCategoryId) : "null",
+          userId,
+          fromCategoryId,
+        ],
+      ),
+    );
+
+    return {
+      transactionsUpdated: transactions.length,
+      splitsUpdated: transactionSplits.length,
+      scheduledUpdated: scheduled.length,
+      moved: {
+        to: toCategoryId,
+        transactions,
+        transactionSplits,
+        scheduled,
+        scheduledSplits,
+        overrides,
+        overrideSplits,
+      },
+    };
   }
 
   async getStats(userId: string): Promise<{
     totalCategories: number;
     incomeCategories: number;
     expenseCategories: number;
+    transferCategories: number;
     subcategories: number;
   }> {
     const categories = await this.findAll(userId, false);
 
-    const incomeCategories = categories.filter((c) => c.isIncome).length;
-    const expenseCategories = categories.filter((c) => !c.isIncome).length;
+    const incomeCategories = categories.filter(isIncomeCategory).length;
+    const expenseCategories = categories.filter(isExpenseCategory).length;
+    const transferCategories = categories.filter(isTransferCategory).length;
     const subcategories = categories.filter((c) => c.parentId !== null).length;
 
     return {
       totalCategories: categories.length,
       incomeCategories,
       expenseCategories,
+      transferCategories,
       subcategories,
     };
   }
@@ -863,51 +1273,39 @@ export class CategoriesService {
     // Country-specific additions (tax lines, benefits, local charges) are
     // layered over the country-neutral baseline; an omitted or unknown country
     // yields the generic catalog.
-    const { income, expense } = getDefaultCategories(options.country);
+    const { income, expense, transfer } = getDefaultCategories(options.country);
 
     return withScopedDb(this.dataSource, async (m) => {
       const repo = m.getRepository(Category);
       let categoryCount = 0;
 
-      for (const cat of income) {
-        const parentCategory = repo.create({
-          userId,
-          name: localizeCategory(cat.name),
-          isIncome: true,
-        });
-        const savedParent = await repo.save(parentCategory);
-        categoryCount++;
-
-        for (const subName of cat.subcategories) {
-          const subCategory = repo.create({
-            userId,
-            parentId: savedParent.id,
-            name: localizeSubcategory(cat.name, subName),
-            isIncome: true,
-          });
-          await repo.save(subCategory);
+      const branches: ReadonlyArray<readonly [CategoryType, typeof income]> = [
+        ["income", income],
+        ["expense", expense],
+        ["transfer", transfer],
+      ];
+      for (const [type, definitions] of branches) {
+        for (const cat of definitions) {
+          const savedParent = await repo.save(
+            repo.create({
+              userId,
+              name: localizeCategory(cat.name),
+              categoryType: type,
+            }),
+          );
           categoryCount++;
-        }
-      }
 
-      for (const cat of expense) {
-        const parentCategory = repo.create({
-          userId,
-          name: localizeCategory(cat.name),
-          isIncome: false,
-        });
-        const savedParent = await repo.save(parentCategory);
-        categoryCount++;
-
-        for (const subName of cat.subcategories) {
-          const subCategory = repo.create({
-            userId,
-            parentId: savedParent.id,
-            name: localizeSubcategory(cat.name, subName),
-            isIncome: false,
-          });
-          await repo.save(subCategory);
-          categoryCount++;
+          for (const subName of cat.subcategories) {
+            await repo.save(
+              repo.create({
+                userId,
+                parentId: savedParent.id,
+                name: localizeSubcategory(cat.name, subName),
+                categoryType: type,
+              }),
+            );
+            categoryCount++;
+          }
         }
       }
 

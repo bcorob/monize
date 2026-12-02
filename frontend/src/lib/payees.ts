@@ -1,4 +1,5 @@
 import apiClient from './api';
+import type { RecordInUseEntry } from './errors';
 import {
   Payee,
   CreatePayeeData,
@@ -79,11 +80,19 @@ export const payeesApi = {
   },
 
   // Get all payees (optionally filtered by status)
-  getAll: async (status?: PayeeStatusFilter): Promise<Payee[]> => {
+  // `withUsage` adds usageCount (what a delete refuses for); only the Payees
+  // page, which shows it, asks.
+  getAll: async (status?: PayeeStatusFilter, options: { withUsage?: boolean } = {}): Promise<Payee[]> => {
     const cacheKey = `payees:all:${status || 'default'}`;
-    const params: Record<string, string> = {};
+    const params: Record<string, string | boolean> = {};
     if (status) {
       params.status = status;
+    }
+    // The usage variant is never cached: a new rule, schedule or warranty
+    // changes it without touching a payee, so a cached copy would lie.
+    if (options.withUsage === true) {
+      const response = await apiClient.get<Payee[]>('/payees', { params: { ...params, usage: true } });
+      return response.data;
     }
     return dedupe(
       cacheKey,
@@ -104,6 +113,15 @@ export const payeesApi = {
   // Get the detail-page aggregate (stats, account breakdown, largest transaction)
   getDetail: async (id: string): Promise<PayeeDetail> => {
     const response = await apiClient.get<PayeeDetail>(`/payees/${id}/detail`);
+    return response.data;
+  },
+
+  // The category the payee's newest categorized ordinary transaction carries,
+  // or null; the transaction form offers it when the payee has no default.
+  getLastUsedCategory: async (id: string): Promise<{ categoryId: string | null }> => {
+    const response = await apiClient.get<{ categoryId: string | null }>(
+      `/payees/${id}/last-used-category`,
+    );
     return response.data;
   },
 
@@ -282,6 +300,14 @@ export const payeesApi = {
     return response.data;
   },
 
+  // Rules and custom reports a merge of this payee would repoint
+  getMergeImpact: async (payeeId: string): Promise<{ rules: number; reports: number }> => {
+    const response = await apiClient.get<{ rules: number; reports: number }>(
+      `/payees/${payeeId}/merge-impact`,
+    );
+    return response.data;
+  },
+
   // ===== Auto-Merge Methods =====
 
   // Preview auto-merge groups of near-duplicate payees
@@ -307,3 +333,28 @@ export const payeesApi = {
     return response.data;
   },
 };
+
+/** Where a payee's items of one kind can be seen (a list page where no filtered view exists). */
+export function payeeInUseHref(payeeId: string, entry: RecordInUseEntry): string | undefined {
+  switch (entry.kind) {
+    case 'transactions':
+      return `/transactions?payeeId=${payeeId}`;
+    case 'scheduledTransactions':
+      return '/bills';
+    case 'warranties':
+      return '/warranties';
+    case 'emailReceiptParsers':
+      return '/settings/email-receipts';
+    case 'loanOverpaymentPayee':
+      return entry.ids?.length === 1 ? `/accounts/${entry.ids[0]}` : '/accounts';
+    case 'sharedPeople':
+    case 'sharedPostings':
+      return '/shared-expenses';
+    case 'rules':
+      return '/rules';
+    case 'customReports':
+      return '/reports';
+    default:
+      return undefined;
+  }
+}

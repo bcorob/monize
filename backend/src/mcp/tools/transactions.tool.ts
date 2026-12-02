@@ -1,3 +1,4 @@
+import { todayYMD } from "../../common/date-utils";
 import { SharedReviewService } from "../../shared-expenses/shared-review.service";
 import { Injectable } from "@nestjs/common";
 import { describeSkippedRows } from "../../common/bulk-create.types";
@@ -47,12 +48,14 @@ import { AttachmentToolPrepService } from "../../attachments/attachment-tool-pre
 import { AttachmentsService } from "../../attachments/attachments.service";
 import { sniffAttachmentMime } from "../../attachments/attachment-mime.util";
 import { withUserContext } from "../../common/db/with-context";
+import { getRequestTimezone } from "../../common/request-context";
 import { RELAY_PREVIEW_SHOWN, emitRelayCard } from "../mcp-relay-confirm";
 import {
   resolveUserContext,
   requireScope,
   toolResult,
   toolError,
+  safeErrorMessage,
   safeToolError,
 } from "../mcp-context";
 import {
@@ -88,6 +91,7 @@ import {
   itemsArray,
 } from "./schema-fragments";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { TRANSACTION_PAYEE_NAME_MAX_LENGTH } from "../../transactions/dto/create-transaction.dto";
 import {
   ForeignEntryRateSource,
   pickForeignEntryRequest,
@@ -108,6 +112,23 @@ type ManageOperation = "create" | "update" | "delete";
  */
 const RECONCILED_CONFIRM_NOTE =
   "\nWarning: this transaction is reconciled. Changing it will affect a completed reconciliation.";
+
+/** Appended to the delete prompt of one leg of a plain transfer. */
+const TRANSFER_PAIR_CONFIRM_NOTE =
+  "\nThis is one leg of a transfer: the transfer's other leg, in the other account, is deleted too.";
+
+/** What deleting a split-transfer leg removes, as lines of an MCP confirmation prompt. */
+function splitLineConfirmNote(splitLine: {
+  payeeName: string | null;
+  transactionDate: string;
+}): string {
+  return `\nThis removes only this transfer line from the split transaction${splitLine.payeeName ? ` with ${splitLine.payeeName}` : ""} dated ${splitLine.transactionDate}, and re-totals the split. The split and its other lines stay.`;
+}
+
+/** The category a transfer card writes to both legs, as a line of an MCP confirmation prompt. */
+function categoryConfirmNote(p: { categoryName?: string | null }): string {
+  return p.categoryName ? `\nCategory: ${p.categoryName}` : "";
+}
 
 /** The tag change an edit makes, as lines of an MCP confirmation prompt. */
 function tagConfirmNote(change: {
@@ -232,9 +253,8 @@ export class McpTransactionsTools {
         title: "List transactions",
         annotations: READ_ONLY,
         description:
-          "Cash income, expenses and net totals with optional grouping. " +
-          "Own-account transfers are excluded; transfersOnly adds their " +
-          "per-account rollup. Prefer totals; includeTransactions adds costly raw rows.",
+          "Cash-flow totals exclude transfers. transfersOnly adds their per-account rollup. " +
+          "Prefer totals; includeTransactions adds raw rows.",
         inputSchema: z.object({
           searchText: z
             .string()
@@ -251,7 +271,7 @@ export class McpTransactionsTools {
             .array(z.string().max(100))
             .max(50)
             .optional()
-            .describe("Account names."),
+            .describe("Account names or IDs (open or closed)."),
           categoryNames: z
             .array(z.string().max(100))
             .max(100)
@@ -271,9 +291,11 @@ export class McpTransactionsTools {
             .optional()
             .describe("Maximum signed amount."),
           direction: z
-            .enum(["expenses", "income", "both"])
+            .enum(["expenses", "outgoing", "income", "both"])
             .optional()
-            .describe("Narrows the grouped breakdown."),
+            .describe(
+              "Grouped expenses net refunds in expense categories; outgoing sums debits.",
+            ),
           groupBy: z
             .enum(["category", "payee", "year", "month", "week", "none"])
             .optional()
@@ -313,7 +335,7 @@ export class McpTransactionsTools {
         if (check.error) return check.result;
 
         try {
-          const defaults = getDefaultDateRange();
+          const defaults = getDefaultDateRange(todayYMD());
           const startDate = args.startDate ?? defaults.startDate;
           const endDate = args.endDate ?? defaults.endDate;
 
@@ -350,9 +372,9 @@ export class McpTransactionsTools {
           const rows = await this.transactionsService.getLlmTransactionRows(
             user.userId,
             {
-              accountId: resolved.accountIds?.[0],
-              categoryId: resolved.categoryIds?.[0],
-              payeeId: resolved.payeeIds?.[0],
+              accountIds: resolved.accountIds,
+              categoryIds: resolved.categoryIds,
+              payeeIds: resolved.payeeIds,
               startDate,
               endDate,
               query: args.searchText,
@@ -410,12 +432,15 @@ export class McpTransactionsTools {
         if (check.error) return check.result;
 
         try {
-          const periods = resolveComparePeriods({
-            period1Start: args.period1Start,
-            period1End: args.period1End,
-            period2Start: args.period2Start,
-            period2End: args.period2End,
-          });
+          const periods = resolveComparePeriods(
+            {
+              period1Start: args.period1Start,
+              period1End: args.period1End,
+              period2Start: args.period2Start,
+              period2End: args.period2End,
+            },
+            todayYMD(),
+          );
           const data = await this.analyticsService.getLlmPeriodComparison(
             user.userId,
             {
@@ -488,7 +513,7 @@ export class McpTransactionsTools {
               date: z.string().max(10).optional().describe("Transaction date."),
               payeeName: z
                 .string()
-                .max(100)
+                .max(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
                 .optional()
                 .describe(
                   "Matched to an existing payee, else handled per createPayeeIfMissing. On a transfer it is a custom label; omitted, the transfer reads as 'Transfer to/from <account>'.",
@@ -498,7 +523,7 @@ export class McpTransactionsTools {
                 .max(100)
                 .optional()
                 .describe(
-                  "The category. On a transfer it is stored on both legs and surfaces it in the category breakdown without counting as income or expense.",
+                  "The category: Income or Expense on an ordinary row; on a transfer any type, stored on both legs.",
                 ),
               description: z
                 .string()
@@ -543,7 +568,7 @@ export class McpTransactionsTools {
                       .string()
                       .min(1)
                       .max(100)
-                      .describe("Category for this line."),
+                      .describe("An Income or Expense category."),
                     amount: numberArg(
                       z.number().min(-999999999999).max(999999999999),
                     ).describe("Signed amount for this line."),
@@ -754,30 +779,13 @@ export class McpTransactionsTools {
     payeeIds?: string[];
     error?: string;
   }> {
-    let accountIds: string[] | undefined;
-    if (names.accountNames && names.accountNames.length > 0) {
-      const accounts = await this.accountsService.findAll(userId, true);
-      const nameMap = new Map(
-        accounts.map((a) => [a.name.toLowerCase(), a.id]),
+    const { accountIds, error } =
+      await this.accountsService.resolveAccountFilter(
+        userId,
+        names.accountNames,
+        "historical",
       );
-      const ids: string[] = [];
-      const unresolved: string[] = [];
-      for (const name of names.accountNames) {
-        const id = nameMap.get(name.toLowerCase());
-        if (id) ids.push(id);
-        else unresolved.push(name);
-      }
-      if (unresolved.length > 0) {
-        const suggestion = didYouMean(
-          unresolved[0],
-          accounts.map((a) => a.name),
-        );
-        return {
-          error: `Unknown account${unresolved.length === 1 ? "" : "s"}: ${unresolved.join(", ")}.${suggestion} Use exact names from the user's account list.`,
-        };
-      }
-      accountIds = ids;
-    }
+    if (error) return { error };
 
     let categoryIds: string[] | undefined;
     if (names.categoryNames && names.categoryNames.length > 0) {
@@ -1172,15 +1180,18 @@ export class McpTransactionsTools {
     dtos: AttachmentDto[],
     existingTransactionId?: string,
   ): Promise<AttachmentRefDescriptor[]> {
-    const previews = await withUserContext(userId, () =>
-      this.attachmentPrepService.prepareAttachments(
-        userId,
-        dtos.map((dto) => ({
-          filename: dto.filename,
-          buffer: Buffer.from(dto.data, "base64"),
-        })),
-        existingTransactionId,
-      ),
+    const previews = await withUserContext(
+      userId,
+      () =>
+        this.attachmentPrepService.prepareAttachments(
+          userId,
+          dtos.map((dto) => ({
+            filename: dto.filename,
+            buffer: Buffer.from(dto.data, "base64"),
+          })),
+          existingTransactionId,
+        ),
+      getRequestTimezone(),
     );
     const stored = await this.relayAttachmentStore.store(userId, dtos);
     return previews.map((preview, i) => ({
@@ -1205,16 +1216,19 @@ export class McpTransactionsTools {
     const created: { id: string; filename: string }[] = [];
     for (const dto of dtos) {
       const buffer = Buffer.from(dto.data, "base64");
-      const attachment = await withUserContext(userId, () =>
-        this.attachmentsService.create(
-          userId,
-          { kind: "transaction", id: transactionId },
-          {
-            originalname: dto.filename,
-            buffer,
-            size: buffer.length,
-          },
-        ),
+      const attachment = await withUserContext(
+        userId,
+        () =>
+          this.attachmentsService.create(
+            userId,
+            { kind: "transaction", id: transactionId },
+            {
+              originalname: dto.filename,
+              buffer,
+              size: buffer.length,
+            },
+          ),
+        getRequestTimezone(),
       );
       created.push({ id: attachment.id, filename: attachment.filename });
     }
@@ -1439,7 +1453,7 @@ export class McpTransactionsTools {
         ctx,
         userId,
         action,
-        `Create this transfer?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}`,
+        `Create this transfer?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${categoryConfirmNote(preview)}`,
       );
       if (isAsk(outcome)) return outcome.ask;
       if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1598,7 +1612,7 @@ export class McpTransactionsTools {
           ctx,
           userId,
           action,
-          `Apply this transfer edit?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${preview.categoryName ? `\nCategory: ${preview.categoryName}` : ""}${tagConfirmNote(preview)}`,
+          `Apply this transfer edit?\nFrom: ${preview.fromAccountName}\nTo: ${preview.toAccountName}\nAmount: ${preview.amount} ${preview.fromCurrencyCode}\nDate: ${preview.transactionDate}${categoryConfirmNote(preview)}${tagConfirmNote(preview)}`,
         );
         if (isAsk(outcome)) return outcome.ask;
         if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1796,7 +1810,7 @@ export class McpTransactionsTools {
         ctx,
         userId,
         action,
-        `Delete this transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${preview.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`,
+        `Delete this transaction?\nAccount: ${preview.accountName}\nAmount: ${preview.amount} ${preview.currencyCode}\nDate: ${preview.transactionDate}${preview.splitLine ? splitLineConfirmNote(preview.splitLine) : ""}${preview.transferPair ? TRANSFER_PAIR_CONFIRM_NOTE : ""}${preview.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`,
       );
       if (isAsk(outcome)) return outcome.ask;
       if (outcome === "relay") return toolResult(RELAY_PREVIEW_SHOWN);
@@ -1856,10 +1870,16 @@ export class McpTransactionsTools {
     ) {
       return toolResult(RELAY_PREVIEW_SHOWN);
     }
+    const transferLegCount = bulk.previewRows.filter(
+      (row) => row.transferPair,
+    ).length;
+    const splitLegCount = bulk.previewRows.filter(
+      (row) => row.splitLine,
+    ).length;
     const confirmation = await confirmWrite(
       server,
       ctx,
-      `Delete ${bulk.okRows.length} transaction(s)?${bulk.skipped.length ? ` (${bulk.skipped.length} skipped)` : ""}`,
+      `Delete ${bulk.okRows.length} transaction(s)?${bulk.skipped.length ? ` (${bulk.skipped.length} skipped)` : ""}${splitLegCount ? `\n${splitLegCount} of them ${splitLegCount === 1 ? "is a transfer line" : "are transfer lines"} of split transactions: only that line is removed from each split, and the split is re-totalled.` : ""}${transferLegCount ? `\n${transferLegCount} of them ${transferLegCount === 1 ? "is a transfer leg" : "are transfer legs"}: the other leg of each transfer is deleted too.` : ""}`,
       action.descriptor,
     );
     if (isAsk(confirmation)) return confirmation.ask;
@@ -1868,12 +1888,36 @@ export class McpTransactionsTools {
         "Cancelled: the confirmation was declined, so nothing was deleted.",
       );
     const ids: string[] = [];
-    for (const row of bulk.okRows) {
-      await this.transactionsService.removeAny(userId, row.transactionId);
-      ids.push(row.transactionId);
-      await this.writeLimiter.record(userId, "delete_transaction");
+    // A row already removed with its partner (the other leg of a transfer, a
+    // split parent's leg) counts as deleted; it is not deleted twice.
+    const removedIds = new Set<string>();
+    // Best-effort per row, like the AI batch: a refused row is reported by its
+    // item index and the ids already deleted stay in the result.
+    const skipped = [...bulk.skipped];
+    for (const [i, row] of bulk.okRows.entries()) {
+      if (!removedIds.has(row.transactionId)) {
+        try {
+          for (const gone of await this.transactionsService.removeAny(
+            userId,
+            row.transactionId,
+            undefined,
+            { reportRemoved: true },
+          )) {
+            removedIds.add(gone);
+          }
+        } catch (err) {
+          skipped.push({
+            index: bulk.okIndex[i],
+            reason: safeErrorMessage(err),
+          });
+          continue;
+        }
+        await this.writeLimiter.record(userId, "delete_transaction");
+      }
+      // A row id listed twice counts once.
+      if (!ids.includes(row.transactionId)) ids.push(row.transactionId);
     }
-    return toolResult({ ids, count: ids.length, skipped: bulk.skipped });
+    return toolResult({ ids, count: ids.length, skipped });
   }
 
   /**
@@ -1907,10 +1951,35 @@ export class McpTransactionsTools {
     );
     if (!(answers instanceof Map)) return answers.ask;
     const ids: string[] = [];
+    // Shared across the cards: a delete card whose row went with an earlier
+    // card's delete (the other leg of a transfer) is reported, not repeated.
+    const removedIds = new Set<string>();
+    const declinedDeletes: string[] = [];
     for (const [index, card] of cards.entries()) {
-      if (answers.get(cardKey(index)) === "declined") continue;
-      const id = await this.commitCard(userId, card);
-      if (id) ids.push(id);
+      if (answers.get(cardKey(index)) === "declined") {
+        if (card.descriptor.type === "delete_transaction") {
+          declinedDeletes.push(card.descriptor.transactionId);
+        }
+        continue;
+      }
+      let id: string | null;
+      try {
+        id = await this.commitCard(userId, card, removedIds);
+      } catch (err) {
+        // Best-effort per card, like the bulk loop: the ids already committed
+        // stay in the result. The index is the card's place in this run.
+        skipped.push({ index, reason: safeErrorMessage(err) });
+        continue;
+      }
+      // A delete card for a row id listed twice counts once.
+      if (id && !(card.type === "delete_transaction" && ids.includes(id))) {
+        ids.push(id);
+      }
+    }
+    // A declined delete whose row went with an accepted card's delete (the
+    // other leg of its transfer) is gone: say so, not that it survived.
+    for (const id of declinedDeletes) {
+      if (removedIds.has(id) && !ids.includes(id)) ids.push(id);
     }
     return toolResult({ ids, count: ids.length, skipped });
   }
@@ -1920,9 +1989,9 @@ export class McpTransactionsTools {
     switch (card.type) {
       case "create_transfer":
       case "update_transfer":
-        return `${card.type === "create_transfer" ? "Create" : "Edit"} transfer?\nFrom: ${p.fromAccountName}\nTo: ${p.toAccountName}\nAmount: ${p.amount} ${p.currencyCode}${tagConfirmNote(p)}`;
+        return `${card.type === "create_transfer" ? "Create" : "Edit"} transfer?\nFrom: ${p.fromAccountName}\nTo: ${p.toAccountName}\nAmount: ${p.amount} ${p.currencyCode}${categoryConfirmNote(p)}${tagConfirmNote(p)}`;
       case "delete_transaction":
-        return `Delete this transaction?\nAccount: ${p.accountName}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
+        return `Delete this transaction?\nAccount: ${p.accountName}${p.splitLine ? splitLineConfirmNote(p.splitLine) : ""}${p.transferPair ? TRANSFER_PAIR_CONFIRM_NOTE : ""}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
       case "update_transaction":
         return `Apply this transaction edit?\nAccount: ${p.accountName}\nAmount: ${p.amount} ${p.currencyCode}${fxConfirmNote(p)}${tagConfirmNote(p)}${p.isReconciled ? RECONCILED_CONFIRM_NOTE : ""}`;
       default:
@@ -1934,6 +2003,7 @@ export class McpTransactionsTools {
   private async commitCard(
     userId: string,
     card: PendingAiAction,
+    removedIds: Set<string>,
   ): Promise<string | null> {
     const d = card.descriptor;
     switch (d.type) {
@@ -1970,6 +2040,7 @@ export class McpTransactionsTools {
           description: d.description ?? undefined,
           payeeId,
           payeeName: d.payeeName ?? undefined,
+          categoryId: d.categoryId ?? undefined,
         });
         await this.writeLimiter.record(userId, "create_transfer");
         return r.fromTransaction.id;
@@ -1999,8 +2070,17 @@ export class McpTransactionsTools {
         return r.fromTransaction.id;
       }
       case "delete_transaction": {
-        await this.transactionsService.removeAny(userId, d.transactionId);
-        await this.writeLimiter.record(userId, "delete_transaction");
+        if (!removedIds.has(d.transactionId)) {
+          for (const gone of await this.transactionsService.removeAny(
+            userId,
+            d.transactionId,
+            undefined,
+            { reportRemoved: true },
+          )) {
+            removedIds.add(gone);
+          }
+          await this.writeLimiter.record(userId, "delete_transaction");
+        }
         return d.transactionId;
       }
       default:

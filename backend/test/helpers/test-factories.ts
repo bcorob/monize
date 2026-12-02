@@ -2,6 +2,10 @@ import * as bcrypt from "bcryptjs";
 import { DataSource, Repository } from "typeorm";
 import { Account } from "@/accounts/entities/account.entity";
 import { Category } from "@/categories/entities/category.entity";
+import {
+  CategoryType,
+  categoryTypeFromIncomeFlag,
+} from "@/categories/category-type.util";
 import { Payee } from "@/payees/entities/payee.entity";
 
 interface UserData {
@@ -41,6 +45,19 @@ interface CategoryData {
   type: string;
   icon: string;
   color: string;
+}
+
+/**
+ * The creation stamps a factory writes, from the JavaScript clock. Left to the
+ * column default, `created_at` is the database's real time, which a spec's
+ * faked `Date` does not reach: once the real calendar passed the faked month,
+ * an account with no transactions opened after the faked "today" and dropped
+ * out of net worth (#2365's user-today-bounds spec, 2026-12-01). Stamping from
+ * `new Date()` keeps every factory row on the same clock as the code under
+ * test, faked or not.
+ */
+export function clockStamps(): { createdAt: Date } {
+  return { createdAt: new Date() };
 }
 
 export function buildUser(overrides: Partial<UserData> = {}): UserData {
@@ -110,7 +127,7 @@ export async function createTestUser(
 ): Promise<any> {
   const passwordHash = await bcrypt.hash("TestPassword123!", 10);
   const userData = buildUser({ passwordHash, ...overrides });
-  const user = repo.create(userData);
+  const user = repo.create({ ...clockStamps(), ...userData });
   return repo.save(user);
 }
 
@@ -125,7 +142,10 @@ export async function createTestAccount(
   overrides: Partial<AccountData> = {},
 ): Promise<Account> {
   const data = buildAccount(userId, overrides);
-  const account = dataSource.manager.create(Account, data as any);
+  const account = dataSource.manager.create(Account, {
+    ...clockStamps(),
+    ...data,
+  } as any);
   return dataSource.manager.save(account);
 }
 
@@ -133,14 +153,20 @@ export async function createTestCategory(
   dataSource: DataSource,
   userId: string,
   overrides: Partial<
-    CategoryData & { isIncome: boolean; parentId: string }
+    CategoryData & {
+      categoryType: CategoryType;
+      /** Shorthand for `categoryType`: true is Income, false is Expense. */
+      isIncome: boolean;
+      parentId: string;
+    }
   > = {},
 ): Promise<Category> {
-  const { isIncome, parentId, ...rest } = overrides;
+  const { categoryType, isIncome, parentId, ...rest } = overrides;
   const data = buildCategory(userId, rest);
   const category = dataSource.manager.create(Category, {
+    ...clockStamps(),
     ...data,
-    isIncome: isIncome ?? false,
+    categoryType: categoryType ?? categoryTypeFromIncomeFlag(isIncome),
     parentId: parentId ?? null,
   } as any);
   return dataSource.manager.save(category);
@@ -157,6 +183,7 @@ export async function createTestPayee(
   }> = {},
 ): Promise<Payee> {
   const data: Record<string, any> = {
+    ...clockStamps(),
     userId,
     name: overrides.name || `Test Payee ${Date.now()}`,
     isActive: overrides.isActive ?? true,

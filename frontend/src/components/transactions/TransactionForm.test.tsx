@@ -9,8 +9,10 @@ import {
 } from '@/hooks/useTransactionSubmitMode';
 import toast from 'react-hot-toast';
 import { clearCurrencyDecimals, registerCurrencyDecimals } from '@/lib/currency-decimals';
+import { rememberTransactionCurrency } from '@/lib/lastTransactionCurrency';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { useAuthStore } from '@/store/authStore';
+import { getSelectByLabel } from '@/test/icon-select';
 
 // ---- Mock data ----
 
@@ -134,7 +136,7 @@ const mockCategories = [
     icon: null,
     color: null,
     effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: false,
+    categoryType: 'expense' as const,
     isSystem: false,
     createdAt: '2024-01-01T00:00:00Z',
   },
@@ -149,7 +151,7 @@ const mockCategories = [
     icon: null,
     color: null,
     effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: true,
+    categoryType: 'income' as const,
     isSystem: false,
     createdAt: '2024-01-01T00:00:00Z',
   },
@@ -161,7 +163,7 @@ const mockPayees = [
     userId: 'user-1',
     name: 'Grocery Store',
     defaultCategoryId: 'cat-1',
-    defaultCategory: { id: 'cat-1', name: 'Groceries', userId: 'user-1', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true, isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z' },
+    defaultCategory: { id: 'cat-1', name: 'Groceries', userId: 'user-1', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true, categoryType: 'expense' as const, isSystem: false, createdAt: '2024-01-01T00:00:00Z' },
     notes: null,
     createdAt: '2024-01-01T00:00:00Z',
   },
@@ -204,12 +206,25 @@ vi.mock('./TransactionWarrantiesLine', () => ({
     transaction,
     onAddWarranty,
     isAdding,
+    canLink,
+    onLinked,
   }: {
     transaction?: { id: string };
     onAddWarranty?: () => void;
     isAdding?: boolean;
+    canLink?: boolean;
+    onLinked?: () => void;
   }) => (
-    <div data-testid="warranties-line" data-adding={String(Boolean(isAdding))}>
+    <div
+      data-testid="warranties-line"
+      data-adding={String(Boolean(isAdding))}
+      data-can-link={String(Boolean(canLink))}
+    >
+      {onLinked && (
+        <button type="button" onClick={onLinked}>
+          Linked stub
+        </button>
+      )}
       {transaction?.id ?? 'new'}
       {onAddWarranty && (
         <button type="button" onClick={onAddWarranty}>
@@ -240,6 +255,7 @@ const mockFindInactiveByName = vi.fn().mockResolvedValue(null);
 const mockGetAllAliases = vi.fn().mockResolvedValue([]);
 const mockReactivatePayee = vi.fn();
 const mockPayeesGetById = vi.fn();
+const mockGetLastUsedCategory = vi.fn();
 
 const mockLookupContactForPayee = vi.fn().mockResolvedValue({
   reason: 'none',
@@ -255,6 +271,7 @@ vi.mock('@/lib/payees', () => ({
     getAllAliases: (...args: any[]) => mockGetAllAliases(...args),
     reactivatePayee: (...args: any[]) => mockReactivatePayee(...args),
     getById: (...args: any[]) => mockPayeesGetById(...args),
+    getLastUsedCategory: (...args: any[]) => mockGetLastUsedCategory(...args),
     lookupContactForPayee: (...args: any[]) => mockLookupContactForPayee(...args),
     update: (...args: any[]) => mockPayeeUpdate(...args),
   },
@@ -493,7 +510,7 @@ function createExistingTransaction(overrides = {}) {
     payeeName: 'Grocery Store',
     payee: null,
     categoryId: 'cat-1',
-    category: { id: 'cat-1', name: 'Groceries', userId: 'user-1', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true, isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z' },
+    category: { id: 'cat-1', name: 'Groceries', userId: 'user-1', parentId: null, parent: null, children: [], description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true, categoryType: 'expense' as const, isSystem: false, createdAt: '2024-01-01T00:00:00Z' },
     amount: -50.0,
     currencyCode: 'CAD',
     exchangeRate: 1,
@@ -586,6 +603,7 @@ describe('TransactionForm', () => {
       categoriesCanCreate: false,
     });
     mockPayeesGetAll.mockResolvedValue(mockPayees);
+    mockGetLastUsedCategory.mockResolvedValue({ categoryId: null });
     mockCategoriesGetAll.mockResolvedValue(mockCategories);
     mockGetRecent.mockResolvedValue([]);
     mockGetRateForDate.mockResolvedValue(1.5);
@@ -662,6 +680,46 @@ describe('TransactionForm', () => {
       );
       await waitFor(() => {
         expect(screen.getByTestId('warranties-line')).toHaveTextContent('123e4567-e89b-12d3-a456-426614174000');
+      });
+    });
+
+    describe('Link Existing (issue #2595)', () => {
+      afterEach(() => {
+        cleanup();
+        useAuthStore.setState({ user: null });
+      });
+
+      async function renderLinkable(overrides: Record<string, unknown>, onWarrantyLinked?: () => void) {
+        useAuthStore.setState({ user: { id: 'user-1' } as never, actingAsUserId: null });
+        render(
+          <TransactionForm
+            transaction={createExistingTransaction({ warrantyCount: 1, ...overrides }) as any}
+            onSuccess={mockOnSuccess}
+            onCancel={mockOnCancel}
+            onWarrantyLinked={onWarrantyLinked}
+          />
+        );
+        await waitFor(() => expect(screen.getByTestId('warranties-line')).toBeInTheDocument());
+        return screen.getByTestId('warranties-line');
+      }
+
+      it("is offered on the reader's own purchase where the host can refresh, and reports a link to it", async () => {
+        const onWarrantyLinked = vi.fn();
+        const line = await renderLinkable({}, onWarrantyLinked);
+        expect(line).toHaveAttribute('data-can-link', 'true');
+        fireEvent.click(screen.getByRole('button', { name: 'Linked stub' }));
+        expect(onWarrantyLinked).toHaveBeenCalledTimes(1);
+      });
+
+      it('is not offered where the host cannot refresh the count', async () => {
+        expect(await renderLinkable({})).toHaveAttribute('data-can-link', 'false');
+      });
+
+      it.each([
+        ['a voided row', { isVoid: true, status: 'VOID' }],
+        ["another owner's row", { userId: 'someone-else' }],
+      ])('is not offered on %s', async (_label, overrides) => {
+        expect(await renderLinkable(overrides, vi.fn())).toHaveAttribute('data-can-link', 'false');
       });
     });
 
@@ -860,7 +918,7 @@ describe('TransactionForm', () => {
     } as any;
 
     const ownerCategories = [
-      { id: 'own-cat-1', name: 'Owner Groceries', parentId: null, isIncome: false, isSystem: false, icon: null, color: null },
+      { id: 'own-cat-1', name: 'Owner Groceries', parentId: null, categoryType: 'expense' as const, isSystem: false, icon: null, color: null },
     ];
 
     beforeEach(() => {
@@ -954,7 +1012,7 @@ describe('TransactionForm', () => {
         icon: null,
         color: null,
         effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-        isIncome: false,
+        categoryType: 'expense' as const,
         isSystem: false,
         createdAt: '2024-01-01T00:00:00Z',
       };
@@ -1036,7 +1094,7 @@ describe('TransactionForm', () => {
 
         // The user moves to their own account while the create is in flight.
         await act(async () => {
-          fireEvent.change(screen.getByLabelText('Account'), {
+          fireEvent.change(getSelectByLabel('Account'), {
             target: { value: 'acc-1' },
           });
         });
@@ -1143,7 +1201,7 @@ describe('TransactionForm', () => {
     it("signs the amount from the owner's category on a joint account", async () => {
       mockGetJointReferenceData.mockResolvedValue({
         categories: [
-          { id: 'own-inc', name: 'Owner Salary', parentId: null, isIncome: true, isSystem: false, icon: null, color: null },
+          { id: 'own-inc', name: 'Owner Salary', parentId: null, categoryType: 'income' as const, isSystem: false, icon: null, color: null },
         ],
         payees: [],
         payeesCanCreate: false,
@@ -1393,6 +1451,28 @@ describe('TransactionForm', () => {
         expect(screen.getByText('Account')).toBeInTheDocument();
         expect(screen.getByText('Category')).toBeInTheDocument();
       });
+    });
+
+    it.each([
+      ['a Transfer category is cleared', 'Savings moves', ''],
+      ['an Expense category stays', 'Groceries', 'cat-1'],
+    ])('leaving a transfer for an ordinary row: %s (INV-CATEGORY-001)', async (_case, picked, kept) => {
+      mockCategoriesGetAll.mockResolvedValue([
+        ...mockCategories,
+        { ...mockCategories[0], id: 'cat-t', name: 'Savings moves', categoryType: 'transfer' as const },
+      ]);
+      render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
+      await waitFor(() => expect(screen.getByText('Transfer')).toBeInTheDocument());
+
+      fireEvent.click(screen.getByText('Transfer'));
+      await waitFor(() =>
+        expect(screen.getByTestId('combobox-Category (optional)').dataset.options?.split('\n')).toContain(picked),
+      );
+      fireEvent.change(screen.getByTestId('combobox-input-Category (optional)'), { target: { value: picked } });
+
+      fireEvent.click(screen.getByText('Transaction'));
+      await waitFor(() => expect(screen.getByTestId('combobox-value-Category')).toBeInTheDocument());
+      expect(screen.getByTestId('combobox-value-Category').textContent).toBe(kept);
     });
 
     it('switches from normal to split mode and shows SplitEditor', async () => {
@@ -1955,7 +2035,7 @@ describe('TransactionForm', () => {
       expect(screen.getByRole('button', { name: /^Transaction$/ })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /^Split$/ })).toBeInTheDocument();
       expect(screen.queryByText('This is a linked transfer transaction')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('To Account')).toBeInTheDocument();
+      expect(getSelectByLabel('To Account')).toBeInTheDocument();
     });
   });
 
@@ -2481,6 +2561,47 @@ describe('TransactionForm', () => {
       });
     });
 
+    it('offers a transfer every type, Transfer categories first, and an ordinary row none (INV-CATEGORY-001)', async () => {
+      mockCategoriesGetAll.mockResolvedValue([
+        ...mockCategories,
+        { ...mockCategories[0], id: 'cat-t', name: 'Savings contributions', categoryType: 'transfer' as const },
+      ]);
+      render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-Category')).toBeInTheDocument();
+      });
+      expect(screen.getByTestId('combobox-Category').dataset.options?.split('\n')).not.toContain(
+        'Savings contributions',
+      );
+
+      fireEvent.click(screen.getByText('Transfer'));
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-Category (optional)')).toBeInTheDocument();
+      });
+      const transferOptions = screen.getByTestId('combobox-Category (optional)').dataset.options?.split('\n');
+      expect(transferOptions?.[0]).toBe('Savings contributions');
+      expect(transferOptions).toContain('Groceries');
+    });
+
+    it('creates a Transfer category from text typed on a transfer', async () => {
+      mockCategoryCreate.mockResolvedValueOnce({ ...mockCategories[0], id: 'new-t', name: 'New Item', categoryType: 'transfer' as const });
+      render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
+
+      await waitFor(() => {
+        expect(screen.getByText('Transfer')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByText('Transfer'));
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-create-Category (optional)')).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId('combobox-create-Category (optional)'));
+
+      await waitFor(() => {
+        expect(mockCategoryCreate).toHaveBeenCalledWith({ name: 'New Item', type: 'transfer' });
+      });
+    });
+
     it('calls categoriesApi.create when a new category is created', async () => {
       mockCategoryCreate.mockResolvedValueOnce({
         id: 'new-cat-1',
@@ -2493,7 +2614,7 @@ describe('TransactionForm', () => {
         icon: null,
         color: null,
         effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-        isIncome: false,
+        categoryType: 'expense' as const,
         isSystem: false,
         createdAt: '2024-01-01T00:00:00Z',
       });
@@ -2523,7 +2644,7 @@ describe('TransactionForm', () => {
         icon: null,
         color: null,
         effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-        isIncome: false,
+        categoryType: 'expense' as const,
         isSystem: false,
         createdAt: '2024-01-01T00:00:00Z',
       });
@@ -2788,7 +2909,7 @@ describe('TransactionForm', () => {
       );
 
       await waitFor(() => {
-        const accountSelect = screen.getByLabelText('Account') as HTMLSelectElement;
+        const accountSelect = getSelectByLabel('Account') as HTMLSelectElement;
         expect(accountSelect.value).toBe('acc-1');
       });
     });
@@ -2886,8 +3007,8 @@ describe('TransactionForm', () => {
       });
 
       fireEvent.click(screen.getByRole('button', { name: /^Transfer$/ }));
-      await waitFor(() => expect(screen.getByLabelText('To Account')).toBeInTheDocument());
-      fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'acc-2' } });
+      await waitFor(() => expect(getSelectByLabel('To Account')).toBeInTheDocument());
+      fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'acc-2' } });
 
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: /Convert to Transfer/i }));
@@ -3171,7 +3292,7 @@ describe('TransactionForm', () => {
         expect(screen.getByTestId('combobox-value-Payee')).not.toHaveTextContent(/^$/);
       });
       // Accounts have loaded and the account effect has run by now.
-      await waitFor(() => expect(screen.getByLabelText('Account')).toHaveValue('acc-1'));
+      await waitFor(() => expect(getSelectByLabel('Account')).toHaveValue('acc-1'));
       expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
     });
 
@@ -3185,7 +3306,7 @@ describe('TransactionForm', () => {
           defaultPayee={{ id: 'payee-1', name: 'Grocery Store', defaultCategoryId: 'cat-1' }}
         />
       );
-      await waitFor(() => expect(screen.getByLabelText('Account')).toHaveValue('acc-1'));
+      await waitFor(() => expect(getSelectByLabel('Account')).toHaveValue('acc-1'));
       expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
     });
 
@@ -3289,6 +3410,160 @@ describe('TransactionForm', () => {
           expect.objectContaining({ payeeId: null, payeeName: null })
         );
       });
+    });
+  });
+
+  // =========================================================================
+  // A payee without a default category: its last-used category (#2615)
+  // =========================================================================
+
+  describe('the last-used category of a payee without a default', () => {
+    async function pickPayee(name: string) {
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-Payee').dataset.options?.split('\n')).toContain(name);
+      });
+      await categoryOffered('Groceries');
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('combobox-input-Payee'), {
+          target: { value: name },
+        });
+      });
+    }
+
+    it('fills the empty Category field with it, and saves it', async () => {
+      mockGetLastUsedCategory.mockResolvedValue({ categoryId: 'cat-1' });
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+
+      await pickPayee('Employer Inc');
+
+      expect(mockGetLastUsedCategory).toHaveBeenCalledWith('payee-2');
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+      });
+      fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '-25' } });
+      fireEvent.click(screen.getByRole('button', { name: /Create Transaction/i }));
+      await waitFor(() => {
+        expect(mockCreate).toHaveBeenCalledWith(
+          expect.objectContaining({ payeeId: 'payee-2', categoryId: 'cat-1' }),
+        );
+      });
+    });
+
+    it('lets the reader change it', async () => {
+      mockGetLastUsedCategory.mockResolvedValue({ categoryId: 'cat-1' });
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+      await pickPayee('Employer Inc');
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+      });
+
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('combobox-input-Category'), { target: { value: 'Salary' } });
+      });
+
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-2');
+    });
+
+    it('does not ask for a payee that has a default category', async () => {
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+
+      await pickPayee('Grocery Store');
+
+      expect(mockGetLastUsedCategory).not.toHaveBeenCalled();
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+    });
+
+    it('leaves the field empty when the payee has never been categorized', async () => {
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+
+      await pickPayee('Employer Inc');
+
+      expect(mockGetLastUsedCategory).toHaveBeenCalledWith('payee-2');
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent(/^$/);
+    });
+
+    it('never replaces a category the reader chose before the answer arrived', async () => {
+      let answer: (value: { categoryId: string | null }) => void = () => {};
+      mockGetLastUsedCategory.mockReturnValue(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+      await pickPayee('Employer Inc');
+
+      fireEvent.change(screen.getByTestId('combobox-input-Category'), { target: { value: 'Salary' } });
+      await act(async () => {
+        answer({ categoryId: 'cat-1' });
+      });
+
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-2');
+    });
+
+    it('drops an answer for a payee the reader has since replaced', async () => {
+      let answer: (value: { categoryId: string | null }) => void = () => {};
+      mockGetLastUsedCategory.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      render(
+        <TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} defaultAccountId="acc-1" />
+      );
+      await pickPayee('Employer Inc');
+
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('combobox-input-Payee'), {
+          target: { value: 'Someone New' },
+        });
+      });
+      await act(async () => {
+        answer({ categoryId: 'cat-1' });
+      });
+
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent(/^$/);
+    });
+
+    it('does not ask when editing an existing transaction', async () => {
+      render(
+        <TransactionForm
+          transaction={createExistingTransaction({ payeeId: null, payeeName: null, categoryId: null }) as any}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />
+      );
+
+      await pickPayee('Employer Inc');
+
+      expect(mockGetLastUsedCategory).not.toHaveBeenCalled();
+    });
+
+    it('fills it for a payee the new entry opened with', async () => {
+      mockGetLastUsedCategory.mockResolvedValue({ categoryId: 'cat-1' });
+      render(
+        <TransactionForm
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+          defaultAccountId="acc-1"
+          defaultPayee={{ id: 'payee-2', name: 'Employer Inc', defaultCategoryId: null }}
+        />
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+      });
+      expect(mockGetLastUsedCategory).toHaveBeenCalledTimes(1);
+      expect(mockGetLastUsedCategory).toHaveBeenCalledWith('payee-2');
     });
   });
 
@@ -3398,7 +3673,7 @@ describe('TransactionForm', () => {
           icon: null,
           color: null,
           effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false,
+          categoryType: 'expense' as const,
           isSystem: false,
           createdAt: '2024-01-01T00:00:00Z',
         })
@@ -3413,7 +3688,7 @@ describe('TransactionForm', () => {
           icon: null,
           color: null,
           effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false,
+          categoryType: 'expense' as const,
           isSystem: false,
           createdAt: '2024-01-01T00:00:00Z',
         });
@@ -3924,6 +4199,49 @@ describe('TransactionForm', () => {
       );
     });
 
+    // The receiving leg of a SPLIT transfer links to the split PARENT, whose
+    // amount is the total of every line: the source figure is the line's.
+    it('loads and re-sends the split LINE amount, not the parent total, for a split transfer leg', async () => {
+      const leg = createExistingTransaction({
+        id: 'leg-40',
+        accountId: 'acc-1',
+        amount: 40,
+        isTransfer: true,
+        linkedTransactionId: 'split-parent',
+        linkedTransaction: {
+          ...createExistingTransaction({
+            id: 'split-parent',
+            accountId: 'acc-3',
+            amount: -100,
+            isSplit: true,
+            isTransfer: false,
+            linkedTransactionId: null,
+            splits: [
+              { id: 's1', amount: -60, linkedTransactionId: null },
+              { id: 's2', amount: -40, linkedTransactionId: 'leg-40' },
+            ],
+          }),
+          account: { id: 'acc-3', name: 'USD Account' },
+        },
+        payeeId: null,
+        payeeName: null,
+        categoryId: null,
+        category: null,
+      });
+      await act(async () => {
+        render(<TransactionForm transaction={leg} onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
+      });
+      await waitFor(() => expect(screen.getByLabelText(/Transfer Amount/)).toBeInTheDocument());
+      expect((screen.getByLabelText(/Transfer Amount/) as HTMLInputElement).value).toBe('40.00');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Update Transfer/i }));
+      });
+
+      await waitFor(() => expect(mockUpdateTransfer).toHaveBeenCalledTimes(1));
+      expect(mockUpdateTransfer.mock.calls[0][1]).toEqual(expect.objectContaining({ amount: 40 }));
+    });
+
     it('duplicates the transfer with the source amount', async () => {
       const incoming = createIncomingCadLeg();
       await act(async () => {
@@ -4274,7 +4592,7 @@ describe('TransactionForm', () => {
       render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
 
       await waitFor(() => {
-        const accountSelect = screen.getByLabelText('Account') as HTMLSelectElement;
+        const accountSelect = getSelectByLabel('Account') as HTMLSelectElement;
         expect(accountSelect.value).toBe('');
       });
     });
@@ -4416,6 +4734,35 @@ describe('TransactionForm', () => {
         // Should use today's date
         expect(dateInput.value).toBe(getLocalDateString());
       });
+    });
+
+    it("defaults a new form and a duplicate to the user's day, not the browser's", async () => {
+      // 2026-11-23T20:00Z is already Nov 24 in Pacific/Kiritimati; the UTC
+      // test process still reads Nov 23.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-23T20:00:00Z') });
+      usePreferencesStore.setState({ preferences: { timezone: 'Pacific/Kiritimati' } as never });
+      try {
+        sessionStorage.clear();
+        const fresh = render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
+        await waitFor(() => {
+          expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-24');
+        });
+        fresh.unmount();
+
+        render(
+          <TransactionForm
+            duplicateFrom={createExistingTransaction({ transactionDate: '2020-06-01' })}
+            onSuccess={mockOnSuccess}
+            onCancel={mockOnCancel}
+          />,
+        );
+        await waitFor(() => {
+          expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-24');
+        });
+      } finally {
+        act(() => usePreferencesStore.setState({ preferences: null }));
+        vi.useRealTimers();
+      }
     });
 
     it('pre-fills description from source transaction and submits it via create', async () => {
@@ -4682,7 +5029,7 @@ describe('TransactionForm', () => {
         );
       });
       // ...but the account the user opened the form on is still selected.
-      expect((screen.getByLabelText('Account') as HTMLSelectElement).value).toBe(
+      expect((getSelectByLabel('Account') as HTMLSelectElement).value).toBe(
         'acc-1',
       );
     });
@@ -4773,7 +5120,7 @@ describe('TransactionForm', () => {
           '-30.00',
         );
       });
-      expect((screen.getByLabelText('Account') as HTMLSelectElement).value).toBe(
+      expect((getSelectByLabel('Account') as HTMLSelectElement).value).toBe(
         'acc-1',
       );
 
@@ -5221,7 +5568,7 @@ describe('TransactionForm', () => {
   describe('handleCategoryCreate (coverage)', () => {
     it('creates a simple category and shows a success toast', async () => {
       mockFindInactiveByName.mockResolvedValue(null);
-      mockCategoryCreate.mockResolvedValueOnce({ id: 'cat-new', name: 'New Item', parentId: null, isIncome: false });
+      mockCategoryCreate.mockResolvedValueOnce({ id: 'cat-new', name: 'New Item', parentId: null, categoryType: 'expense' as const });
       render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
       await waitFor(() => expect(screen.getByTestId('combobox-create-Category')).toBeInTheDocument());
 
@@ -5238,7 +5585,7 @@ describe('TransactionForm', () => {
       // Use an existing parent (Groceries) by typing "Groceries: Fruit".
       // The mock always sends 'New Item', so we assert the simple-create path returns the
       // child id. This still exercises handleCategoryCreate's success branch.
-      mockCategoryCreate.mockResolvedValueOnce({ id: 'cat-child', name: 'New Item', parentId: null, isIncome: false });
+      mockCategoryCreate.mockResolvedValueOnce({ id: 'cat-child', name: 'New Item', parentId: null, categoryType: 'expense' as const });
       render(<TransactionForm onSuccess={mockOnSuccess} onCancel={mockOnCancel} />);
       await waitFor(() => expect(screen.getByTestId('combobox-create-Category')).toBeInTheDocument());
       fireEvent.click(screen.getByTestId('combobox-create-Category'));
@@ -6066,7 +6413,7 @@ describe('TransactionForm', () => {
       await waitFor(() => {
         expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
       });
-      expect((screen.getByLabelText('Account') as HTMLSelectElement).value).toBe('acc-1');
+      expect((getSelectByLabel('Account') as HTMLSelectElement).value).toBe('acc-1');
       expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe(getLocalDateString());
     });
 
@@ -6087,7 +6434,7 @@ describe('TransactionForm', () => {
       await chooseCreateAndNew();
 
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Account'), { target: { value: 'acc-2' } });
+        fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-2' } });
       });
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Create Transaction & New' }));
@@ -6099,7 +6446,7 @@ describe('TransactionForm', () => {
       // Resetting to the host's default here would send the next receipt to the
       // wrong account, which is the whole reason the account is carried over.
       await waitFor(() => {
-        expect((screen.getByLabelText('Account') as HTMLSelectElement).value).toBe('acc-2');
+        expect((getSelectByLabel('Account') as HTMLSelectElement).value).toBe('acc-2');
       });
 
       await act(async () => {
@@ -6220,6 +6567,254 @@ describe('TransactionForm', () => {
       await waitFor(() => expect(mockCreateTransfer).toHaveBeenCalledTimes(1));
       expect(onCreateAndNew).toHaveBeenCalledTimes(1);
       expect(mockOnSuccess).not.toHaveBeenCalled();
+    });
+  });
+
+  // =========================================================================
+  // draft: Quick Add's Full Form hands a new entry over, blocked or not.
+  // =========================================================================
+  describe('draft', () => {
+    const paymentDraft = {
+      mode: 'normal' as const,
+      accountId: 'acc-2',
+      amount: -84.37,
+      date: '2026-11-19',
+      payeeId: 'payee-1',
+      payeeName: 'Grocery Store',
+      categoryId: 'cat-1',
+      description: 'weekly shop',
+    };
+
+    it('seeds a new entry with every field it carries, and saves them', async () => {
+      const { container } = render(
+        <TransactionForm
+          draft={paymentDraft}
+          defaultAccountId="acc-1"
+          defaultDate="2026-03-07"
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(getSelectByLabel('Account').value).toBe('acc-2'));
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-11-19');
+      expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('weekly shop');
+      expect(screen.getByTestId('combobox-value-Payee')).toHaveTextContent('payee-1');
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Create Transaction/i }));
+      });
+      await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'acc-2',
+          transactionDate: '2026-11-19',
+          amount: -84.37,
+          payeeId: 'payee-1',
+          payeeName: 'Grocery Store',
+          categoryId: 'cat-1',
+          description: 'weekly shop',
+          currencyCode: 'CAD',
+        }),
+      );
+    });
+
+    it('seeds a payee name with no payee behind it, and saves it as that text', async () => {
+      render(
+        <TransactionForm
+          draft={{ mode: 'normal', accountId: 'acc-1', amount: -4.5, payeeName: 'Corner Cafe' }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(getSelectByLabel('Account').value).toBe('acc-1'));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Create Transaction/i }));
+      });
+      await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ payeeId: null, payeeName: 'Corner Cafe', amount: -4.5 }),
+      );
+    });
+
+    it('seeds a figure typed in another currency as a foreign entry, as a duplicate of one does', async () => {
+      // 20 EUR on the CAD account at the day's 1.5: the amount the account
+      // moves by is derived from the foreign figure, never taken as 20 CAD.
+      render(
+        <TransactionForm
+          draft={{
+            mode: 'normal',
+            accountId: 'acc-1',
+            originalCurrencyCode: 'EUR',
+            originalAmount: -20,
+            date: '2026-11-19',
+            payeeName: 'Cafe',
+          }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalledWith('EUR', 'CAD', '2026-11-19'));
+      expect(screen.getByText('Total in EUR')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText(/1 EUR = 1\.500000 CAD/)).toBeInTheDocument());
+      expect((screen.getAllByPlaceholderText('0.00')[0] as HTMLInputElement).value).toBe('-20.00');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Create Transaction/i }));
+      });
+      await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+      expect(mockCreate.mock.calls[0][0]).toEqual(
+        expect.objectContaining({
+          accountId: 'acc-1',
+          originalAmount: -20,
+          originalCurrencyCode: 'EUR',
+          exchangeRate: 1.5,
+          amount: -30,
+          currencyCode: 'CAD',
+        }),
+      );
+    });
+
+    it('turns a typed-currency draft into a plain entry once an account in that currency is chosen', async () => {
+      mockAccountsGetAll.mockResolvedValue([
+        ...mockAccounts,
+        { ...mockAccounts[1], id: 'acc-eur', name: 'Euro Account', currencyCode: 'EUR' },
+      ]);
+      render(
+        <TransactionForm
+          draft={{ mode: 'normal', originalCurrencyCode: 'EUR', originalAmount: -20, date: '2026-11-19', payeeName: 'Cafe' }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(screen.getByText('Total in EUR')).toBeInTheDocument());
+      await waitFor(() =>
+        expect(getSelectByLabel('Account').querySelector('option[value="acc-eur"]')).not.toBeNull(),
+      );
+      await act(async () => {
+        fireEvent.change(getSelectByLabel('Account'), { target: { value: 'acc-eur' } });
+      });
+      await waitFor(() => expect(screen.queryByText('Total in EUR')).not.toBeInTheDocument());
+      expect((screen.getAllByPlaceholderText('0.00')[0] as HTMLInputElement).value).toBe('-20.00');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Create Transaction/i }));
+      });
+      await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+      const sent = mockCreate.mock.calls[0][0];
+      expect(sent).toEqual(
+        expect.objectContaining({ accountId: 'acc-eur', amount: -20, currencyCode: 'EUR' }),
+      );
+      expect(sent.originalCurrencyCode).toBeUndefined();
+    });
+
+    it('keeps an account-currency draft in the account currency, whatever was entered last', async () => {
+      rememberTransactionCurrency('EUR');
+      try {
+        render(
+          <TransactionForm
+            draft={{ mode: 'normal', accountId: 'acc-1', amount: -4.5, payeeName: 'Cafe' }}
+            onSuccess={mockOnSuccess}
+            onCancel={mockOnCancel}
+          />,
+        );
+        await waitFor(() => expect(getSelectByLabel('Account').value).toBe('acc-1'));
+        expect(screen.queryByText('Total in EUR')).not.toBeInTheDocument();
+        expect(mockGetRateForDate).not.toHaveBeenCalled();
+      } finally {
+        rememberTransactionCurrency('');
+      }
+    });
+
+    it('opens a transfer draft in Transfer mode with both accounts and the magnitude', async () => {
+      render(
+        <TransactionForm
+          draft={{ mode: 'transfer', accountId: 'acc-1', toAccountId: 'acc-2', amount: 500, date: '2026-11-20' }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(screen.getByRole('button', { name: /Create Transfer/i })).toBeInTheDocument());
+      await waitFor(() => expect(getSelectByLabel('From Account').value).toBe('acc-1'));
+      expect(getSelectByLabel('To Account').value).toBe('acc-2');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Create Transfer/i }));
+      });
+      await waitFor(() => expect(mockCreateTransfer).toHaveBeenCalledTimes(1));
+      expect(mockCreateTransfer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fromAccountId: 'acc-1',
+          toAccountId: 'acc-2',
+          amount: 500,
+          transactionDate: '2026-11-20',
+        }),
+      );
+    });
+
+    it('counts a handed-over entry as unsaved work', async () => {
+      render(
+        <TransactionForm
+          draft={paymentDraft}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+          onDirtyChange={mockOnDirtyChange}
+        />,
+      );
+      await waitFor(() => expect(mockOnDirtyChange).toHaveBeenLastCalledWith(true));
+    });
+
+    it('is ignored when editing', async () => {
+      const existing = createExistingTransaction();
+      render(
+        <TransactionForm
+          transaction={existing}
+          draft={{ ...paymentDraft, mode: 'transfer', toAccountId: 'acc-1' }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(screen.getByRole('button', { name: /Update Transaction/i })).toBeInTheDocument());
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2024-01-15');
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Update Transaction/i }));
+      });
+      await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(1));
+      expect(mockUpdate).toHaveBeenCalledWith(
+        existing.id,
+        expect.objectContaining({ accountId: 'acc-1', amount: -50, description: 'Weekly groceries' }),
+      );
+    });
+
+    it('is ignored when duplicating', async () => {
+      const source = createExistingTransaction({ amount: -75.5, description: 'Monthly bill' });
+      const { container } = render(
+        <TransactionForm
+          duplicateFrom={source}
+          draft={paymentDraft}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+        />,
+      );
+      await waitFor(() => expect(screen.getByText('Description')).toBeInTheDocument());
+      expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Monthly bill');
+      await waitFor(() => expect(getSelectByLabel('Account').value).toBe('acc-1'));
+      expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe(getLocalDateString());
+    });
+
+    it('leaves the default payee and date paths as they were without one', async () => {
+      render(
+        <TransactionForm
+          defaultDate="2026-03-07"
+          defaultPayee={{ id: 'payee-1', name: 'Grocery Store', defaultCategoryId: 'cat-1' }}
+          onSuccess={mockOnSuccess}
+          onCancel={mockOnCancel}
+          onDirtyChange={mockOnDirtyChange}
+        />,
+      );
+      await waitFor(() => expect((screen.getByLabelText('Date') as HTMLInputElement).value).toBe('2026-03-07'));
+      expect(screen.getByTestId('combobox-value-Payee')).toHaveTextContent('payee-1');
+      expect(screen.getByTestId('combobox-value-Category')).toHaveTextContent('cat-1');
+      expect(mockOnDirtyChange).not.toHaveBeenCalledWith(true);
     });
   });
 });

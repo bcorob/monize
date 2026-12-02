@@ -1,10 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
 import { accountsApi } from '@/lib/accounts';
 import { investmentsApi } from '@/lib/investments';
 import { roundToCents, sumMoney } from '@/lib/format';
+import { createLogger } from '@/lib/logger';
 import {
   INCOME_ACTIONS,
   incomeBaseKind,
@@ -14,12 +16,15 @@ import {
 import { convertRowAmount, rowAmountCurrency } from '@/lib/investment-row-currency';
 import { PortfolioSummaryCard } from '@/components/investments/PortfolioSummaryCard';
 import { AssetAllocationChart } from '@/components/investments/AssetAllocationChart';
+import { portfolioValueForShare, summaryAllocation } from '@/lib/portfolio-headline';
 import { InvestmentValueChart } from '@/components/investments/InvestmentValueChart';
 import { GroupedHoldingsList } from '@/components/investments/GroupedHoldingsList';
 import { InvestmentRegisterPanel } from '@/components/investments/InvestmentRegisterPanel';
 import { InvestmentIncomePanel } from './InvestmentIncomePanel';
 import type { Account } from '@/types/account';
 import type { PortfolioSummary, InvestmentTransaction, RealizedGainEntry } from '@/types/investment';
+
+const logger = createLogger('InvestmentDetailView');
 
 /** The year's dividends and interest, or why they cannot be added up. */
 type DividendInterestYtd =
@@ -88,6 +93,7 @@ const DIVIDEND_INTEREST_ACTIONS = INCOME_ACTIONS.filter((action) => {
  * allocation, value-over-time, holdings, YTD income, and recent transactions.
  */
 export function InvestmentDetailView({ account, refreshKey = 0 }: InvestmentDetailViewProps) {
+  const router = useRouter();
   const [brokerage, setBrokerage] = useState<Account>(account);
   const [cash, setCash] = useState<Account | null>(null);
   const [summary, setSummary] = useState<PortfolioSummary | null>(null);
@@ -107,8 +113,40 @@ export function InvestmentDetailView({ account, refreshKey = 0 }: InvestmentDeta
   // blank the page out from under the user.
   const isLoading = loadedForId !== account.id;
 
+  // What the figures on screen were loaded for. A re-run for the same account
+  // and the same write, with only `refreshKey` moved, is a price refresh (the
+  // header's Refresh Prices, or the automatic one every 15 minutes): income and
+  // realized gains are not priced, so only the summary is asked again, and a
+  // request that fails keeps the summary on screen rather than reading as an
+  // account with nothing in it.
+  const loadedRef = useRef<{
+    account: Account;
+    writeKey: number;
+    refreshKey: number;
+    ids: string[];
+  } | null>(null);
+
   useEffect(() => {
     let cancelled = false;
+    const loaded = loadedRef.current;
+    if (
+      loaded &&
+      loaded.account === account &&
+      loaded.writeKey === writeKey &&
+      loaded.refreshKey !== refreshKey
+    ) {
+      investmentsApi
+        .getPortfolioSummary(loaded.ids)
+        .then((summaryData) => {
+          if (cancelled) return;
+          setSummary(summaryData);
+          loadedRef.current = { ...loaded, refreshKey };
+        })
+        .catch((error) => logger.error('Failed to re-value the account after a price refresh:', error));
+      return () => {
+        cancelled = true;
+      };
+    }
     (async () => {
       // Resolve the brokerage/cash pair; a standalone account 400s, in which
       // case it is treated as its own brokerage with no cash half.
@@ -161,6 +199,7 @@ export function InvestmentDetailView({ account, refreshKey = 0 }: InvestmentDeta
       setRealizedGainsKnownYtd(knownTotal);
       setRealizedGainsYtd(knownGains.length === realized.length ? knownTotal : null);
       setLoadedForId(account.id);
+      loadedRef.current = { account, writeKey, refreshKey, ids };
     })();
     return () => {
       cancelled = true;
@@ -178,16 +217,11 @@ export function InvestmentDetailView({ account, refreshKey = 0 }: InvestmentDeta
 
       <div className="grid gap-6 lg:grid-cols-2">
         <AssetAllocationChart
-          allocation={
-            summary
-              ? { allocation: summary.allocation, totalValue: summary.totalPortfolioValue }
-              : null
-          }
+          allocation={summary ? summaryAllocation(summary) : null}
           isLoading={isLoading}
           singleAccountCurrency={currency}
           holdingsByAccount={summary?.holdingsByAccount}
           accountIds={accountIds}
-          valuationComplete={summary?.valuationComplete}
         />
         <InvestmentValueChart
           accountIds={accountIds}
@@ -199,8 +233,9 @@ export function InvestmentDetailView({ account, refreshKey = 0 }: InvestmentDeta
       <GroupedHoldingsList
         holdingsByAccount={summary?.holdingsByAccount ?? []}
         isLoading={isLoading}
-        totalPortfolioValue={summary?.totalPortfolioValue ?? null}
-        valuationComplete={summary?.valuationComplete}
+        totalPortfolioValue={portfolioValueForShare(summary)}
+        onSecurityClick={(securityId) => router.push(`/securities/${securityId}`)}
+        onCashClick={(cashAccountId) => router.push(`/transactions?accountId=${cashAccountId}`)}
       />
 
       <InvestmentIncomePanel

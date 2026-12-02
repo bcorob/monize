@@ -1,21 +1,29 @@
 import type { ScheduleAmountEstimateStatus } from "../../scheduled-transactions/scheduled-amount-estimate.service";
+import {
+  CategoryType,
+  isIncomeCategory,
+} from "../../categories/category-type.util";
 import { Injectable, Inject, Logger, forwardRef } from "@nestjs/common";
 import { describeFrequencyForModel } from "../../common/custom-recurrence-describe";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../../common/db/scoped-db";
+import { userTodayYMD } from "../../common/users-by-timezone.util";
 import {
   investmentLinkedTransactionExclusion,
   reportableTransactionAmountSql,
 } from "../../common/investment-filter.util";
 import { Transaction } from "../../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../../scheduled-transactions/entities/scheduled-transaction.entity";
-import { ScheduledOccurrenceService } from "../../scheduled-transactions/scheduled-occurrence.service";
-import { addDaysYMD, todayYMD } from "../../common/date-utils";
-import { roundMoney } from "../../common/round.util";
+import {
+  ScheduledOccurrenceService,
+  nonTransferAmount,
+} from "../../scheduled-transactions/scheduled-occurrence.service";
+import { addDaysYMD } from "../../common/date-utils";
 import { AccountsService } from "../../accounts/accounts.service";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
 import { RecurringCharge } from "../../transactions/recurring-charges.util";
 import { FxAggregate } from "../../common/fx-aggregate";
+import { roundMoney } from "../../common/round.util";
 import {
   buildRateIndex,
   convertAtDate,
@@ -38,6 +46,8 @@ export interface MonthlyHistoryEntry {
   netCashFlow: number;
   categoryBreakdown: Array<{
     categoryName: string;
+    /** The category's own type; `isIncome` is the side it was listed on. */
+    categoryType: CategoryType;
     total: number;
     isIncome: boolean;
   }>;
@@ -124,7 +134,11 @@ export { RecurringCharge };
  * included -- is not what the household spent. A -60 grocery split beside a -500
  * embedded BUY taught the baseline 560 of monthly spending (re-audit).
  */
-const REPORTABLE_TX_AMOUNT = reportableTransactionAmountSql("t");
+const REPORTABLE_TX_AMOUNT = reportableTransactionAmountSql(
+  "t",
+  "forecast_split",
+  { excludeAssetValueChanges: true },
+);
 
 /**
  * What a forecast read splits a foreign row by ({@link splitByRateBasis}): its
@@ -174,11 +188,11 @@ export class ForecastAggregatorService {
     userId: string,
     currency: string,
   ): Promise<ForecastAggregates> {
-    const now = new Date();
-    const today = now.toISOString().substring(0, 10);
-    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 12, 1)
-      .toISOString()
-      .substring(0, 10);
+    const today = await withScopedDb(this.dataSource, (manager) =>
+      userTodayYMD(manager, userId),
+    );
+    // First day of the month twelve months before the user's month.
+    const twelveMonthsAgo = `${Number(today.slice(0, 4)) - 1}-${today.slice(5, 7)}-01`;
 
     const [
       history,
@@ -189,14 +203,18 @@ export class ForecastAggregatorService {
     ] = await Promise.all([
       this.getMonthlyHistory(userId, twelveMonthsAgo, today, currency),
       this.getAccountBalances(userId, currency, today),
-      this.getActiveScheduledTransactions(userId),
+      this.getActiveScheduledTransactions(userId, today),
       this.getIncomePatterns(userId, twelveMonthsAgo, today, currency),
       this.transactionAnalytics.getRecurringCharges(
         userId,
         twelveMonthsAgo,
         today,
         // In the forecast's currency, beside every other figure (issue #2155).
-        { uncategorizedLabel: "Uncategorized", reportingCurrency: currency },
+        {
+          uncategorizedLabel: "Uncategorized",
+          reportingCurrency: currency,
+          excludeAssetValueChanges: true,
+        },
       ),
     ]);
 
@@ -227,6 +245,7 @@ export class ForecastAggregatorService {
     currency: string,
     startDate: string,
     endDate: string,
+    today?: string,
   ): Promise<RateIndex> {
     const foreign = new Set([...currencies].filter((c) => c !== currency));
     if (foreign.size === 0) return new Map();
@@ -237,6 +256,8 @@ export class ForecastAggregatorService {
         currency,
         startDate,
         endDate,
+        undefined,
+        today,
       ),
     );
   }
@@ -324,7 +345,7 @@ export class ForecastAggregatorService {
         .select("TO_CHAR(t.transactionDate, 'YYYY-MM')", "month")
         .addSelect("cat.id", "categoryId")
         .addSelect("COALESCE(cat.name, 'Uncategorized')", "categoryName")
-        .addSelect("COALESCE(cat.isIncome, false)", "isIncome")
+        .addSelect("cat.categoryType", "categoryType")
         .addSelect("(cat.id IS NULL)", "uncategorized")
         .addSelect("t.currencyCode", "currencyCode")
         .addSelect(
@@ -345,10 +366,11 @@ export class ForecastAggregatorService {
         // side-effects don't skew the historical income/expense baseline
         // used to train the forecast.
         .andWhere(investmentLinkedTransactionExclusion("t"))
+        .andWhere(`${REPORTABLE_TX_AMOUNT} IS NOT NULL`)
         .groupBy("TO_CHAR(t.transactionDate, 'YYYY-MM')")
         .addGroupBy("cat.id")
         .addGroupBy("cat.name")
-        .addGroupBy("cat.isIncome")
+        .addGroupBy("cat.categoryType")
         .addGroupBy("t.currencyCode")
         .orderBy("month", "ASC");
       splitByRateBasis(qb, FORECAST_RATE_BASIS, currency);
@@ -359,6 +381,7 @@ export class ForecastAggregatorService {
       this.marketRateCurrencies(rows, currency),
       currency,
       startDate,
+      endDate,
       endDate,
     );
 
@@ -373,7 +396,7 @@ export class ForecastAggregatorService {
         expenses: FxAggregate;
         categories: Map<
           string,
-          { categoryName: string; isIncome: boolean; net: FxAggregate }
+          { categoryName: string; categoryType: CategoryType; net: FxAggregate }
         >;
       }
     >();
@@ -388,7 +411,9 @@ export class ForecastAggregatorService {
       monthMap.set(row.month, entry);
       const income = Number(row.income) || 0;
       const expenses = Number(row.expenses) || 0;
-      const isIncome = row.isIncome === true || row.isIncome === "true";
+      // An uncategorized row has no category and so no type; it is neither
+      // an income nor a Transfer category (`COALESCE` was an expense).
+      const categoryType: CategoryType = row.categoryType ?? "expense";
       const uncategorized =
         row.uncategorized === true || row.uncategorized === "true";
 
@@ -398,7 +423,7 @@ export class ForecastAggregatorService {
       const key: string = row.categoryId ?? "uncategorized";
       const cat = entry.categories.get(key) ?? {
         categoryName: row.categoryName,
-        isIncome,
+        categoryType,
         net: new FxAggregate(),
       };
       entry.categories.set(key, cat);
@@ -414,27 +439,32 @@ export class ForecastAggregatorService {
       const breakdown: MonthlyHistoryEntry["categoryBreakdown"] = [];
       for (const cat of data.categories.values()) {
         for (const pair of cat.net.missingPairs) missing.add(pair);
+        // A category folds into its month as an aggregate and is listed when
+        // the sign of its net before rounding says it moved money its way
+        // (docs/specs/report-rounding-and-aggregation.md rules 2 and 5).
         const net = cat.net.knownSubtotal;
-        if (cat.isIncome) data.income.addConverted(net);
-        else data.expenses.addConverted(-net);
-        const total = cat.isIncome ? net : -net;
-        if (total > 0) {
+        const incomeSide = isIncomeCategory(cat);
+        if (incomeSide) data.income.merge(cat.net);
+        else data.expenses.mergeNegated(cat.net);
+        // `0 - net`, not `-net`: a net that reads 0 is listed as 0, never -0.
+        const total = incomeSide ? net : 0 - net;
+        if (incomeSide ? cat.net.sign > 0 : cat.net.sign < 0) {
           breakdown.push({
             categoryName: cat.categoryName,
+            categoryType: cat.categoryType,
             total,
-            isIncome: cat.isIncome,
+            isIncome: incomeSide,
           });
         }
       }
       for (const pair of data.income.missingPairs) missing.add(pair);
       for (const pair of data.expenses.missingPairs) missing.add(pair);
-      const totalIncome = data.income.knownSubtotal;
-      const totalExpenses = data.expenses.knownSubtotal;
       return {
         month,
-        totalIncome,
-        totalExpenses,
-        netCashFlow: roundMoney(totalIncome - totalExpenses),
+        totalIncome: data.income.knownSubtotal,
+        totalExpenses: data.expenses.knownSubtotal,
+        netCashFlow: FxAggregate.difference(data.income, data.expenses)
+          .knownSubtotal,
         categoryBreakdown: breakdown.sort((a, b) => b.total - a.total),
       };
     });
@@ -463,6 +493,7 @@ export class ForecastAggregatorService {
       currency,
       today,
       today,
+      today,
     );
     const total = new FxAggregate();
     for (const a of accountList) {
@@ -486,6 +517,7 @@ export class ForecastAggregatorService {
 
   private async getActiveScheduledTransactions(
     userId: string,
+    today: string,
   ): Promise<ScheduledTransactionSummary[]> {
     const scheduled = await withScopedDb(this.dataSource, (manager) =>
       manager.getRepository(ScheduledTransaction).find({
@@ -503,11 +535,11 @@ export class ForecastAggregatorService {
     // belongs in this summary, and asking for one occurrence costs one step past
     // it (see FORECAST_OCCURRENCE_HORIZON_DAYS).
     const occurrences = await this.occurrences.expand(userId, scheduled, {
-      through: addDaysYMD(todayYMD(), FORECAST_OCCURRENCE_HORIZON_DAYS),
+      through: addDaysYMD(today, FORECAST_OCCURRENCE_HORIZON_DAYS),
       maxOccurrences: 1,
     });
 
-    return occurrences.map((occurrence) => {
+    return occurrences.flatMap((occurrence) => {
       const st = occurrence.schedule;
       // Both halves come from the occurrence. The category is an independent
       // semantic and still wins where it is set; the sign is the occurrence's
@@ -519,27 +551,57 @@ export class ForecastAggregatorService {
       // Otherwise the occurrence's own direction decides -- and `null` there is
       // "not derivable", which travels to the prompt rather than collapsing to
       // "expense".
+      // A transfer's category never makes it income: a transfer takes a
+      // category of any type (INV-CATEGORY-001) and is a named flow, never
+      // income or spending (INV-REPORT-003), so only its direction is read.
+      // A split's transfer lines are internal, not income or spending: the
+      // amount and the direction are the non-transfer part's.
+      const spending =
+        occurrence.transferLines.length > 0
+          ? nonTransferAmount(occurrence)
+          : null;
+      // A split made only of transfer lines is listed as a transfer, like a
+      // plain scheduled one: it is no income or spending.
+      const transfersOnly = spending === 0;
       const isIncome =
-        st.category?.isIncome === true
+        !st.isTransfer &&
+        !transfersOnly &&
+        st.category &&
+        isIncomeCategory(st.category)
           ? true
-          : occurrence.directionAmount === null
-            ? null
-            : occurrence.directionAmount > 0;
+          : spending !== null && !transfersOnly
+            ? spending > 0
+            : occurrence.directionAmount === null
+              ? null
+              : occurrence.directionAmount > 0;
 
-      return {
-        name: st.name,
-        amount: occurrence.amount === null ? null : Math.abs(occurrence.amount),
-        amountComplete: occurrence.amount !== null,
-        amountEstimated: occurrence.estimated,
-        estimateStatus: occurrence.estimateStatus,
-        // A Custom schedule is spelled out ("custom: every week on Mon,
-        // Wed"): the bare word says nothing about how often it falls due.
-        frequency: describeFrequencyForModel(st.frequency, st.customRecurrence),
-        nextDueDate: occurrence.dueDate,
-        categoryName: st.category?.name || null,
-        isIncome,
-        isTransfer: st.isTransfer,
-      };
+      return [
+        {
+          name: st.name,
+          amount:
+            occurrence.amount === null || occurrence.transferLinesUnknown
+              ? null
+              : Math.abs(
+                  transfersOnly
+                    ? occurrence.amount
+                    : (spending ?? occurrence.amount),
+                ),
+          amountComplete:
+            occurrence.amount !== null && !occurrence.transferLinesUnknown,
+          amountEstimated: occurrence.estimated,
+          estimateStatus: occurrence.estimateStatus,
+          // A Custom schedule is spelled out ("custom: every week on Mon,
+          // Wed"): the bare word says nothing about how often it falls due.
+          frequency: describeFrequencyForModel(
+            st.frequency,
+            st.customRecurrence,
+          ),
+          nextDueDate: occurrence.dueDate,
+          categoryName: st.category?.name || null,
+          isIncome,
+          isTransfer: st.isTransfer || transfersOnly,
+        },
+      ];
     });
   }
 
@@ -584,6 +646,7 @@ export class ForecastAggregatorService {
       currency,
       startDate,
       endDate,
+      endDate,
     );
     // One converted figure per month; a payee paid in two currencies counts
     // once per currency, and once however many days or rates its rows span.
@@ -614,23 +677,28 @@ export class ForecastAggregatorService {
     });
 
     const totals = monthlyIncome.map((m) => m.total);
-    const averageMonthlyIncome =
-      totals.length > 0
-        ? totals.reduce((sum, t) => sum + t, 0) / totals.length
-        : 0;
+    // A mean over the months' folded sum, divided before anything is rounded
+    // and rounded once for the reader; the variability ratio divides by the
+    // unrounded mean (docs/specs/report-rounding-and-aggregation.md rule 8).
+    const income = new FxAggregate();
+    for (const m of byMonth.values()) income.merge(m.total);
+    const mean =
+      totals.length > 0 ? income.unroundedSubtotal / totals.length : 0;
 
     let incomeVariability = 0;
-    if (totals.length > 1 && averageMonthlyIncome > 0) {
+    if (totals.length > 1 && mean > 0) {
       const variance =
-        totals.reduce(
-          (sum, t) => sum + Math.pow(t - averageMonthlyIncome, 2),
-          0,
-        ) / totals.length;
-      incomeVariability = Math.sqrt(variance) / averageMonthlyIncome;
+        totals.reduce((sum, t) => sum + Math.pow(t - mean, 2), 0) /
+        totals.length;
+      incomeVariability = Math.sqrt(variance) / mean;
     }
 
     return {
-      patterns: { monthlyIncome, averageMonthlyIncome, incomeVariability },
+      patterns: {
+        monthlyIncome,
+        averageMonthlyIncome: roundMoney(mean),
+        incomeVariability,
+      },
       missingPairs: [...missing].sort(),
     };
   }

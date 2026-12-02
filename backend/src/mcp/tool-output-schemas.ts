@@ -74,6 +74,12 @@ export const listAccountsOutput = toolOutput({
   fxComplete: bool,
   pricesComplete: bool,
   valuationComplete: bool,
+  // `provisionalCount` (and `assetsProvisionalCount` /
+  // `liabilitiesProvisionalCount`, and each row's own) is how many provisional
+  // transfer amounts -- Monize's estimates until the other account's file is
+  // imported -- a figure holds. Undeclared like the `known*` subtotals: the
+  // tool is at its `tools/list` byte budget, which is shrink-only, and the
+  // loose object carries the field whole.
 });
 
 // ---------------------------------------------------------------------------
@@ -86,7 +92,11 @@ export const comparePeriodsOutput = toolOutput({
   // period `total` (and so `totalChange` / `totalChangePercent`) is null while
   // a pair has no rate; `knownSubtotal` (per period, undeclared like the
   // portfolio's return diagnostics: the tool is at its `tools/list` budget)
-  // is what did convert. These flags are the contract, not decoration.
+  // is what did convert. These flags are the contract, not decoration. Each
+  // period's `provisionalCount` (how many amounts in its total are Monize's
+  // estimates of a transfer leg awaiting the other account's import) is
+  // undeclared for the same budget; the server instructions say what it
+  // means once for every tool.
   period1: looseObject({ start: str, end: str, total: num }),
   period2: looseObject({ start: str, end: str, total: num }),
   totalChange: num,
@@ -144,6 +154,10 @@ export const listTransactionsOutput = toolOutput({
   // `knownExpensesSubtotal` carry what did convert (undeclared: the tool is at
   // its `tools/list` budget) and `missingRatePairs` the pairs to repair.
   // `byCurrency` is the unconverted view, each entry in its own currency.
+  // `provisionalCount` (how many amounts in the totals are Monize's estimates
+  // of a transfer leg awaiting the other account's import) and a raw row's
+  // `amountIsProvisional` are undeclared for the same budget; the server
+  // instructions say what they mean once for every tool.
   totalIncome: num,
   totalExpenses: num,
   netCashFlow: num,
@@ -154,6 +168,10 @@ export const listTransactionsOutput = toolOutput({
   byCurrency: z.record(z.string(), looseObject({})).optional(),
   groupedBy: strNull.optional(),
   breakdown: z.unknown().optional(),
+  // The rollup's `totalInbound` / `totalOutbound` are in its own
+  // `totalsCurrency` and null while a pair has no rate (`knownInboundSubtotal`,
+  // `knownOutboundSubtotal`, `fxComplete`, `missingRatePairs` say what
+  // converted); undeclared: the tool is at its `tools/list` budget.
   transfers: looseObject({}).optional(),
   transactions: rows().optional(),
   total: num.optional(),
@@ -257,16 +275,21 @@ export const getPortfolioSummaryOutput = toolOutput({
   pricesComplete: bool,
   unpricedSymbols: z.array(str),
   valuationComplete: bool,
-  totalCashValue: num,
-  totalHoldingsValue: num,
-  totalCostBasis: num,
-  totalPortfolioValue: num,
+  // Each total is null unless every component is known; the matching
+  // `known*Subtotal` (undeclared, for the budget reason below) carries the
+  // partial sum.
+  totalCashValue: numNull,
+  totalHoldingsValue: numNull,
+  totalCostBasis: numNull,
+  totalPortfolioValue: numNull,
+  knownPortfolioValueSubtotal: num.optional(),
   // `totalGainLoss` is over the holdings that have a value (value less THEIR
   // cost), a partial figure while `valuationComplete` is false. `gainCostBasis`
   // (the cost it is over) and `unpricedCostBasis` (the cost it leaves out)
   // reach the caller through the loose object rather than the schema, for the
   // same budget reason as the fields below (A26-M38).
-  totalGainLoss: num,
+  totalGainLoss: numNull,
+  knownGainLossSubtotal: num.optional(),
   totalGainLossPercent: numNull,
   // `timeWeightedReturn` is the invested part's TWR since the first
   // transaction; `null` is withheld, never zero. It travels with
@@ -441,7 +464,16 @@ export const getBudgetStatusOutput = toolOutput({
   strategy: str.optional(),
   period: looseObject({ start: str, end: str }).optional(),
   totalBudgeted: num.optional(),
+  // `num` is nullable: totalSpent, remaining, percentUsed and the income totals
+  // are null when a row had no rate to the budget currency. knownTotalSpent,
+  // valuationComplete, budgetedComplete, missingRatePairs and
+  // incompleteCategories ride in the loose result undeclared
+  // (tools-list-budget.spec.ts).
   totalSpent: num.optional(),
+  // Total Budget Funding. Its two parts, categoryIncome (Actual Income) and
+  // transferFunding (transfers that fund the budget, never income), ride in
+  // the loose result unenumerated: tools/list is held to its byte budget
+  // (tools-list-budget.spec.ts), and the names say what they are.
   totalIncome: num.optional(),
   remaining: num.optional(),
   percentUsed: num.optional(),
@@ -454,12 +486,17 @@ export const getBudgetStatusOutput = toolOutput({
     // upcomingBillsComplete says so rather than leaving a bare null.
     safeDailySpend: num,
     upcomingBillsComplete: bool,
+    spendingComplete: bool.optional(),
     projectedTotal: num,
     projectedVariance: num,
     daysRemaining: num,
-    paceStatus: str,
+    paceStatus: str.nullable(),
+    projectionMissingRatePairs: z.array(str).optional(),
   }).optional(),
-  healthScore: looseObject({ score: num, label: str }).optional(),
+  healthScore: looseObject({
+    score: num,
+    label: strNull,
+  }).optional(),
   // Not-found branch.
   error: str.optional(),
   availableBudgets: z.array(str).optional(),

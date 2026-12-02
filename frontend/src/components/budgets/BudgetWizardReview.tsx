@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { gainLossColor, roundMoney, sumMoney } from '@/lib/format';
+import { gainLossColor } from '@/lib/format';
+import { transferCategoryIds, wizardPlannedTotals } from './utils/wizard-totals';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { budgetsApi } from '@/lib/budgets';
@@ -12,6 +13,7 @@ import { STRATEGY_LABELS, BUDGET_TYPE_LABELS } from './utils/budget-labels';
 import type { WizardState } from './BudgetWizard';
 import type { ApplyBudgetBucketData, ApplyBudgetCategoryData } from '@/types/budget';
 import { BudgetWizardBucketReview, liveBucketKey, withBucketKey } from './BudgetWizardBuckets';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface BudgetWizardReviewProps {
   state: WizardState;
@@ -41,13 +43,26 @@ export function BudgetWizardReview({
     state.selectedIncomeTransfers?.values() ?? [],
   );
 
-  const totalIncome = sumMoney([
-    ...incomeCategories.map((c) => c.amount),
-    ...incomeTransferEntries.map((t) => t.amount),
-  ]);
-  const totalExpenses = sumMoney(expenseCategories.map((c) => c.amount));
-  const totalTransfers = sumMoney(transferEntries.map((t) => t.amount));
-  const net = roundMoney(totalIncome - totalExpenses - totalTransfers);
+  // A Transfer category's outgoing line counts with the transfers, and an
+  // income line's funding is split as the budget splits its actuals
+  // (docs/specs/transfer-categories.md sections 6.1 and 6.2).
+  const transferTypeIds = transferCategoryIds(state.analysisResult?.categories);
+  const isTransferType = (c: ApplyBudgetCategoryData) =>
+    c.categoryId !== undefined && transferTypeIds.has(c.categoryId);
+  const {
+    categoryIncome,
+    transferFunding,
+    totalIncome,
+    totalExpenses,
+    totalTransfers,
+    net,
+  } = wizardPlannedTotals({
+    selectedCategories: state.selectedCategories,
+    selectedTransfers: state.selectedTransfers,
+    selectedIncomeTransfers: state.selectedIncomeTransfers,
+    transferCategoryIds: transferTypeIds,
+  });
+  const expenseLineCount = expenseCategories.filter((c) => !isTransferType(c)).length;
 
   const unknownLabel = 'Unknown';
 
@@ -141,7 +156,7 @@ export function BudgetWizardReview({
       </h3>
 
       {/* Budget details */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <dl className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           <div>
             <dt className="text-sm text-gray-500 dark:text-gray-400">{t('wizardReview.fields.name')}</dt>
@@ -222,15 +237,21 @@ export function BudgetWizardReview({
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.estIncome')}
           </div>
           <div className="text-lg sm:text-xl font-bold text-green-600 dark:text-green-400">
             {formatCurrency(totalIncome, state.currencyCode)}
           </div>
+          <div className="text-xs text-gray-400 dark:text-gray-500">
+            {t('funding.parts', {
+              income: formatCurrency(categoryIncome, state.currencyCode),
+              transfers: formatCurrency(transferFunding, state.currencyCode),
+            })}
+          </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.totalExpenses')}
           </div>
@@ -238,10 +259,10 @@ export function BudgetWizardReview({
             {formatCurrency(totalExpenses, state.currencyCode)}
           </div>
           <div className="text-xs text-gray-400 dark:text-gray-500">
-            {t('wizardReview.categoryCount', { count: expenseCategories.length })}
+            {t('wizardReview.categoryCount', { count: expenseLineCount })}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.transfers')}
           </div>
@@ -252,7 +273,7 @@ export function BudgetWizardReview({
             {t('wizardReview.accountsCount', { count: transferEntries.length })}
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 text-center">
+        <div className={`${CARD_CLASS} p-4 text-center`}>
           <div className="text-sm text-gray-500 dark:text-gray-400">
             {t('wizardReview.summaryCards.remaining')}
           </div>
@@ -269,7 +290,7 @@ export function BudgetWizardReview({
       {isBucket && <BudgetWizardBucketReview state={state} />}
 
       {/* Category list */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden">
+      <div className={`${CARD_CLASS} overflow-hidden`}>
         <table className="w-full">
           <thead>
             <tr className="bg-gray-100 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700">
@@ -327,11 +348,13 @@ export function BudgetWizardReview({
                   <td className="py-2 px-2 sm:px-4 text-sm text-gray-900 dark:text-gray-100">
                     {getCategoryName(cat.categoryId)}
                   </td>
-                  <td className="py-2 px-2 sm:px-4 text-sm text-right text-gray-900 dark:text-gray-100">
+                  <td className={`py-2 px-2 sm:px-4 text-sm text-right ${isTransferType(cat) ? 'text-blue-600 dark:text-blue-400' : 'text-gray-900 dark:text-gray-100'}`}>
                     {formatCurrency(cat.amount, state.currencyCode)}
                   </td>
-                  <td className="hidden sm:table-cell py-2 px-4 text-sm text-right text-gray-500 dark:text-gray-400">
-                    {t('wizardReview.categoryTypes.expense')}
+                  <td className={`hidden sm:table-cell py-2 px-4 text-sm text-right ${isTransferType(cat) ? 'text-blue-500 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'}`}>
+                    {isTransferType(cat)
+                      ? t('wizardReview.categoryTypes.transfer')
+                      : t('wizardReview.categoryTypes.expense')}
                   </td>
                 </tr>
               ))}

@@ -1,4 +1,5 @@
 import { DataSource } from "typeorm";
+import { FxAggregate } from "../common/fx-aggregate";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { BudgetActivityReportsService } from "./budget-activity-reports.service";
@@ -58,8 +59,18 @@ function spending(
     transferIncomeMap: new Map(),
     incompleteTransferIncomeAccountIds: new Set(),
     outsideTransferIncome: 0,
+    outsideTransferIncomeAggregate: new FxAggregate(),
     outsideTransferIncomeComplete: true,
     missingRatePairs: extra.incomplete ? ["JPY->USD"] : [],
+    categoryMissingPairs: new Map(),
+    transferMissingPairs: new Map(),
+    transferIncomeMissingPairs: new Map(),
+    outsideMissingPairs: [],
+    transferProvisionalCounts: new Map(),
+    transferIncomeProvisionalCounts: new Map(),
+    outsideTransferIncomeProvisionalCount: 0,
+    categoryProvisionalCounts: new Map(),
+    provisionalCount: 0,
   };
 }
 
@@ -81,7 +92,7 @@ describe("BudgetActivityReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -97,7 +108,7 @@ describe("BudgetActivityReportsService", () => {
     description: null,
     icon: null,
     color: null,
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -184,7 +195,7 @@ describe("BudgetActivityReportsService", () => {
       ...mockCategory,
       id: "cat-income",
       name: "Salary",
-      isIncome: true,
+      categoryType: "income",
     },
     categoryGroup: null,
     transferAccountId: null,
@@ -272,6 +283,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-2",
@@ -282,6 +297,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 150,
             percentUsed: 50,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
           {
             budgetCategoryId: "bc-income",
@@ -292,6 +311,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 0,
             percentUsed: 100,
             isIncome: true,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       }),
@@ -500,12 +523,116 @@ describe("BudgetActivityReportsService", () => {
       expect(funMoney!.percentUsed).toBe(50);
     });
 
+    it("reads each figure once at the budget currency's places (issue #2410)", async () => {
+      budgetsService.getSummary.mockResolvedValueOnce({
+        budget: {
+          ...mockBudget,
+          categories: [mockBudgetCategory, mockIncomeCategory],
+        },
+        totalBudgeted: 500,
+        totalSpent: 350.005,
+        totalIncome: 5000,
+        remaining: 149.995,
+        percentUsed: 70,
+        categoryBreakdown: [
+          {
+            budgetCategoryId: "bc-1",
+            categoryId: "cat-1",
+            categoryName: "Groceries",
+            budgeted: 500,
+            spent: 350.005,
+            remaining: 149.995,
+            percentUsed: 70,
+            isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+        ],
+      });
+
+      const [group] = await service.getFlexGroupStatus("user-1", "budget-1");
+
+      expect(group.totalSpent).toBe(350.01);
+      expect(group.remaining).toBe(150);
+      expect(group.categories[0].spent).toBe(350.01);
+    });
+
     it("should skip income categories", async () => {
       const result = await service.getFlexGroupStatus("user-1", "budget-1");
 
       const groupNames = result.map((r) => r.groupName);
       // Income category (Salary) has no flexGroup so it should not appear
       expect(groupNames).not.toContain("Salary");
+    });
+
+    it("withholds a flex group's totals when a member line is incomplete (audit #2365 p)", async () => {
+      budgetsService.getSummary.mockResolvedValueOnce({
+        budget: {
+          ...mockBudget,
+          categories: [{ ...mockBudgetCategory, flexGroup: "Food" }],
+        },
+        categoryBreakdown: [
+          {
+            budgetCategoryId: "bc-1",
+            categoryId: "cat-1",
+            categoryName: "Groceries",
+            budgeted: 1000,
+            spent: 20,
+            remaining: 980,
+            percentUsed: 2,
+            isIncome: false,
+            valuationComplete: false,
+            missingRatePairs: ["QQQ->USD"],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
+          },
+        ],
+      });
+
+      const [group] = await service.getFlexGroupStatus("user-1", "budget-1");
+
+      expect(group.totalSpent).toBeNull();
+      expect(group.knownTotalSpent).toBe(20);
+      expect(group.remaining).toBeNull();
+      expect(group.percentUsed).toBeNull();
+      expect(group.valuationComplete).toBe(false);
+      expect(group.missingRatePairs).toEqual(["QQQ->USD"]);
+      expect(group.categories[0].valuationComplete).toBe(false);
+    });
+
+    it("keeps a flex group's spent total when only its budget is unknown", async () => {
+      budgetsService.getSummary.mockResolvedValueOnce({
+        budget: {
+          ...mockBudget,
+          categories: [{ ...mockBudgetCategory, flexGroup: "Food" }],
+        },
+        categoryBreakdown: [
+          {
+            budgetCategoryId: "bc-1",
+            categoryId: "cat-1",
+            categoryName: "Groceries",
+            budgeted: 300,
+            spent: 20,
+            remaining: 280,
+            percentUsed: 7,
+            isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: false,
+            budgetedMissingRatePairs: ["JPY->CAD"],
+          },
+        ],
+      });
+
+      const [group] = await service.getFlexGroupStatus("user-1", "budget-1");
+
+      expect(group.totalSpent).toBe(20);
+      expect(group.remaining).toBeNull();
+      expect(group.percentUsed).toBeNull();
+      expect(group.budgetedComplete).toBe(false);
+      expect(group.missingRatePairs).toEqual(["JPY->CAD"]);
     });
 
     it("should skip categories without a flex group", async () => {
@@ -532,6 +659,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 150,
             percentUsed: 70,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -562,6 +693,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 0,
             percentUsed: 0,
             isIncome: false,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -601,6 +736,10 @@ describe("BudgetActivityReportsService", () => {
             remaining: 0,
             percentUsed: 100,
             isIncome: true,
+            valuationComplete: true,
+            missingRatePairs: [],
+            budgetedComplete: true,
+            budgetedMissingRatePairs: [],
           },
         ],
       });
@@ -681,7 +820,8 @@ describe("BudgetActivityReportsService", () => {
       expect(cat.monthlyAverages).toHaveLength(12);
       expect(cat.monthlyAverages[5].average).toBe(800);
       expect(cat.monthlyAverages[11].average).toBe(900);
-      expect(cat.typicalMonthlySpend).toBe(633.3333);
+      // (800 + 200 + 900) / 3, at the budget currency's two places.
+      expect(cat.typicalMonthlySpend).toBe(633.33);
       expect(cat.valuationComplete).toBe(true);
     });
 

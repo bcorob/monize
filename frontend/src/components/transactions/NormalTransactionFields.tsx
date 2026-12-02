@@ -1,12 +1,11 @@
 'use client';
 
-import { ReactNode, useRef, useState } from 'react';
+import { ReactNode, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { UseFormRegister, UseFormSetValue, FieldErrors } from 'react-hook-form';
 import { Input } from '@/components/ui/Input';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
-import { Select } from '@/components/ui/Select';
 import { Combobox } from '@/components/ui/Combobox';
 import { Transaction } from '@/types/transaction';
 import { Account } from '@/types/account';
@@ -17,12 +16,16 @@ import { useAccountOptionLabel } from '@/hooks/useMainAccountName';
 import { RecentTransactionsPopover } from './RecentTransactionsPopover';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { useDisableTransactionSplit } from '@/store/tourStore';
+import { payeePickerOptions } from '@/components/payees/withPayeeIcons';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
 
 interface NormalTransactionFieldsProps {
   register: UseFormRegister<any>;
   setValue: UseFormSetValue<any>;
   errors: FieldErrors;
   watchedAccountId: string;
+  /** The reader picked another account. */
+  onAccountChange?: (accountId: string) => void;
   watchedAmount: number;
   watchedCurrencyCode: string;
   watchedPayeeName?: string;
@@ -31,7 +34,7 @@ interface NormalTransactionFieldsProps {
   selectedCategoryId: string;
   payees: Payee[];
   payeeAliasMap: Record<string, string[]>;
-  categoryOptions: Array<{ value: string; label: string }>;
+  categoryOptions: Array<{ value: string; label: string; icon?: ReactNode }>;
   handlePayeeChange: (payeeId: string, payeeName: string) => void;
   handlePayeeCreate: (name: string) => void;
   handleCategoryChange: (categoryId: string, name: string) => void;
@@ -45,6 +48,9 @@ interface NormalTransactionFieldsProps {
    *  history button is hidden (e.g. when editing). */
   onQuickFill?: (transaction: Transaction) => void;
   transaction?: Transaction;
+  /** The payee name a new entry was handed (a draft): shown until the list
+   *  resolves its id, and on its own when it names a payee not created yet. */
+  initialPayeeName?: string;
   createdAtSlot?: ReactNode;
   /** Foreign-currency entry: button placed left of the Amount input. */
   currencyPickerSlot?: ReactNode;
@@ -70,6 +76,7 @@ export function NormalTransactionFields({
   setValue,
   errors,
   watchedAccountId,
+  onAccountChange,
   watchedAmount,
   watchedCurrencyCode,
   watchedPayeeName,
@@ -87,6 +94,7 @@ export function NormalTransactionFields({
   handleModeChange,
   onQuickFill,
   transaction,
+  initialPayeeName,
   createdAtSlot,
   currencyPickerSlot,
   convertedAmountSlot,
@@ -102,15 +110,20 @@ export function NormalTransactionFields({
   // A tour can grey out Split so its walkthrough keeps to one path; false
   // whenever no such tour is running.
   const splitDisabled = useDisableTransactionSplit();
+  const payeeOptions = useMemo(
+    () => payeePickerOptions(payees, { aliases: payeeAliasMap, withCategory: true }),
+    [payees, payeeAliasMap],
+  );
 
   return (
-    <div className="space-y-4">
+    <div className="ui-entry-normal space-y-4">
       {/* Row 1: Account, Date, and optionally Create Date */}
       <div
         {...tourAnchor(TOUR_ANCHORS.transactionAccountDate)}
-        className={`grid grid-cols-1 gap-4 ${createdAtSlot ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
+        className={`ui-entry-row grid grid-cols-1 gap-4 ${createdAtSlot ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}
       >
-        <Select
+        <div className="ui-entry-account">
+        <AccountSelect
           label={t('form.fields.account')}
           error={errors.accountId?.message as string | undefined}
           value={watchedAccountId || ''}
@@ -124,35 +137,34 @@ export function NormalTransactionFields({
               accountOptionLabel,
             ),
           ]}
-          {...register('accountId')}
+          {...register('accountId', { onChange: (event) => onAccountChange?.(event.target.value) })}
         />
+        </div>
+        <div className="ui-entry-date">
         <DateInput
           label={t('form.fields.date')}
           error={errors.transactionDate?.message as string | undefined}
           onDateChange={(date) => setValue('transactionDate', date, { shouldDirty: true, shouldValidate: true })}
           {...register('transactionDate')}
         />
+        </div>
         {createdAtSlot}
       </div>
 
       {/* Row 2: Payee and Category */}
       <div
         {...tourAnchor(TOUR_ANCHORS.transactionFields)}
-        className="grid grid-cols-1 md:grid-cols-2 gap-4"
+        className="ui-entry-row grid grid-cols-1 md:grid-cols-2 gap-4"
       >
+        <div className="ui-entry-payee">
         <div className="flex items-stretch space-x-2">
           <div className="flex-1 min-w-0">
             <Combobox
               label={t('form.fields.payee')}
               placeholder={t('form.placeholders.selectOrTypePayee')}
-              options={payees.map(payee => ({
-                value: payee.id,
-                label: payee.name,
-                subtitle: payee.defaultCategory?.name,
-                keywords: payeeAliasMap[payee.id],
-              }))}
+              options={payeeOptions}
               value={selectedPayeeId}
-              initialDisplayValue={transaction?.payeeName || ''}
+              initialDisplayValue={transaction?.payeeName || initialPayeeName || ''}
               onChange={handlePayeeChange}
               onCreateNew={handlePayeeCreate}
               allowCustomValue={true}
@@ -207,7 +219,8 @@ export function NormalTransactionFields({
             />
           )}
         </div>
-        <div>
+        </div>
+        <div className="ui-entry-category">
           <div className="flex items-stretch sm:space-x-2">
             <div className="flex-1">
               {/* usePortal: the list renders at the document root (z-[100]), so
@@ -268,6 +281,7 @@ export function NormalTransactionFields({
           />
         );
         const referenceInput = (
+          <div className="ui-entry-ref">
           <Input
             label={t('form.fields.referenceNumber')}
             type="text"
@@ -275,6 +289,7 @@ export function NormalTransactionFields({
             error={errors.referenceNumber?.message as string | undefined}
             {...register('referenceNumber')}
           />
+          </div>
         );
         // The entry-currency picker and the amount it applies to, as one
         // tour-anchored group: a step explaining "set the currency and enter the
@@ -286,7 +301,7 @@ export function NormalTransactionFields({
         const amountGroup = (
           <div
             {...tourAnchor(TOUR_ANCHORS.transactionAmountCurrency)}
-            className="flex items-stretch space-x-2"
+            className="ui-entry-amount flex items-stretch space-x-2"
           >
             {currencyPickerSlot}
             <div className="flex-1 min-w-0">{amountInput}</div>
@@ -318,7 +333,7 @@ export function NormalTransactionFields({
             {referenceInput}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="ui-entry-row grid grid-cols-1 md:grid-cols-2 gap-4">
             {amountGroup}
             {referenceInput}
           </div>

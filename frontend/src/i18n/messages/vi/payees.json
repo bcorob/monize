@@ -37,7 +37,8 @@
       "withoutCategory": "Không có danh mục"
     },
     "applyDefaultCategories": "Áp dụng danh mục mặc định",
-    "lookupSettings": "Cài đặt tra cứu người nhận"
+    "lookupSettings": "Cài đặt tra cứu người nhận",
+    "eyebrow": "Danh bạ người nhận thanh toán"
   },
   "list": {
     "columns": {
@@ -78,6 +79,10 @@
     "toasts": {
       "deleted": "Xóa người nhận thành công",
       "deleteFailed": "Không thể xóa người nhận"
+    },
+    "inUse": {
+      "mergeHint": "Để giữ các mục này, hãy gộp người nhận này vào một người nhận khác. Việc gộp sẽ chuyển mọi mục sang người nhận bạn chọn.",
+      "mergeInstead": "Gộp thay thế"
     }
   },
   "form": {
@@ -115,6 +120,8 @@
     "addAsAliasLabel": "Thêm \"{name}\" làm bí danh cho người nhận đích",
     "willLabel": "Điều này sẽ:",
     "willMoveTransactions": "Chuyển tất cả giao dịch từ \"{source}\" sang \"{target}\"",
+    "willRepointRules": "{count, plural, one {Đổi # quy tắc đang dùng \"{source}\" sang dùng \"{target}\"} other {Đổi # quy tắc đang dùng \"{source}\" sang dùng \"{target}\"}}",
+    "willRepointReports": "{count, plural, one {Đổi # báo cáo tùy chỉnh đang lọc theo \"{source}\" sang lọc theo \"{target}\"} other {Đổi # báo cáo tùy chỉnh đang lọc theo \"{source}\" sang lọc theo \"{target}\"}}",
     "willAddAlias": "Thêm \"{source}\" làm bí danh để các lần nhập trong tương lai tự động khớp",
     "willDelete": "Xóa người nhận \"{source}\"",
     "merging": "Đang gộp...",

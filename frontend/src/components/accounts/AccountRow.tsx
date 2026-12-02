@@ -17,7 +17,10 @@ import type { LongPressRowHandlers } from '@/hooks/useLongPress';
 import type { RowAction } from '@/components/ui/row-actions/rowAction';
 import { securitiesValueOf, type LogicalAccount } from '@/lib/logical-accounts';
 import { LinkIcon } from '@heroicons/react/24/outline';
+import { splitMoneyFigure } from '@/lib/money-parts';
 import { Badge } from '@/components/ui/Badge';
+import { ProvisionalMark } from '@/components/ui/ProvisionalMark';
+import { sumProvisionalCounts } from '@/lib/provisional-amount';
 import { useDateFormat } from '@/hooks/useDateFormat';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { ACCOUNT_COLUMN_TIER, ACCOUNT_NAME_CELL_FLEX } from './account-list-columns';
@@ -194,13 +197,33 @@ function FavouriteMark({
   );
 }
 
+/**
+ * An already formatted amount, set in the pieces a UI style can typeset (the
+ * symbol, whole part and cents), as `MoneyFigure` does for an amount it
+ * formats itself. The text is the caller's own, so the figure reads the same.
+ */
+function FormattedMoney({ text }: { text: string }) {
+  const { numberSeparators } = useNumberFormat();
+  const parts = splitMoneyFigure(text, numberSeparators?.decimal ?? '.');
+  return (
+    <span className="ui-money">
+      {parts.sign && <span className="ui-money-sign">{parts.sign}</span>}
+      {parts.prefix && <span className="ui-money-prefix">{parts.prefix}</span>}
+      <span className="ui-money-whole">{parts.whole}</span>
+      {parts.fraction && <span className="ui-money-fraction">{parts.fraction}</span>}
+      {parts.suffix && <span className="ui-money-suffix">{parts.suffix}</span>}
+    </span>
+  );
+}
+
 /** The "Joint" badge beside the name, in both layouts. */
 function JointBadge({ account }: { account: Account }) {
   const t = useTranslations('accounts');
   if (!account.isJoint && account.jointGranteeCount === undefined) return null;
   return (
-    <span
-      className="ml-1.5 px-2 inline-flex flex-shrink-0 text-xs leading-5 font-semibold rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+    <Badge
+      variant="amber"
+      className="ml-1.5 inline-flex flex-shrink-0"
       title={
         account.isJoint
           ? t('row.jointSharedBy', { owner: account.ownerLabel ?? '' })
@@ -210,7 +233,7 @@ function JointBadge({ account }: { account: Account }) {
       }
     >
       {t('row.jointBadge')}
-    </span>
+    </Badge>
   );
 }
 
@@ -492,6 +515,11 @@ export const AccountRow = memo(function AccountRow({
   const ownTotalBalance =
     (Number(account.currentBalance) || 0) +
     (Number(account.futureTransactionsSum) || 0);
+  // The estimates inside the row's figure: a folded pair's figure holds both
+  // ledgers, so both counts.
+  const provisionalCount = sumProvisionalCounts(
+    logical?.cash ? [account, logical.cash] : [account],
+  );
   const cashComponent = logical?.cash
     ? (Number(logical.cash.currentBalance) || 0) +
       (Number(logical.cash.futureTransactionsSum) || 0)
@@ -548,6 +576,7 @@ export const AccountRow = memo(function AccountRow({
           figure: (
             <div className={`text-sm font-medium ${gainLossColor(combined.combinedValue)}`}>
               {formatInAccountCurrency(combined.combinedValue)}
+              <ProvisionalMark count={provisionalCount} />
             </div>
           ),
           details: (
@@ -588,6 +617,7 @@ export const AccountRow = memo(function AccountRow({
           figure: (
             <div className="text-sm font-medium text-green-600 dark:text-green-400">
               {formatInAccountCurrency(brokerageMarketValue)}
+              <ProvisionalMark count={provisionalCount} />
             </div>
           ),
           details: (
@@ -610,7 +640,12 @@ export const AccountRow = memo(function AccountRow({
       : {
           figure: (
             <div className={`text-sm font-medium ${gainLossColor(ownTotalBalance)}`}>
-              {formatInAccountCurrency(ownTotalBalance)}
+              {account.currencyCode === defaultCurrency ? (
+                <FormattedMoney text={formatInAccountCurrency(ownTotalBalance)} />
+              ) : (
+                formatInAccountCurrency(ownTotalBalance)
+              )}
+              <ProvisionalMark count={provisionalCount} />
             </div>
           ),
           details: (
@@ -640,7 +675,7 @@ export const AccountRow = memo(function AccountRow({
   if (wrapped) {
     return (
       <tr
-        className="group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900"
+        className="ui-ledger-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none bg-white dark:bg-gray-900"
         {...getRowHandlers(account)}
       >
         <td className="p-0">
@@ -737,7 +772,7 @@ export const AccountRow = memo(function AccountRow({
 
   return (
     <tr
-      className={`group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
+      className={`ui-ledger-row group hover:bg-gray-100 dark:hover:bg-gray-800 cursor-pointer select-none ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'}`}
       {...getRowHandlers(account)}
     >
       <td className={`${cellPadding} ${account.isClosed ? 'opacity-50' : ''} ${ACCOUNT_NAME_CELL_FLEX}`}>

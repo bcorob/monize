@@ -1,5 +1,6 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
@@ -301,8 +302,9 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   );
 
   // The fetch alone. Whoever starts it has already put the view into its
-  // loading state: `loadData` for a refresh, the render below for a change of
-  // range, accounts or currency.
+  // loading state: `loadData` for the Refresh button, the render below for a
+  // change of range, accounts or currency. A `refreshKey` reload starts it
+  // without one.
   const fetchData = useCallback(
     (opts: { skipCache?: boolean } = {}) => {
       const seq = ++loadSeqRef.current;
@@ -400,6 +402,10 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
               }),
             );
             setIncompleteCauses(NO_INCOMPLETE_DATA);
+            // A quiet reload (`refreshKey`) did not clear the last answer's
+            // notices before asking; this answer is intraday after all.
+            setIntradayUnavailable(null);
+            setIntradayFallbackNotice(null);
           } else {
             await loadDailyOrMonthly(seq);
           }
@@ -479,13 +485,19 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
     };
   }, [isIntraday, loadData]);
 
-  // Re-fetch when the surrounding view reports a write.
+  // Re-fetch when the surrounding view reports a write or new prices.
   //
   // The key this chart has already acted on is what gates the fetch, not the
-  // effect running: `loadData` changes identity on every range, account and
+  // effect running: `fetchData` changes identity on every range, account and
   // currency change, and the effect above already re-fetches for each of those.
   // Without the comparison this effect would fetch a second time for all of
   // them, and once more on any mount under an already-nonzero key.
+  //
+  // The same request asked again, so the drawn chart stays at full strength
+  // with no "Updating" label and the new points replace it when they land: the
+  // automatic price refresh bumps this key every 15 minutes while a market is
+  // open, and is meant to be invisible. Only a new range, account set or
+  // currency marks the chart as loading.
   const actedOnRefreshKey = useRef(refreshKey);
   useEffect(() => {
     if (actedOnRefreshKey.current === refreshKey) return;
@@ -493,8 +505,8 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
     // The daily and monthly endpoints are uncached, so re-asking is enough; the
     // intraday one is served from sessionStorage until it is dropped.
     if (isIntraday) clearAllIntradayCache();
-    void loadData({ skipCache: true });
-  }, [refreshKey, isIntraday, loadData]);
+    void fetchData({ skipCache: true });
+  }, [refreshKey, isIntraday, fetchData]);
 
   // What the portfolio DID over this window, as the server worked it out: the
   // value change, the money the reader moved in or out, and what is left. A
@@ -665,7 +677,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   // cache; this extends the same behaviour to daily/monthly ranges.
   if (isLoading && chartPoints.length === 0 && !intradayUnavailable) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+      <div className={`${CARD_CLASS} p-3 sm:p-6`}>
         <div className="animate-pulse skeleton-shimmer space-y-4">
           <div className="h-6 bg-gray-200 dark:bg-gray-700 rounded w-1/4" />
           <div className="h-80 bg-gray-200 dark:bg-gray-700 rounded" />
@@ -675,7 +687,7 @@ export function InvestmentValueChart({ accountIds, displayCurrency, titleSuffix,
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-3 sm:p-6">
+    <div className={`${CARD_CLASS} p-3 sm:p-6`}>
       {/* Header with title and date range buttons */}
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
         <div>

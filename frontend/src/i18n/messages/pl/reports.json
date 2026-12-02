@@ -32,7 +32,7 @@
       "spending-by-category": "Wydatki według kategorii",
       "spending-by-payee": "Wydatki według odbiorcy",
       "monthly-spending-trend": "Trend wydatków miesięcznych",
-      "monthly-category-breakdown": "Zestawienie miesięczne",
+      "monthly-category-breakdown": "Zestawienie miesięczne i roczne",
       "income-vs-expenses": "Przychody a wydatki",
       "income-by-source": "Przychody według źródła",
       "net-worth": "Wartość netto w czasie",
@@ -82,7 +82,7 @@
       "spending-by-category": "Zobacz, na co idą Twoje pieniądze, dzięki podziałowi wydatków według kategorii w czasie.",
       "spending-by-payee": "Śledź, ile wydajesz u każdego sprzedawcy lub dostawcy w czasie.",
       "monthly-spending-trend": "Zobacz swoje wzorce wydatków z miesiąca na miesiąc, aby rozpoznać trendy.",
-      "monthly-category-breakdown": "Zobacz wydatki i przychody według kategorii w rozbiciu na poszczególne miesiące, z podsumowaniami, średnimi i oznaczeniem odchyleń.",
+      "monthly-category-breakdown": "Zobacz wydatki i przychody według kategorii w rozbiciu na poszczególne miesiące lub lata, z podsumowaniami, średnimi i oznaczeniem odchyleń.",
       "income-vs-expenses": "Porównaj przychody z wydatkami i śledź stopę oszczędności w czasie.",
       "income-by-source": "Rozłóż swoje źródła przychodów, aby zrozumieć, skąd pochodzą Twoje pieniądze.",
       "net-worth": "Śledź swoją całkowitą wartość netto, uwzględniając wszystkie konta, aktywa i zobowiązania.",
@@ -157,6 +157,7 @@
     "pdfTitle": "Salda kont",
     "colAccount": "Konto",
     "colBalance": "Saldo",
+    "colCurrency": "Waluta",
     "scopeLabel": "Pokaż",
     "scopeAll": "Aktywa i zobowiązania",
     "scopeAssets": "Tylko aktywa",
@@ -250,6 +251,7 @@
     "finalScore": "Wynik końcowy",
     "categoryImpact": "Wpływ kategorii",
     "noCategories": "Brak kategorii do oceny.",
+    "nothingBudgeted": "W tym okresie nic nie było budżetowane, więc nie ma wyniku.",
     "colCategory": "Kategoria",
     "colGroup": "Grupa",
     "colPercentUsed": "% wykorzystania",
@@ -279,9 +281,6 @@
   "budgetTrend": {
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć ten raport.",
     "noData": "Brak danych o trendzie dla tego budżetu.",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "avgBudgeted": "Śr. zaplanowano",
     "avgActual": "Śr. rzeczywiste",
     "avgVariance": "Śr. odchylenie",
@@ -324,7 +323,7 @@
     "notAvailable": "Brak",
     "monthlyCashFlow": "Miesięczne przepływy pieniężne",
     "inflowsByCategory": "Wpływy według kategorii",
-    "outflowsByCategory": "Wypływy według kategorii",
+    "outflowsByCategory": "Wydatki według kategorii po uwzględnieniu zwrotów",
     "noIncome": "Brak przychodów w tym okresie",
     "noExpenses": "Brak wydatków w tym okresie",
     "seriesInflows": "Wpływy",
@@ -354,6 +353,7 @@
     "notIncome": "Nie jest dochodem",
     "noNetTagged": "Brak netto wpływów z tagiem dla tej wartości w tym okresie.",
     "monthlySummaryTitle": "Saldo według miesięcy, z przelewami z tagiem: {value}",
+    "yearlySummaryTitle": "Saldo według lat, z przelewami z tagiem: {value}",
     "fundsExpenses": "Wydatki",
     "fundsPartialNote": "Nie udało się przeliczyć części kwot (brak kursu wymiany dla {currencies}), więc saldo jest sumą częściową, a Saldo % nie jest wyświetlane.",
     "fundsPartialNoteGeneric": "Nie udało się uwzględnić części kwot, więc saldo jest sumą częściową, a Saldo % nie jest wyświetlane.",
@@ -365,9 +365,6 @@
   "categoryPerformance": {
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć wyniki kategorii.",
     "noData": "Brak danych kategorii.",
-    "months3": "3 miesiące",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
     "colCategory": "Kategoria",
     "colAvgBudget": "Śr. budżet",
     "colAvgActual": "Śr. rzeczywiste",
@@ -445,6 +442,9 @@
     "labelEndDate": "Data końcowa",
     "labelMetric": "Metryka",
     "labelDirection": "Kierunek",
+    "labelCategoryType": "Typ kategorii",
+    "labelTransferMeasure": "Miara przelewów",
+    "transferMeasureBudgetVariance": "Miary przelewów nie można łączyć z odchyleniem od budżetu",
     "checkboxTransfers": "Uwzględnij przelewy",
     "checkboxFavourites": "Dodaj do ulubionych",
     "sortByPlaceholder": "Domyślna",
@@ -455,6 +455,7 @@
     "descriptionPlaceholder": "Krótki opis tego, co pokazuje ten raport"
   },
   "customReportViewer": {
+    "pieMagnitudeNote": "Wielkość wycinków odpowiada wartościom bezwzględnym. Suma uwzględnia znaki kwot.",
     "notFound": "Nie znaleziono raportu",
     "labelTimeframe": "Zakres czasu",
     "useSavedTimeframe": "Użyj zapisanego zakresu czasu",
@@ -468,8 +469,13 @@
       "netAmount": "Kwota netto",
       "netCashMovement": "Ruch środków netto",
       "unsignedTotal": "Suma kwot kategorii bez znaku",
-      "unsignedAverage": "Średnia kwot kategorii bez znaku"
+      "unsignedAverage": "Średnia kwot kategorii bez znaku",
+      "transfersOutgoing": "Przelewy wychodzące",
+      "transfersIncoming": "Przelewy przychodzące",
+      "transfersNet": "Przelewy netto"
     },
+    "unknownKnownPart": "Nieznane ({amount} znane)",
+    "partialRow": "(częściowe: brakuje kursu wymiany)",
     "truncatedNotice": "Ten raport osiągnął limit wierszy i pokazuje tylko najstarsze wiersze, więc jego wartości są niepełne. Zawęź okres lub filtry, aby zobaczyć wszystkie wiersze.",
     "toasts": {
       "loadFailed": "Nie udało się załadować raportu",
@@ -704,10 +710,8 @@
     "pdfTitle": "Historia wskaźnika kondycji",
     "noBudgets": "Nie znaleziono budżetów. Utwórz budżet, aby zobaczyć historię wyniku kondycji.",
     "noHistory": "Brak historii wyniku kondycji.",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "currentScore": "Bieżący wynik",
+    "latestScore": "Ostatni wynik w okresie",
     "average": "Średnia",
     "best": "Najlepszy",
     "worst": "Najgorszy",
@@ -1203,6 +1207,7 @@
     "category": "Kategoria",
     "total": "Suma",
     "avgPerMonth": "Śr./mies.",
+    "avgPerYear": "Śr./rok",
     "otherExpenses": "Pozostałe wydatki",
     "otherIncome": "Pozostałe przychody",
     "income": "Przychody",
@@ -1216,8 +1221,15 @@
     "totalTransfers": "Suma transferów",
     "transferFrom": "Z",
     "transferTo": "Do",
+    "transferCategoryOut": "{name}, wychodzące",
+    "transferCategoryIn": "{name}, przychodzące",
     "overallTotal": "Suma całkowita",
     "includeCurrentMonth": "Uwzględnij bieżący miesiąc",
+    "includeCurrentYear": "Uwzględnij bieżący rok",
+    "periodLabel": "Kolumny",
+    "periodMonthly": "Miesięcznie",
+    "periodYearly": "Rocznie",
+    "rangeAll": "Wszystko",
     "summaryOnly": "Tylko podsumowanie",
     "csvParentColumn": "Kategoria nadrzędna"
   },
@@ -1320,6 +1332,7 @@
     "investmentResultTooltip": "Ile zarobiły Twoje inwestycje: zmiana wartości papierów wartościowych, z pominięciem zakupów, sprzedaży, wpłat, wypłat i niezainwestowanej gotówki, a z uwzględnieniem dywidend i odsetek.",
     "investmentReturnTooltip": "Stopa zwrotu ważona czasem liczona tylko dla papierów wartościowych. Pieniądze wpłacone lub wypłacone danego dnia jej nie zmieniają, a niezainwestowana gotówka nie wchodzi ani w skład wyniku, ani w skład wartości, do której się go odnosi.",
     "incompleteTooltip": "W niektórych dniach tego okresu brakuje ceny, kursu wymiany lub salda gotówkowego, dlatego wartości zależne od każdego dnia nie są wyświetlane.",
+    "pointIncomplete": "W tym punkcie brakuje ceny lub kursu wymiany, dlatego nie można obliczyć tej wartości. Sekcja Niekompletne dane w wybranym okresie pod wykresem wskazuje, czego brakuje.",
     "measuredFromClose": "Od zamknięcia notowań {date}",
     "notAvailable": "Brak",
     "intradayUnavailableTitle": "Widok śróddzienny niedostępny dla tego zestawu kont",
@@ -1447,12 +1460,10 @@
     "targetLabel": "Cel:",
     "targetPrefix": "Cel {rate}%",
     "currentRate": "Bieżąca stopa",
+    "latestRate": "Ostatnia stopa w okresie",
     "averageRate": "Średnia stopa",
     "targetRate": "Stopa docelowa",
     "totalSaved": "Łącznie zaoszczędzone",
-    "months6": "6 miesięcy",
-    "months12": "12 miesięcy",
-    "months24": "24 miesiące",
     "monthlyBreakdown": "Podział miesięczny",
     "tooltipIncome": "Przychody: {amount}",
     "tooltipExpenses": "Wydatki: {amount}",
@@ -1838,11 +1849,6 @@
     "pdfAvgWeekday": "Śr. transakcja w dzień powszedni"
   },
   "yearOverYear": {
-    "compareLabel": "Porównaj:",
-    "years2": "2 lata",
-    "years3": "3 lata",
-    "years4": "4 lata",
-    "years5": "5 lat",
     "income": "Przychody",
     "expenses": "Wydatki",
     "savings": "Oszczędności",
@@ -1960,10 +1966,24 @@
       "AVERAGE": "Średnia kwota",
       "BUDGET_VARIANCE": "Odchylenie od budżetu"
     },
+    "transferMeasure": {
+      "NONE": "Brak (przychody i wydatki)",
+      "OUTGOING": "Przelewy wychodzące",
+      "INCOMING": "Przelewy przychodzące",
+      "NET": "Przelewy netto"
+    },
+    "categoryType": {
+      "ALL": "Wszystkie",
+      "INCOME": "Przychód",
+      "EXPENSE": "Wydatek",
+      "UNCATEGORIZED": "Bez kategorii"
+    },
     "direction": {
       "INCOME_ONLY": "Tylko przychody",
       "EXPENSES_ONLY": "Tylko wydatki",
-      "BOTH": "Oba"
+      "BOTH": "Oba",
+      "INCOMING": "Wpływy",
+      "OUTGOING": "Wypływy"
     },
     "sortDirection": {
       "ASC": "Rosnąco",
@@ -2021,6 +2041,9 @@
     "weightingNoPrice": "Brak ceny dla {symbols}: odśwież lub dodaj cenę na stronie papieru wartościowego.",
     "weightingNoRate": "Brak kursu wymiany dla {pairs}: dodaj go na stronie Waluty."
   },
+  "provisionalData": {
+    "notice": "Zawiera kwoty szacunkowe: {count, plural, one {# kwota w tych wartościach jest szacunkiem} few {# kwoty w tych wartościach są szacunkami} many {# kwot w tych wartościach to szacunki} other {# kwoty w tych wartościach są szacunkami}} wykonanymi przez Monize po historycznym kursie dla drugiej strony przelewu między walutami, dopóki nie zostanie zaimportowany własny plik tego konta lub kwota nie zostanie potwierdzona. Wyszukaj is:provisional w transakcjach, aby je wyświetlić."
+  },
   "sankey": {
     "help": "Pieniądze, które wpłynęły, płyną przez środek do tego, na co je wydano, co zaoszczędzono lub zainwestowano i co spłaciło długi. Domyślnie raport obejmuje Twoje otwarte konta osobiste, oszczędnościowe, gotówkowe, karty kredytowe i linie kredytowe, a przelew między dwoma z nich nie jest pokazywany. Usuń konto oszczędnościowe z filtra kont, aby zobaczyć, co na nie przelałeś. Spłata karty kredytowej nigdy nie jest spłatą długu: zakupy, które rozlicza, są już liczone jako wydatki.",
     "depthLabel": "Szczegółowość",
@@ -2032,6 +2055,8 @@
     "cardOutflows": "Przelewy wychodzące",
     "unknown": "Nieznane",
     "knownPartOnly": "Rysowana jest tylko część, którą udało się przeliczyć.",
+    "roundingNote": "Suma każdej strony jest zaokrąglana raz i rozdzielana między jej przepływy, aby diagram zgadzał się dokładnie. Dlatego kategoria może się tu różnić o najmniejszą jednostkę Twojej waluty (np. jeden grosz) od tej samej kategorii w raporcie „Wydatki według kategorii” lub „Przychody według źródła”, które zaokrąglają każdą kategorię osobno.",
+    "expenseRefund": "{category} (zwrot wydatków)",
     "netRefund": "Zwrot netto: ta podkategoria przyjęła więcej, niż wydała.",
     "excludedCount": "{count, plural, one {# kwoty nie udało się przeliczyć i pominięto ją w powyższych liczbach.} few {# kwot nie udało się przeliczyć i pominięto je w powyższych liczbach.} many {# kwot nie udało się przeliczyć i pominięto je w powyższych liczbach.} other {# kwoty nie udało się przeliczyć i pominięto je w powyższych liczbach.}}",
     "noData": "Brak dochodów, wydatków i przelewów w tym okresie",
@@ -2072,5 +2097,10 @@
   },
   "pdfExport": {
     "generatedAt": "Wygenerowano: {timestamp}"
+  },
+  "statement": {
+    "item": "Pozycja",
+    "amount": "Kwota",
+    "share": "Udział"
   }
 }

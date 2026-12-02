@@ -180,7 +180,8 @@
       "saved": "Zapisano preferencje",
       "saveFailed": "Nie udało się zapisać preferencji",
       "themeSaveFailed": "Nie udało się zapisać motywu",
-      "colorThemeSaveFailed": "Nie udało się zapisać motywu kolorystycznego"
+      "colorThemeSaveFailed": "Nie udało się zapisać motywu kolorystycznego",
+      "uiStyleSaveFailed": "Nie udało się zapisać stylu interfejsu"
     },
     "browserLocale": "Użyj ustawień regionalnych przeglądarki (automatycznie)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Jasny",
       "dark": "Ciemny"
     },
+    "uiStyleLabel": "Styl interfejsu",
+    "uiStyleHint": "Zmienia typografię, kształty i styl tabel. Działa z każdym motywem kolorystycznym.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standardowy",
+        "description": "Znany wygląd Monize."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Inspirowany księgą rachunkową: nagłówki z szeryfami, tabele z liniami, kwadratowe rogi."
+      },
+      "pebble": {
+        "name": "Kamyk",
+        "description": "Pogrubiony krój pisma, zaokrąglone bloki kolorów i kontrolki w kształcie pigułki."
+      }
+    },
     "colorThemeLabel": "Motyw kolorystyczny",
     "colorThemeHint": "Podglądy używają bieżącego trybu jasnego lub ciemnego.",
+    "colorThemeStyleHint": "Wyświetlane są motywy kolorystyczne przygotowane dla stylu {style}.",
     "colorThemeOptions": {
       "default": "Domyślny",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Księga",
+      "studio": "Studio",
       "midnight": "Północ",
       "highcontrast": "Wysoki kontrast",
       "colorblind": "Bezpieczny dla daltonistów"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Wybierz do trzech kart na pasek u dołu telefonu lub tabletu. Przycisk dodawania i Więcej są zawsze widoczne.",
       "slotLabel": "Karta {number}",
-      "none": "Brak"
+      "none": "Brak",
+      "addOpensLabel": "Przycisk + otwiera",
+      "addOpensOptions": {
+        "quickAdd": "Szybkie dodawanie",
+        "fullForm": "Formularz nowej transakcji"
+      },
+      "addOpensHelp": "Dotyczy miejsc, w których przycisk + rozpoczyna nową transakcję: strony Transakcje oraz strony, która nie ma własnych elementów do dodania. Szybkie dodawanie ma przycisk Pełny formularz na całą resztę."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Niestandardowe raporty, tagi i mapowania importu",
         "actionHistory": "Historia działań (cofnij/ponów)",
         "rules": "Wszystkie reguły transakcji",
-        "institutions": "Instytucje finansowe"
+        "institutions": "Instytucje finansowe",
+        "deletedTransactions": "Lista usuniętych transakcji"
       },
       "optionalHeading": "Opcjonalnie usuń także:",
       "accountsOption": "Konta",
+      "accountsOptionDetail": "Usuwa też raporty inwestycyjne i scenariusze Monte Carlo, które wskazują jakieś konto.",
       "categoriesOption": "Kategorie",
       "payeesOption": "Odbiorcy",
       "currencyPreferencesOption": "Preferencje walut",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Nigdy"
+    }
+  },
+  "connectedApps": {
+    "heading": "Połączone aplikacje",
+    "description": "Aplikacje, którym zezwoliłeś na dostęp do konta Monize na ekranie zgody, na przykład asystenci AI połączeni przez MCP. Każdy wiersz zaczyna się od miejsca, do którego trafiają autoryzacje aplikacji, bo nazwa aplikacji to dowolna nazwa, jaką sama wybrała. Odwołaj każdą aplikację, której nie rozpoznajesz.",
+    "emptyTitle": "Brak połączonych aplikacji",
+    "emptyDescription": "Gdy zezwolisz aplikacji na ekranie zgody Monize, pojawi się tutaj.",
+    "loadError": "Nie udało się wczytać połączonych aplikacji, więc ta lista może być niepełna.",
+    "retryButton": "Spróbuj ponownie",
+    "callsItself": "Nazywa siebie „{name}”",
+    "destinationUnknown": "Miejsce docelowe nieznane",
+    "registrationExpired": "Rejestracja wygasła; aplikacja rejestruje się ponownie po ponownym połączeniu",
+    "scopes": {
+      "read": "Odczyt",
+      "write": "Zapis"
+    },
+    "connectedOn": "Połączono {date}",
+    "lastUsed": "Ostatnio użyto {time}",
+    "notUsedYet": "Jeszcze nie używano",
+    "expiresOn": "Dostęp kończy się {date}",
+    "separator": " · ",
+    "revokeButton": "Odwołaj",
+    "revokeAriaLabel": "Odwołaj {name}",
+    "revokeModal": {
+      "title": "Odwołać tę aplikację?",
+      "message": "„{name}” natychmiast traci dostęp do Twojego konta Monize. Aby znów z niej korzystać, połącz ją ponownie z poziomu aplikacji.",
+      "confirmLabel": "Odwołaj",
+      "revoking": "Odwoływanie..."
+    },
+    "toasts": {
+      "loadFailed": "Nie udało się wczytać połączonych aplikacji",
+      "revoked": "Aplikacja odwołana",
+      "revokeFailed": "Nie udało się odwołać aplikacji"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Prywatne księgowania wspólnych wydatków",
         "sharedLedgerLinks": "Powiązane transakcje osobiste",
         "budgetBuckets": "Koperty budżetu",
-        "budgetPeriodBuckets": "Koperty okresów budżetu"
+        "budgetPeriodBuckets": "Koperty okresów budżetu",
+        "investmentTransactionCharges": "Opłaty i podatki inwestycyjne",
+        "deletedTransactions": "Usunięte transakcje"
+      },
+      "delegationRowsLost": "Wpisy udostępnionego dostępu, których nie udało się przywrócić: {count}. Są to uprawnienia albo ulubione lub wyłączenia z wartości netto, które inny użytkownik ustawił na jednym z Twoich kont. Konta nie ma w kopii zapasowej albo udostępnienie usunięto. Udostępnij konto temu użytkownikowi ponownie.",
+      "delegationRowsKept": "Wpisy udostępnionego dostępu, które zachowano: {count}. Osoby, którym udostępniasz konta, zachowują dostęp, ulubione i wyłączenia z wartości netto na przywróconych kontach.",
+      "severedReferences": "Niektóre wiersze wskazywały dane, których nie ma w kopii zapasowej. Przywrócono je bez tego powiązania:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Przelewy od innego użytkownika lub do niego, które utraciły sparowaną transakcję: {count}. Strony drugiego użytkownika nie ma w Twojej kopii zapasowej.",
+        "accounts_institution_id": "Konta, które utraciły instytucję: {count}. Kopia zapasowa jej nie zawiera. Wybierz instytucję na koncie ponownie.",
+        "budget_categories_bucket_id": "Kategorie budżetu, które utraciły koszyk: {count}. Liczą się jako nieprzypisane.",
+        "other": "Wiersze, które utraciły powiązanie ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Dostęp współdzielony",
     "emergencyAccess": "Dostęp awaryjny",
     "apiAccess": "Dostęp do API",
+    "connectedApps": "Połączone aplikacje",
     "aiSettings": "Ustawienia AI",
     "emailReceipts": "Paragony z e-maili",
     "backupRestore": "Kopia zapasowa i przywracanie",

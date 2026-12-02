@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "Een of meer schema's konden niet worden gewaardeerd",
     "summaryDueNow": "Nu verschuldigd",
     "loadingText": "Geplande transacties laden...",
-    "chartUnavailable": "Grafiek tijdelijk niet beschikbaar"
+    "chartUnavailable": "Grafiek tijdelijk niet beschikbaar",
+    "eyebrow": "Terugkerend"
   },
   "viewTabs": {
     "filterLabel": "Schematype",
@@ -58,7 +59,9 @@
     "untitledTransaction": "Transactie",
     "tooltipEstimated": "(geschat)",
     "unavailableUnknownEstimates": "Deze prognose kan nog niet worden getoond: het geschatte bedrag van een rekening erin is onbekend, en een geprojecteerd saldo bouwt voort op elke dag ervoor. Voer het bedrag van die keer in, of zet Schatten uit bij de rekening.",
-    "unknownEstimateItem": "{name}: {reason}"
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanCredits": "Deze prognose kan nog niet worden getoond: na de eerstvolgende keer hangt het af van het saldo van de lening hoeveel van een leningbetaling naar de lening gaat, en dat kan een geprojecteerd saldo hier niet bepalen. Betrokken: {names}.",
+    "unavailableCrossCurrencyCredits": "Deze prognose kan nog niet worden getoond: een deel van een betaling gaat naar een rekening in een andere valuta, en het bedrag dat daar aankomt wordt vastgesteld wanneer de betaling wordt geboekt, dus het kan niet vooraf worden geprojecteerd. Betrokken: {names}."
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "Exporteren",
     "exportTitle": "Facturen en stortingen exporteren naar CSV",
     "exported": "{count, plural, one {# schema geëxporteerd} other {# schema's geëxporteerd}}"
+  },
+  "outlook": {
+    "title": "De komende veertien dagen",
+    "stripLabel": "Geplande rekeningen en stortingen in de komende veertien dagen: inkomend geld boven de lijn, uitgaand geld eronder",
+    "today": "Vandaag",
+    "nextUpOn": "Eerstvolgende, {date}",
+    "daysLabel": "De komende veertien dagen, één chip per dag"
   }
 }

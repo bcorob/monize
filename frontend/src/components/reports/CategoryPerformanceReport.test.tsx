@@ -1,11 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@/test/render';
+import { render, screen, fireEvent, waitFor, act, within } from '@/test/render';
 import { CategoryPerformanceReport } from './CategoryPerformanceReport';
 import type { Budget, CategoryTrendSeries } from '@/types/budget';
 
 const mockGetAll = vi.fn();
 const mockGetCategoryTrend = vi.fn();
 const mockExportToPdf = vi.fn();
+
+// A fixed day, so the period selector's months are known: 1Y is Dec 2025 to
+// Nov 2026.
+vi.mock('@/hooks/useFinancialToday', () => ({ useFinancialToday: () => '2026-11-28' }));
+
+const YEAR = { startMonth: '2025-12', endMonth: '2026-11' };
 
 vi.mock('@/lib/budgets', () => ({
   budgetsApi: {
@@ -106,7 +112,7 @@ describe('CategoryPerformanceReport', () => {
     mockGetCategoryTrend.mockResolvedValue([]);
     await renderReport();
     await waitFor(() => {
-      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-x', 6);
+      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-x', YEAR);
     });
   });
 
@@ -170,6 +176,26 @@ describe('CategoryPerformanceReport', () => {
     expect(screen.getByText('On Track')).toBeInTheDocument();
   });
 
+  it.each([
+    [-20, 10, 'Up'],
+    [-20, -40, 'Down'],
+    [-20, -18, 'Flat'],
+  ] as const)('shows the trend from %s to %s on screen and in the PDF', async (before, after, direction) => {
+    const months = [before, before, before, after, after, after];
+    mockGetAll.mockResolvedValue([makeBudget()]);
+    mockGetCategoryTrend.mockResolvedValue([
+      makeSeries('food', 'Groceries', months.map(actual => ({ budgeted: 100, actual }))),
+    ]);
+    await renderReport();
+
+    const row = screen.getByRole('row', { name: /Groceries/ });
+    expect(within(row).getByText(direction)).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('Export PDF'));
+    await waitFor(() => expect(mockExportToPdf).toHaveBeenCalled());
+    const { headers, rows } = mockExportToPdf.mock.calls[0][0].tableData;
+    expect(rows[0][headers.indexOf('Trend')]).toBe(direction);
+  });
+
   it('toggles sort direction and switches sort field', async () => {
     mockGetAll.mockResolvedValue([makeBudget()]);
     mockGetCategoryTrend.mockResolvedValue([
@@ -213,7 +239,7 @@ describe('CategoryPerformanceReport', () => {
     });
   });
 
-  it('switches budget and months selectors and refetches', async () => {
+  it('switches budget and period and refetches the months the period covers', async () => {
     mockGetAll.mockResolvedValue([
       makeBudget({ id: 'b-1', name: 'A', isActive: true }),
       makeBudget({ id: 'b-2', name: 'B', isActive: false }),
@@ -221,22 +247,22 @@ describe('CategoryPerformanceReport', () => {
     mockGetCategoryTrend.mockResolvedValue([]);
     await renderReport();
     await waitFor(() => {
-      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-1', 6);
+      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-1', YEAR);
     });
-    // First select = budget; Second select = months. Re-query after each
-    // change since a reload briefly swaps the controls for the loading
-    // skeleton, detaching any previously captured select nodes.
     await act(async () => {
       fireEvent.change(document.querySelectorAll('select')[0], { target: { value: 'b-2' } });
     });
     await waitFor(() => {
-      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-2', 6);
+      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-2', YEAR);
     });
-    await act(async () => {
-      fireEvent.change(document.querySelectorAll('select')[1], { target: { value: '12' } });
-    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '3M' })); });
     await waitFor(() => {
-      expect(mockGetCategoryTrend).toHaveBeenCalledWith('b-2', 12);
+      expect(mockGetCategoryTrend).toHaveBeenLastCalledWith('b-2', { startMonth: '2026-09', endMonth: '2026-11' });
+    });
+    // Three months step back by one month.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Previous period' })); });
+    await waitFor(() => {
+      expect(mockGetCategoryTrend).toHaveBeenLastCalledWith('b-2', { startMonth: '2026-08', endMonth: '2026-10' });
     });
   });
 

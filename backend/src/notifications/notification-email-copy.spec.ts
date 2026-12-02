@@ -181,7 +181,11 @@ const examples = {
     threshold: 0,
     daysLeft: 0,
   },
-  OAUTH_CLIENT_AUTHORIZED: { clientId: "c1", clientName: "Claude Desktop" },
+  OAUTH_CLIENT_AUTHORIZED: {
+    clientId: "c1",
+    clientName: "Claude Desktop",
+    destination: "https://claude.test",
+  },
   RELAY_CREDENTIAL_FIRST_USE: { credentialKind: "pat" },
   BOND_MATURITY_SOON: {
     ...bondFacts,
@@ -307,6 +311,37 @@ describe("notification email copy", () => {
     },
   );
 
+  it("uses neutral signed monetary figures in negative milestone and income notices", () => {
+    const spending = source(NotificationType.POSITIVE_MILESTONE, {
+      totalSpent: -20,
+      totalBudgeted: 100,
+      percentUsed: -20,
+      periodProgress: 60,
+      currencyCode: "USD",
+    });
+    const income = source(NotificationType.INCOME_SHORTFALL, {
+      actualIncome: -25,
+      expectedIncome: 100,
+      ratio: -25,
+      currencyCode: "USD",
+    });
+    expect(notificationEmailCopy(spending, englishEmailT, "en")).toEqual({
+      title: "Budget activity",
+      message: "Net spending: -$20.00. Budget: $100.00.",
+    });
+    expect(notificationEmailCopy(income, englishEmailT, "en").message).toBe(
+      "Net budget funding: -$25.00. Expected income to date: $100.00.",
+    );
+    const french = notificationEmailCopy(
+      spending,
+      emailTranslator(i18n, "fr"),
+      "fr",
+    );
+    expect(french.title).toBe("Activité du budget");
+    expect(french.message).toContain("Dépenses nettes");
+    expect(french.message).toContain("-20");
+  });
+
   describe("AI review notifications", () => {
     const english = (type: NotificationType, data: Record<string, unknown>) =>
       notificationEmailCopy(source(type, data), englishEmailT, "en", { now });
@@ -373,8 +408,16 @@ describe("notification email copy", () => {
         NotificationType.OAUTH_CLIENT_AUTHORIZED,
         examples.OAUTH_CLIENT_AUTHORIZED,
       );
-      expect(oauth.title).toBe("New app connected: Claude Desktop");
-      expect(oauth.message).toContain("change your password now");
+      expect(oauth.title).toBe("New app connected to your Monize account");
+      expect(oauth.message).toContain("calling itself Claude Desktop");
+      expect(oauth.message).toContain("go to https://claude.test");
+      // A notice stored before it carried the destination keeps its own copy.
+      const legacy = english(NotificationType.OAUTH_CLIENT_AUTHORIZED, {
+        clientId: "c1",
+        clientName: "Claude Desktop",
+      });
+      expect(legacy.title).toBe("New app connected: Claude Desktop");
+      expect(legacy.message).toContain("change your password now");
       const relay = english(
         NotificationType.RELAY_CREDENTIAL_FIRST_USE,
         examples.RELAY_CREDENTIAL_FIRST_USE,

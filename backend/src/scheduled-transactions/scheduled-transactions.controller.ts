@@ -241,7 +241,8 @@ export class ScheduledTransactionsController {
       "Preview the estimated amount a schedule paying this payee in this category would carry",
     description:
       "The per-month estimate from the payee and category's payment history " +
-      "over the last 24 months, in the account's currency (issue #2096). The " +
+      "over the last 24 months, in the account's currency (issue #2096), and " +
+      "for a bill entered in another currency in that one too (issue #2458). The " +
       "same estimate a saved schedule with the Estimate option reads.",
   })
   @ApiParam({ name: "accountId", description: "Account UUID" })
@@ -264,6 +265,7 @@ export class ScheduledTransactionsController {
         transferAccountId: query.transferAccountId || null,
         frequency: query.frequency || undefined,
         nextDueDate: query.nextDueDate || undefined,
+        originalCurrencyCode: query.originalCurrencyCode || null,
       },
     );
   }
@@ -343,7 +345,7 @@ export class ScheduledTransactionsController {
   @DelegateRequiresSection("bills")
   @DelegatedScheduledParam("id")
   findOne(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
-    return this.scheduledTransactionsService.findOne(req.user.id, id);
+    return this.scheduledTransactionsService.findOneForClient(req.user.id, id);
   }
 
   @Patch(":id")

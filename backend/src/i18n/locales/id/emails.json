@@ -84,7 +84,7 @@
     "labelBudgeted": "Dianggarkan",
     "labelSpent": "Dibelanjakan",
     "labelRemaining": "Sisa",
-    "percentUsed": "{{ percent }}% digunakan",
+    "percentUsed": "{{ percent }} digunakan",
     "topCategories": "Kategori Teratas",
     "button": "Lihat Dasbor Anggaran"
   },
@@ -302,6 +302,9 @@
       "flexMessage": "Grup fleksibel “{{ group }}” telah menggunakan {{ spent }} dari anggaran gabungan {{ budgeted }} ({{ percent }}%).",
       "incomeTitle": "Pendapatan di bawah perkiraan",
       "incomeMessage": "Pendapatan aktual Anda ({{ actual }}) adalah {{ ratio }}% dari pendapatan yang diharapkan ({{ expected }}) pada tahap periode ini.",
+      "netActivityTitle": "Aktivitas anggaran",
+      "netSpendingMessage": "Pengeluaran bersih: {{ spent }}. Anggaran: {{ budgeted }}.",
+      "netIncomeMessage": "Pendapatan bersih: {{ actual }}. Perkiraan pendapatan hingga saat ini: {{ expected }}.",
       "milestoneTitle": "Anggaran sesuai rencana",
       "milestoneMessage": "{{ progress }}% periode telah berlalu dan Anda baru menggunakan {{ percent }}% dari total anggaran. Pertahankan!",
       "seasonalTitle": "Lonjakan musiman diperkirakan untuk {{ category }}",
@@ -399,6 +402,8 @@
     "security": {
       "oauthTitle": "Aplikasi baru terhubung: {{ clientName }}",
       "oauthMessage": "Aplikasi {{ clientName }} baru saja diberi akses ke akun Monize Anda. Jika ini bukan Anda, segera ubah kata sandi Anda: tindakan itu mencabut akses semua aplikasi yang terhubung.",
+      "oauthConnectedTitle": "Aplikasi baru terhubung ke akun Monize Anda",
+      "oauthConnectedMessage": "Sebuah aplikasi yang menyebut dirinya {{ clientName }} telah diberi akses, dan otorisasinya dikirim ke {{ destination }}. Jika ini bukan Anda, cabut di Pengaturan pada “Aplikasi Terhubung”.",
       "relayTitle": "Koneksi baru menjawab obrolan AI Anda",
       "relayMessage": "Koneksi yang belum pernah menjawab obrolan AI Monize Anda baru saja mengambil sebuah prompt. Jika Anda tidak menghubungkan asisten ini, ubah kata sandi Anda."
     },

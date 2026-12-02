@@ -22,6 +22,12 @@ import {
 } from "../test-helpers/scoped-db-testing";
 import { lockAccountsForBalanceWrite } from "../common/db/locks";
 
+import {
+  ProvisionalLegFixture,
+  isProvisionalCountQuery,
+  provisionalCountRows,
+} from "../test-helpers/provisional-count-testing";
+
 jest.mock("../common/db/scoped-db", () => {
   const helpers = jest.requireActual("../test-helpers/scoped-db-testing");
   return {
@@ -59,6 +65,13 @@ describe("NetWorthService", () => {
   // write assertions -- the split the spec had when reads used
   // `reportQuery` and writes used `queryRunner.query`.
   let reportQuery: jest.Mock;
+  let provisionalLegs: ProvisionalLegFixture[];
+  /** The user's stored timezone, as `getEffectiveTimezoneOfUser` reads it. */
+  let userTimezone: string;
+  /** Per-user override of `userTimezone`, keyed by user id. */
+  let userTimezoneOf: Record<string, string>;
+  /** Users whose timezone lookup fails. */
+  let failingTimezoneUsers: Set<string>;
   let snapshotQuery: jest.Mock;
 
   /**
@@ -208,10 +221,29 @@ describe("NetWorthService", () => {
       [UserPreference, prefRepository],
     ]);
     dataSource = mocks.dataSource;
+    provisionalLegs = [];
+    userTimezone = "UTC";
+    userTimezoneOf = {};
+    failingTimezoneUsers = new Set();
+    // The provisional count read has its own fixture, so a chain of
+    // `reportQuery` answers is not shifted by it.
     mocks.manager.query.mockImplementation((sql: string, params?: unknown[]) =>
-      /monthly_account_balances/.test(sql) && /^\s*(DELETE|INSERT)/i.test(sql)
-        ? snapshotQuery(sql, params)
-        : reportQuery(sql, params),
+      isProvisionalCountQuery(sql)
+        ? Promise.resolve(provisionalCountRows(provisionalLegs, params ?? []))
+        : /FROM user_preferences/.test(sql) &&
+            failingTimezoneUsers.has(String(params?.[0]))
+          ? Promise.reject(new Error("lookup failed"))
+          : /FROM user_preferences/.test(sql)
+            ? Promise.resolve([
+                {
+                  timezone: userTimezoneOf[String(params?.[0])] ?? userTimezone,
+                  last_client_timezone: null,
+                },
+              ])
+            : /monthly_account_balances/.test(sql) &&
+                /^\s*(DELETE|INSERT)/i.test(sql)
+              ? snapshotQuery(sql, params)
+              : reportQuery(sql, params),
     );
 
     service = new NetWorthService(dataSource as never);
@@ -552,6 +584,28 @@ describe("NetWorthService", () => {
         expect(snapshotQuery).toHaveBeenCalledTimes(3); // 1 delete + 2 inserts
       });
 
+      it("bounds the snapshot at the user's today, not the database's (#2365)", async () => {
+        // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+        jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+        try {
+          userTimezone = "Pacific/Kiritimati";
+          accountRepository.findOne.mockResolvedValue({
+            ...mockRegularAccount,
+          });
+          reportQuery
+            .mockResolvedValueOnce([{ earliest: "2026-11-01" }])
+            .mockResolvedValueOnce([{ month: "2026-11-01", balance: 750 }]);
+
+          await service.recalculateAccount("user-1", "account-1");
+
+          const [sql, params] = reportQuery.mock.calls[1];
+          expect(sql).not.toContain("CURRENT_DATE");
+          expect(params[3]).toBe("2026-11-28");
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it("uses createdAt as start date when no earliest transaction exists", async () => {
         const account = {
           ...mockRegularAccount,
@@ -567,6 +621,29 @@ describe("NetWorthService", () => {
         // The second query (cost rows) should use account.createdAt substring as startDate
         const secondQueryCall = reportQuery.mock.calls[1];
         expect(secondQueryCall[1]).toContain("2024-06-01");
+      });
+
+      it("starts an account with no rows on the owner's day of createdAt, not its UTC date (#2649)", async () => {
+        // 19:00 on 2026-11-30 in Los Angeles is 03:00 UTC on 2026-12-01.
+        jest.useFakeTimers({ now: new Date("2026-12-01T03:00:00Z") });
+        try {
+          userTimezone = "America/Los_Angeles";
+          accountRepository.findOne.mockResolvedValue({
+            ...mockRegularAccount,
+            createdAt: new Date("2026-12-01T03:00:00Z"),
+          });
+          reportQuery
+            .mockResolvedValueOnce([{ earliest: null }])
+            .mockResolvedValueOnce([{ month: "2026-11-01", balance: 1000 }]);
+
+          await service.recalculateAccount("user-1", "account-1");
+
+          const [, params] = reportQuery.mock.calls[1];
+          expect(params[2]).toBe("2026-11-30");
+          expect(params[3]).toBe("2026-11-30");
+        } finally {
+          jest.useRealTimers();
+        }
       });
 
       it("zeroes balance for ASSET months before dateAcquired", async () => {
@@ -669,6 +746,30 @@ describe("NetWorthService", () => {
     });
 
     describe("brokerage account recalculation", () => {
+      it("starts a brokerage with no rows on the owner's day of createdAt, not its UTC date (#2649)", async () => {
+        jest.useFakeTimers({ now: new Date("2026-12-01T03:00:00Z") });
+        try {
+          userTimezone = "America/Los_Angeles";
+          accountRepository.findOne.mockResolvedValue({
+            ...mockBrokerageAccount,
+            createdAt: new Date("2026-12-01T03:00:00Z"),
+          });
+          reportQuery
+            .mockResolvedValueOnce([{ earliest: null }])
+            .mockResolvedValueOnce([{ inv_earliest: null }])
+            .mockResolvedValueOnce([{ month: "2026-11-01", balance: 0 }]);
+          invTxRepository.find.mockResolvedValue([]);
+
+          await service.recalculateAccount("user-1", "brokerage-1");
+
+          const [, params] = reportQuery.mock.calls[2];
+          expect(params[2]).toBe("2026-11-30");
+          expect(params[3]).toBe("2026-11-30");
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it("computes market value from holdings and prices", async () => {
         accountRepository.findOne.mockResolvedValue({
           ...mockBrokerageAccount,
@@ -1369,23 +1470,31 @@ describe("NetWorthService", () => {
         "2024-12-31",
         undefined,
         { fetchMissing: false },
+        expect.any(String),
       );
       spy.mockRestore();
     });
 
-    it("falls back to a 12-month default range when none is provided", async () => {
-      const spy = jest
-        .spyOn(service, "getMonthlyNetWorth")
-        .mockResolvedValue([]);
+    it("defaults to the 12 months before the user's today, ending at it (#2365)", async () => {
+      // 12:00 UTC on 2026-11-27 is 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+      try {
+        userTimezone = "Pacific/Kiritimati";
+        const spy = jest
+          .spyOn(service, "getMonthlyNetWorth")
+          .mockResolvedValue([]);
 
-      await service.getLlmHistory("user-1");
+        await service.getLlmHistory("user-1");
 
-      const [, start, end] = spy.mock.calls[0];
-      // Default range is roughly the last year through today.
-      expect(start).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(end).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(start! < end!).toBe(true);
-      spy.mockRestore();
+        const [, start, end, , , today] = spy.mock.calls[0];
+        expect(start).toBe("2025-11-01");
+        // No end: the aggregate defaults it to the user's day it is handed.
+        expect(end).toBeUndefined();
+        expect(today).toBe("2026-11-28");
+        spy.mockRestore();
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
@@ -1465,6 +1574,27 @@ describe("NetWorthService", () => {
       expect(snapshotWriteBlocks()).toBe(0);
     });
 
+    it("reads the current month in the user's timezone, not the server's (#2365)", async () => {
+      // 03:00 UTC on 2024-07-01 is still June in Los Angeles.
+      jest.useFakeTimers({ now: new Date("2024-07-01T03:00:00Z") });
+      try {
+        userTimezone = "America/Los_Angeles";
+        mabRepository.count.mockResolvedValue(10);
+        accountRepository.find.mockResolvedValue([{ id: "account-1" }]);
+        mabRepository.find.mockResolvedValue([{ accountId: "account-1" }]);
+
+        await service.ensurePopulated("user-1");
+
+        expect(mabRepository.find).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { userId: "user-1", month: "2024-06-01" },
+          }),
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it("refreshes only accounts missing a current-month snapshot", async () => {
       mabRepository.count.mockResolvedValue(10);
       accountRepository.find.mockResolvedValue([
@@ -1542,7 +1672,14 @@ describe("NetWorthService", () => {
       mabRepository.count.mockResolvedValue(5);
       prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
       // The joint account's current month is already populated -> no refresh.
-      mabRepository.find.mockResolvedValue([{ accountId: "joint-1" }]);
+      jest.useFakeTimers({ now: new Date("2024-06-15T12:00:00Z") });
+      mabRepository.find.mockResolvedValue([
+        { accountId: "joint-1", month: "2024-06-01" },
+      ]);
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
     });
 
     it("passes the joint ids into the snapshot predicate", async () => {
@@ -1559,6 +1696,7 @@ describe("NetWorthService", () => {
         "2024-01-01",
         "2024-06-30",
         ["joint-1"],
+        "2024-06-15",
       ]);
       expect(queryArgs[0]).toContain("mab.account_id = ANY($4::UUID[])");
       // The owner-side exclusion flag stays confined to the own-rows arm.
@@ -1601,6 +1739,159 @@ describe("NetWorthService", () => {
       expect(result[0].netWorth).toBe(8000);
     });
 
+    it("ends a joint account's snapshots at the OWNER's month, not the server's (#2365)", async () => {
+      // 03:00 UTC on 2024-07-01 is still 2024-06-30 in Los Angeles: the
+      // owner's recalculation ended at June, so a June row is current and
+      // the server clock's July must not make it look stale.
+      jest.setSystemTime(new Date("2024-07-01T03:00:00Z"));
+      userTimezoneOf[OWNER] = "America/Los_Angeles";
+      const recalc = jest
+        .spyOn(service, "recalculateAccount")
+        .mockResolvedValue(undefined as never);
+      reportQuery.mockResolvedValueOnce([]);
+
+      await service.getMonthlyNetWorth(
+        "user-1",
+        undefined,
+        undefined,
+        jointScope,
+      );
+
+      expect(recalc).not.toHaveBeenCalled();
+    });
+
+    it("bounds a joint account's provisional count at its owner's day (#2365)", async () => {
+      jest.setSystemTime(new Date("2024-06-15T12:00:00Z"));
+      userTimezoneOf[OWNER] = "Pacific/Kiritimati";
+      reportQuery.mockResolvedValueOnce([
+        {
+          month: "2024-06-01",
+          balance: 5000,
+          market_value: null,
+          account_id: "own-1",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+        {
+          month: "2024-06-01",
+          balance: 3000,
+          market_value: null,
+          account_id: "joint-1",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+      ]);
+
+      await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-06-01",
+        undefined,
+        jointScope,
+      );
+
+      const bounds = (dataSource.manager.query as jest.Mock).mock.calls
+        .filter(([sql]: [string]) => isProvisionalCountQuery(sql))
+        .map(([, params]: [string, unknown[]]) => [params[0], params[2]]);
+      expect(bounds).toEqual(
+        expect.arrayContaining([
+          [["own-1"], "2024-06-15"],
+          [["joint-1"], "2024-06-16"],
+        ]),
+      );
+    });
+
+    it("stops every read at the reader's month, though a joint owner is ahead (#2365)", async () => {
+      // The reader's day is 2024-06-15; an owner ahead holds a July snapshot.
+      reportQuery.mockResolvedValueOnce([]);
+      await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-01-01",
+        "2024-07-31",
+        jointScope,
+      );
+      const [sql, params] = reportQuery.mock.calls[0];
+      expect(sql).toContain("DATE_TRUNC('month', LEAST($3::DATE, $5::DATE))");
+      expect(params[4]).toBe("2024-06-15");
+    });
+
+    const jointRow = (month: string, account_id: string, balance: number) => ({
+      month,
+      balance,
+      market_value: null,
+      account_id,
+      account_type: AccountType.CHEQUING,
+      account_sub_type: null,
+      currency_code: "USD",
+    });
+
+    it("carries a joint account's latest snapshot into the reader's month when its owner is a month behind (#2365)", async () => {
+      // 03:00 UTC on 2024-07-01: July for the reader (UTC), still June 30 for
+      // an owner in Los Angeles, whose snapshots rightly end in June.
+      jest.setSystemTime(new Date("2024-07-01T03:00:00Z"));
+      userTimezoneOf[OWNER] = "America/Los_Angeles";
+      reportQuery
+        .mockResolvedValueOnce([jointRow("2024-07-01", "own-1", 5000)])
+        .mockResolvedValueOnce([jointRow("2024-06-01", "joint-1", 3000)]);
+
+      const result = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-07-01",
+        "2024-07-31",
+        jointScope,
+      );
+
+      const [carrySql, carryParams] = reportQuery.mock.calls[1];
+      expect(carrySql).toContain("DISTINCT ON (mab.account_id)");
+      expect(carryParams).toEqual([["joint-1"], "2024-07-01"]);
+      expect(result.map((m) => [m.month, m.netWorth, m.fxComplete])).toEqual([
+        ["2024-07-01", 8000, true],
+      ]);
+    });
+
+    it("withholds a joint account whose owner is not behind and has no current row, and says the month is incomplete (#2365)", async () => {
+      // The owner's day is the reader's, so its June row should exist; it does
+      // not (a failed recompute), and May's balance is not June's.
+      reportQuery
+        .mockResolvedValueOnce([jointRow("2024-06-01", "own-1", 5000)])
+        .mockResolvedValueOnce([jointRow("2024-05-01", "joint-1", 3000)]);
+
+      const result = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-06-01",
+        "2024-06-30",
+        jointScope,
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0].netWorth).toBe(5000);
+      expect(result[0].fxComplete).toBe(false);
+      expect(result[0].assetsFxComplete).toBe(false);
+      expect(result[0].liabilitiesFxComplete).toBe(true);
+      expect(result[0].missingRatePairs).toEqual([]);
+    });
+
+    it("counts an owner's day in the reader's when the owner's lookup fails, and warns (#2365)", async () => {
+      failingTimezoneUsers.add(OWNER);
+      const warn = jest
+        .spyOn((service as any).logger, "warn")
+        .mockImplementation(() => undefined);
+      reportQuery.mockResolvedValueOnce([]);
+
+      await expect(
+        service.getMonthlyNetWorth(
+          "user-1",
+          "2024-06-01",
+          "2024-06-30",
+          jointScope,
+        ),
+      ).resolves.toEqual([]);
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(OWNER));
+      warn.mockRestore();
+    });
+
     it("refreshes a stale joint month under the OWNER's identity", async () => {
       // No populated current-month row for the joint account.
       mabRepository.find.mockResolvedValue([]);
@@ -1636,7 +1927,7 @@ describe("NetWorthService", () => {
 
       const [sql, params] = reportQuery.mock.calls[0];
       expect(sql).toContain("account_id = ANY($2::UUID[])");
-      expect(params).toEqual(["user-1", ["joint-1"]]);
+      expect(params).toEqual(["user-1", ["joint-1"], expect.any(String)]);
     });
   });
 
@@ -1775,11 +2066,18 @@ describe("NetWorthService", () => {
           assetsFxComplete: true,
           liabilitiesFxComplete: true,
           byAccountType: { [AccountType.CHEQUING]: 10 },
+          netWorthChange: null,
+          netWorthChangeFromStart: 0,
+          provisionalCount: 2,
+          assetsProvisionalCount: 1,
+          liabilitiesProvisionalCount: 1,
         },
       ]);
 
       const history = await service.getLlmHistory("user-1");
 
+      // The month's count stays; its per-side split goes with the per-side
+      // completeness flags.
       expect(history).toEqual([
         {
           month: "2024-01-01",
@@ -1788,6 +2086,7 @@ describe("NetWorthService", () => {
           netWorth: 10,
           fxComplete: true,
           missingRatePairs: [],
+          provisionalCount: 2,
         },
       ]);
       spy.mockRestore();
@@ -1854,7 +2153,13 @@ describe("NetWorthService", () => {
       // The trailing empty array is the joint-account widening (N1): empty
       // for every caller without a joint scope, keeping this query's result
       // byte-identical to the pre-joint behavior.
-      expect(queryArgs[1]).toEqual(["user-1", "2024-01-01", "2024-06-30", []]);
+      expect(queryArgs[1]).toEqual([
+        "user-1",
+        "2024-01-01",
+        "2024-06-30",
+        [],
+        expect.any(String),
+      ]);
     });
 
     it("uses default date range when none specified", async () => {
@@ -1926,6 +2231,122 @@ describe("NetWorthService", () => {
       expect(result[0].assets).toBe(750);
     });
 
+    it("loads the rates against the reader's day the caller passes", async () => {
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery
+        .mockResolvedValueOnce([
+          {
+            month: "2024-01-01",
+            balance: 1000,
+            market_value: null,
+            account_id: "cad-account",
+            account_type: AccountType.CHEQUING,
+            account_sub_type: null,
+            currency_code: "CAD",
+          },
+        ])
+        .mockResolvedValueOnce([]);
+
+      await service.getMonthlyNetWorthWithAggregates(
+        "user-1",
+        "2024-01-01",
+        "2024-01-31",
+        undefined,
+        undefined,
+        "2024-01-20",
+      );
+
+      const rateCall = reportQuery.mock.calls.find(([sql]) =>
+        /exchange_rates/.test(sql),
+      )!;
+      expect(rateCall[1]).toContain("2024-01-20");
+    });
+
+    it("gives each month's change as the difference of the two months' aggregates, read once (issue #2410)", async () => {
+      // 100.006 and 100.014 both read 100.01, so the difference of the two
+      // readings is 0.00; the change itself, 0.008, reads 0.01.
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery.mockResolvedValueOnce(
+        [
+          ["2024-01-01", "100.006"],
+          ["2024-02-01", "100.014"],
+        ].map(([month, balance]) => ({
+          month,
+          balance,
+          market_value: null,
+          account_id: "chq",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        })),
+      );
+
+      const result = await service.getMonthlyNetWorth("user-1");
+
+      expect(result.map((m) => m.netWorth)).toEqual([100.01, 100.01]);
+      expect(result.map((m) => m.netWorthChange)).toEqual([null, 0.01]);
+    });
+
+    it("gives each month's change from the first month as the difference of the two aggregates, read once (issue #2412)", async () => {
+      // 100.006 reads 100.01 and 100.014 reads 100.01, 100.022 reads 100.02:
+      // the difference of the first and last readings is 0.01, the change
+      // itself, 0.016, reads 0.02. The window's change is that one figure,
+      // never the difference of the end months' readings.
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery.mockResolvedValueOnce(
+        [
+          ["2024-01-01", "100.006"],
+          ["2024-02-01", "100.014"],
+          ["2024-03-01", "100.022"],
+        ].map(([month, balance]) => ({
+          month,
+          balance,
+          market_value: null,
+          account_id: "chq",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        })),
+      );
+
+      const result = await service.getMonthlyNetWorth("user-1");
+
+      expect(result.map((m) => m.netWorth)).toEqual([100.01, 100.01, 100.02]);
+      expect(result.map((m) => m.netWorthChangeFromStart)).toEqual([
+        0, 0.01, 0.02,
+      ]);
+    });
+
+    it("reads a whole-history aggregate series from the first stored month, not a fixed epoch (issue #2410)", async () => {
+      // The trivia asks for every month with its aggregate: the window opens
+      // at the first month the snapshots hold.
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery
+        .mockResolvedValueOnce([{ month: "2023-04-01" }])
+        .mockResolvedValueOnce([
+          {
+            month: "2023-04-01",
+            balance: "100",
+            market_value: null,
+            account_id: "chq",
+            account_type: AccountType.CHEQUING,
+            account_sub_type: null,
+            currency_code: "USD",
+          },
+        ]);
+
+      const result = await service.getMonthlyNetWorthWithAggregates("user-1");
+
+      expect(reportQuery.mock.calls[0][0]).toContain("MIN(month)");
+      expect(reportQuery.mock.calls[1][1][1]).toBe("2023-04-01");
+      expect(result.map((m) => m.netWorth)).toEqual([100]);
+      expect(result[0].netWorthAggregate.knownSubtotalAt(2)).toBe(100);
+    });
+
     it("counts a CRYPTO wallet as an asset, converted at the coin's rate, under its own type", async () => {
       mabRepository.count.mockResolvedValue(5);
       prefRepository.findOne.mockResolvedValue({
@@ -1955,16 +2376,17 @@ describe("NetWorthService", () => {
 
       const result = await service.getMonthlyNetWorth("user-1");
 
-      // 0.0125 BTC * 137250.1234567890 = 1715.6265 CAD (spec section 6), at
-      // money precision: the series is never rounded to whole units, which
-      // printed the dashboard's net worth without its cents. A coin that read
-      // as unconverted would be 0, and one read as a liability negative.
-      expect(result[0].assets).toBe(1715.6265);
+      // 0.0125 BTC * 137250.1234567890 = 1715.62654 CAD (spec section 6),
+      // at CAD's two places (issue #2410): the series is never rounded to
+      // whole units, which printed the dashboard's net worth without its
+      // cents. A coin that read as unconverted would be 0, and one read as a
+      // liability negative.
+      expect(result[0].assets).toBe(1715.63);
       expect(result[0].liabilities).toBe(0);
-      expect(result[0].netWorth).toBe(1715.6265);
+      expect(result[0].netWorth).toBe(1715.63);
       expect(result[0].fxComplete).toBe(true);
       expect(result[0].byAccountType).toEqual({
-        [AccountType.CRYPTO]: 1715.6265,
+        [AccountType.CRYPTO]: 1715.63,
       });
     });
 
@@ -1996,12 +2418,12 @@ describe("NetWorthService", () => {
       const result = await service.getMonthlyNetWorth("user-1");
 
       // 0.01249993 x 7,200,000 = 89,999.496 JPY, converted from the wallet's
-      // own eight places and summed at the reporting currency's four.
+      // own eight places and read in whole yen, JPY's places (issue #2410).
       // Rounding the wallet to four places first (0.0125 BTC) would report
       // 90,000.
-      expect(result[0].assets).toBe(89999.496);
+      expect(result[0].assets).toBe(89999);
       expect(result[0].byAccountType).toEqual({
-        [AccountType.CRYPTO]: 89999.496,
+        [AccountType.CRYPTO]: 89999,
       });
     });
 
@@ -2035,8 +2457,8 @@ describe("NetWorthService", () => {
 
       const result = await service.getMonthlyNetWorth("user-1");
 
-      // 1000 EUR / 0.92 = 1086.9565, at money precision rather than 1087.
-      expect(result[0].assets).toBe(1086.9565);
+      // 1000 EUR / 0.92 = 1086.9565..., at USD's places rather than 1087.
+      expect(result[0].assets).toBe(1086.96);
     });
 
     it("keeps the cents of every figure rather than rounding to whole units", async () => {
@@ -2239,7 +2661,7 @@ describe("NetWorthService", () => {
       expect(result[2].month).toBe("2024-03-01");
     });
 
-    it("rounds values to money precision, never to whole units", async () => {
+    it("rounds values once at the reporting currency's places, never to whole units", async () => {
       mabRepository.count.mockResolvedValue(5);
       prefRepository.findOne.mockResolvedValue({
         defaultCurrency: "USD",
@@ -2259,10 +2681,88 @@ describe("NetWorthService", () => {
 
       const result = await service.getMonthlyNetWorth("user-1");
 
-      // Four places (FIAT_MONEY_DECIMALS) shed float noise; the cents stay.
-      expect(result[0].assets).toBe(1000.5679);
+      // USD's two places (issue #2410); the cents stay.
+      expect(result[0].assets).toBe(1000.57);
       expect(result[0].liabilities).toBe(0);
-      expect(result[0].netWorth).toBe(1000.5679);
+      expect(result[0].netWorth).toBe(1000.57);
+    });
+
+    it("nets assets and liabilities before either is rounded (issue #2384)", async () => {
+      // 1000.566 of assets less 0.004 owed is 1000.562, which reads 1000.56.
+      // The difference of the two readings, 1000.57 - 0.00, would read
+      // 1000.57.
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+
+      reportQuery.mockResolvedValueOnce([
+        {
+          month: "2024-01-01",
+          balance: 1000.566,
+          market_value: null,
+          account_id: "a1",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+        {
+          month: "2024-01-01",
+          balance: -0.004,
+          market_value: null,
+          account_id: "a2",
+          account_type: AccountType.CREDIT_CARD,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+      ]);
+
+      const result = await service.getMonthlyNetWorth("user-1");
+
+      expect(result[0].assets).toBe(1000.57);
+      expect(result[0].liabilities).toBe(0);
+      expect(result[0].netWorth).toBe(1000.56);
+      // The public series carries no aggregate.
+      expect(result[0]).not.toHaveProperty("netWorthAggregate");
+    });
+
+    it("hands each month's net worth on as an aggregate (issue #2407)", async () => {
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({
+        defaultCurrency: "USD",
+      });
+      reportQuery.mockResolvedValueOnce([
+        {
+          month: "2024-01-01",
+          balance: 1000.566,
+          market_value: null,
+          account_id: "a1",
+          account_type: AccountType.CHEQUING,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+        {
+          month: "2024-01-01",
+          balance: -0.004,
+          market_value: null,
+          account_id: "a2",
+          account_type: AccountType.CREDIT_CARD,
+          account_sub_type: null,
+          currency_code: "USD",
+        },
+      ]);
+
+      const result = await service.getMonthlyNetWorthWithAggregates(
+        "user-1",
+        "2024-01-01",
+        "2024-01-31",
+      );
+
+      expect(result[0].netWorth).toBe(1000.56);
+      expect(result[0].netWorthAggregate.unroundedSubtotal).toBe(1000.562);
+      expect(result[0].netWorthAggregate.knownSubtotalAt(2)).toBe(
+        result[0].netWorth,
+      );
     });
 
     it("classifies all liability types correctly", async () => {
@@ -2368,6 +2868,251 @@ describe("NetWorthService", () => {
     });
   });
 
+  describe("provisional amounts in the monthly net worth (design section 6, P5)", () => {
+    const snapshot = (
+      month: string,
+      account_id: string,
+      balance: number,
+      account_type: AccountType = AccountType.CHEQUING,
+      extra: Partial<{
+        market_value: number | null;
+        account_sub_type: string | null;
+        date_acquired: string | null;
+        is_closed: boolean | null;
+      }> = {},
+    ) => ({
+      month,
+      balance,
+      market_value: null,
+      account_id,
+      account_type,
+      account_sub_type: null,
+      currency_code: "USD",
+      ...extra,
+    });
+
+    beforeEach(() => {
+      mabRepository.count.mockResolvedValue(5);
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      // The user's today is 2024-03-15, so March's snapshot balance stands at
+      // today, not at its end.
+      jest.useFakeTimers({ now: new Date("2024-03-15T12:00:00Z") });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it("counts each month as of its end, and the running month as of today", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-01-01", "chq", 100),
+        snapshot("2024-02-01", "chq", 180),
+        snapshot("2024-03-01", "chq", 180),
+      ]);
+      provisionalLegs = [
+        // On January's last day: inside January's balance and every later one.
+        { account_id: "chq", transaction_date: "2024-01-31" },
+        { account_id: "chq", transaction_date: "2024-02-10" },
+        // After today: inside no balance yet, so counted nowhere.
+        { account_id: "chq", transaction_date: "2024-03-20" },
+      ];
+
+      const months = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-01-01",
+        "2024-03-31",
+      );
+
+      expect(
+        months.map((m) => [m.month, m.netWorth, m.provisionalCount]),
+      ).toEqual([
+        ["2024-01-01", 100, 1],
+        ["2024-02-01", 180, 2],
+        ["2024-03-01", 180, 2],
+      ]);
+      const countCall = (dataSource.manager.query as jest.Mock).mock.calls.find(
+        ([sql]: [string]) => isProvisionalCountQuery(sql),
+      );
+      // Each month at its end, bounded at the user's today: the bound the
+      // snapshot's own sum uses, not the request's clock.
+      expect(countCall[1]).toEqual([
+        ["chq"],
+        ["2024-01-31", "2024-02-29", "2024-03-31"],
+        "2024-03-15",
+      ]);
+    });
+
+    it("counts nothing in an asset's months before it was acquired, whose snapshot is zero", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-01-01", "house", 0, AccountType.ASSET, {
+          date_acquired: "2024-02-10",
+        }),
+        snapshot("2024-02-01", "house", 300080, AccountType.ASSET, {
+          date_acquired: "2024-02-10",
+        }),
+      ]);
+      provisionalLegs = [
+        { account_id: "house", transaction_date: "2024-01-05" },
+      ];
+
+      const months = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-01-01",
+        "2024-02-29",
+      );
+
+      expect(months.map((m) => [m.month, m.provisionalCount])).toEqual([
+        ["2024-01-01", 0],
+        ["2024-02-01", 1],
+      ]);
+    });
+
+    it("counts nothing in a closed account's months at zero, and keeps the months it held money in (issue #2624)", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-01-01", "old", 250, AccountType.SAVINGS, {
+          is_closed: true,
+        }),
+        snapshot("2024-01-01", "chq", 100),
+        snapshot("2024-02-01", "old", 0, AccountType.SAVINGS, {
+          is_closed: true,
+        }),
+        snapshot("2024-02-01", "chq", 100),
+        snapshot("2024-03-01", "old", 0, AccountType.SAVINGS, {
+          is_closed: true,
+        }),
+        snapshot("2024-03-01", "chq", 100),
+      ]);
+      provisionalLegs = [
+        // Estimated legs of a cross-currency transfer into the account, long
+        // before it was emptied and closed.
+        { account_id: "old", transaction_date: "2024-01-05" },
+        { account_id: "old", transaction_date: "2024-01-20" },
+      ];
+
+      const months = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-01-01",
+        "2024-03-31",
+      );
+
+      expect(
+        months.map((m) => [m.month, m.netWorth, m.provisionalCount]),
+      ).toEqual([
+        ["2024-01-01", 350, 2],
+        ["2024-02-01", 100, 0],
+        ["2024-03-01", 100, 0],
+      ]);
+    });
+
+    it("still counts an open account at zero, whose legs can yet be confirmed", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-02-01", "chq", 0, AccountType.CHEQUING, {
+          is_closed: false,
+        }),
+      ]);
+      provisionalLegs = [{ account_id: "chq", transaction_date: "2024-02-05" }];
+
+      const [month] = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-02-01",
+        "2024-02-29",
+      );
+
+      expect(month.provisionalCount).toBe(1);
+    });
+
+    it("still counts a closed account that holds a balance", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-02-01", "cc", -40, AccountType.CREDIT_CARD, {
+          is_closed: true,
+        }),
+      ]);
+      provisionalLegs = [{ account_id: "cc", transaction_date: "2024-02-05" }];
+
+      const [month] = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-02-01",
+        "2024-02-29",
+      );
+
+      expect(month).toMatchObject({
+        provisionalCount: 1,
+        liabilitiesProvisionalCount: 1,
+      });
+    });
+
+    it("sums each side over its accounts, and the net worth over both", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-02-01", "chq", 500),
+        snapshot("2024-02-01", "sav", 300, AccountType.SAVINGS),
+        snapshot("2024-02-01", "cc", -200, AccountType.CREDIT_CARD),
+      ]);
+      provisionalLegs = [
+        { account_id: "chq", transaction_date: "2024-02-01" },
+        { account_id: "sav", transaction_date: "2024-02-02" },
+        { account_id: "cc", transaction_date: "2024-02-03" },
+      ];
+
+      const [month] = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-02-01",
+        "2024-02-29",
+      );
+
+      // The figures are unchanged by the count: nothing is withheld.
+      expect(month).toMatchObject({
+        assets: 800,
+        liabilities: 200,
+        netWorth: 600,
+        fxComplete: true,
+        provisionalCount: 3,
+        assetsProvisionalCount: 2,
+        liabilitiesProvisionalCount: 1,
+      });
+    });
+
+    it("does not count a brokerage's ledger rows, which its market value does not hold", async () => {
+      reportQuery.mockResolvedValueOnce([
+        snapshot("2024-02-01", "brk", 0, AccountType.INVESTMENT, {
+          market_value: 1000,
+          account_sub_type: "INVESTMENT_BROKERAGE",
+        }),
+        snapshot("2024-02-01", "inv", 50, AccountType.INVESTMENT, {
+          market_value: 1000,
+        }),
+      ]);
+      provisionalLegs = [
+        { account_id: "brk", transaction_date: "2024-02-01" },
+        // A standalone investment account's figure is holdings plus its cash.
+        { account_id: "inv", transaction_date: "2024-02-01" },
+      ];
+
+      const [month] = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-02-01",
+        "2024-02-29",
+      );
+
+      expect(month.provisionalCount).toBe(1);
+    });
+
+    it("reports zero for a month built from confirmed amounts only", async () => {
+      reportQuery.mockResolvedValueOnce([snapshot("2024-02-01", "chq", 500)]);
+
+      const [month] = await service.getMonthlyNetWorth(
+        "user-1",
+        "2024-02-01",
+        "2024-02-29",
+      );
+
+      expect(month).toMatchObject({
+        provisionalCount: 0,
+        assetsProvisionalCount: 0,
+        liabilitiesProvisionalCount: 0,
+      });
+    });
+  });
+
   describe("getLatestNetWorth", () => {
     it("returns only the latest month's totals", async () => {
       mabRepository.count.mockResolvedValue(5);
@@ -2409,6 +3154,9 @@ describe("NetWorthService", () => {
         missingRatePairs: [],
         assetsFxComplete: true,
         liabilitiesFxComplete: true,
+        provisionalCount: 0,
+        assetsProvisionalCount: 0,
+        liabilitiesProvisionalCount: 0,
       });
       // The month range is bounded to the latest month so the snapshot query
       // does not replay the whole history.
@@ -2418,6 +3166,7 @@ describe("NetWorthService", () => {
         "2024-03-01",
         "2024-03-01",
         [],
+        expect.any(String),
       ]);
     });
 
@@ -2447,6 +3196,12 @@ describe("NetWorthService", () => {
           },
         ])
         .mockResolvedValueOnce([]);
+      // One estimate in each account: only the one whose balance converted
+      // is inside the subtotal (design section 8).
+      provisionalLegs = [
+        { account_id: "checking", transaction_date: "2024-03-05" },
+        { account_id: "zzz", transaction_date: "2024-03-05" },
+      ];
 
       const result = await service.getLatestNetWorth("user-1");
 
@@ -2458,6 +3213,9 @@ describe("NetWorthService", () => {
         missingRatePairs: ["ZZZ->USD"],
         assetsFxComplete: false,
         liabilitiesFxComplete: true,
+        provisionalCount: 1,
+        assetsProvisionalCount: 1,
+        liabilitiesProvisionalCount: 0,
       });
     });
 
@@ -2740,10 +3498,10 @@ describe("NetWorthService", () => {
       expect(result[1].month).toBe("2024-03-01");
     });
 
-    it("carries values at 4dp money precision, not whole units (P7)", async () => {
-      // The fold used to Math.round to whole units here; it now carries the
-      // money pipeline's 4dp precision so the value that feeds the period-result
-      // P&L and TWR keeps its grosze. Rounding to whole units is a presentation
+    it("carries values at the currency's places, not whole units (P7, issue #2410)", async () => {
+      // The fold used to Math.round to whole units here; it carries the
+      // grosze, read once at the reporting currency's places, so the chart and
+      // its export show one figure. Rounding to whole units is a presentation
       // step at the surface, not part of the calculation.
       mabRepository.count.mockResolvedValue(5);
       prefRepository.findOne.mockResolvedValue({
@@ -2763,7 +3521,7 @@ describe("NetWorthService", () => {
 
       const result = await service.getMonthlyInvestments("user-1");
 
-      expect(result[0].value).toBe(1234.567);
+      expect(result[0].value).toBe(1234.57);
     });
 
     it("defaults to filtering INVESTMENT_CASH and INVESTMENT_BROKERAGE sub types when no accountIds", async () => {
@@ -3345,6 +4103,67 @@ describe("NetWorthService", () => {
         String(sql).includes("FROM accounts a"),
       );
       expect(accountQueries).toHaveLength(1);
+    });
+
+    it("reads a report's day once at the currency's places, and keeps four for the period result (issue #2410)", async () => {
+      // 10 shares at 10.000498 are 100.00498 USD: the series the period result
+      // reads keeps 100.0050, the report's reading of the same day is 100.00
+      // (rounded once), where 100.0050 rounded again on the screen read 100.01.
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      const fixture = () => {
+        reportQuery.mockResolvedValueOnce([
+          {
+            id: "brok-1",
+            account_type: "INVESTMENT",
+            account_sub_type: "INVESTMENT_BROKERAGE",
+            currency_code: "USD",
+            opening_balance: 0,
+          },
+        ]);
+        reportQuery.mockResolvedValueOnce([
+          {
+            account_id: "brok-1",
+            security_id: "sec-1",
+            action: "BUY",
+            quantity: "10",
+            transaction_date: "2025-02-01",
+          },
+        ]);
+        securityRepository.findByIds.mockResolvedValue([
+          { id: "sec-1", skipPriceUpdates: false },
+        ]);
+        reportQuery.mockResolvedValueOnce([
+          {
+            security_id: "sec-1",
+            price_date: "2025-03-01",
+            close_price: "10.000498",
+          },
+        ]);
+      };
+
+      fixture();
+      const series = await service.getDailyInvestments(
+        "user-1",
+        "2025-03-01",
+        "2025-03-01",
+      );
+      fixture();
+      const report = await service.getDailyInvestmentsReport(
+        "user-1",
+        "2025-03-01",
+        "2025-03-01",
+      );
+
+      expect(series[0]).toMatchObject({
+        value: 100.005,
+        securitiesValue: 100.005,
+      });
+      expect(report[0]).toMatchObject({
+        date: "2025-03-01",
+        value: 100,
+        securitiesValue: 100,
+        fxComplete: true,
+      });
     });
 
     it("returns daily values for brokerage accounts with security prices", async () => {
@@ -4767,7 +5586,9 @@ describe("NetWorthService", () => {
         },
       ]);
       // inception
-      reportQuery.mockResolvedValueOnce([{ earliest: "2025-03-01" }]);
+      reportQuery.mockResolvedValueOnce([
+        { first_d: "2025-03-01", created_at: "2024-01-01T00:00:00.000Z" },
+      ]);
       // investment transactions
       reportQuery.mockResolvedValueOnce([
         {
@@ -4983,6 +5804,48 @@ describe("NetWorthService", () => {
       expect(sampled[sampled.length - 1].securitiesValue).toBe(1110);
     });
 
+    it("reads each point once at the currency's places (issue #2410)", async () => {
+      // 10 shares at 10.000498 are 100.00498: the daily series the period
+      // result reads keeps 100.0050; the chart's point reads 100.00.
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery.mockResolvedValueOnce([
+        {
+          id: "brok-1",
+          account_type: "INVESTMENT",
+          account_sub_type: "INVESTMENT_BROKERAGE",
+          currency_code: "USD",
+          opening_balance: 0,
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          account_id: "brok-1",
+          security_id: "sec-1",
+          action: "BUY",
+          quantity: "10",
+          transaction_date: "2025-02-01",
+        },
+      ]);
+      securityRepository.findByIds.mockResolvedValue([
+        { id: "sec-1", skipPriceUpdates: false },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          security_id: "sec-1",
+          price_date: "2025-03-01",
+          close_price: "10.000498",
+        },
+      ]);
+
+      const sampled = await service.getSampledInvestments("user-1", {
+        startDate: "2025-03-01",
+        endDate: "2025-03-01",
+      });
+
+      expect(sampled).toHaveLength(1);
+      expect(sampled[0]).toMatchObject({ value: 100, securitiesValue: 100 });
+    });
+
     it("opens 'all time' on the day before the first investment transaction", async () => {
       // The period result's `all` window is measured from that day, so the
       // chart must open on it too, not on the account's own inception.
@@ -5146,6 +6009,135 @@ describe("NetWorthService", () => {
         pricesComplete: true,
         unpricedSecurityIds: [],
         missingRatePairs: [],
+      });
+    });
+
+    it("apportions a point's bands from its total, at the currency's places (issue #2410)", async () => {
+      // AAPL is worth 100.006 and cash 50.006: each reads .01 alone, so the
+      // bands read on their own (100.01 + 50.01) would stack past the
+      // 150.012 point's single rounding, 150.01. The cent the floors leave
+      // short goes to the earlier band on a tie (rule 6).
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery.mockResolvedValueOnce([
+        {
+          id: "brok-1",
+          account_type: "INVESTMENT",
+          account_sub_type: "INVESTMENT_BROKERAGE",
+          currency_code: "USD",
+          opening_balance: 0,
+        },
+        {
+          id: "cash-1",
+          account_type: "INVESTMENT",
+          account_sub_type: "INVESTMENT_CASH",
+          currency_code: "USD",
+          opening_balance: 0,
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          account_id: "brok-1",
+          security_id: "sec-1",
+          action: "BUY",
+          quantity: "10",
+          transaction_date: "2024-05-15",
+        },
+      ]);
+      securityRepository.findByIds.mockResolvedValue([
+        {
+          id: "sec-1",
+          symbol: "AAPL",
+          name: "Apple Inc.",
+          currencyCode: "USD",
+          skipPriceUpdates: false,
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          security_id: "sec-1",
+          price_date: "2024-05-31",
+          close_price: "10.0006",
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([]);
+      reportQuery.mockResolvedValueOnce([
+        { account_id: "cash-1", month: "2024-05-01", balance: "50.006" },
+      ]);
+
+      const result = await service.getInvestmentBreakdown("user-1", {
+        granularity: "monthly",
+        startDate: "2024-05-01",
+        endDate: "2024-05-31",
+      });
+
+      expect(result.points[0]).toMatchObject({
+        total: 150.01,
+        values: { "sec-1": 100.01, cash: 50 },
+      });
+    });
+
+    it("leaves the total less the cash band at the securities' own rounding (issue #2410)", async () => {
+      // AAPL is worth 100.004 and cash 50.004: the point reads 150.01 and the
+      // securities alone 100.00. Apportioned with the securities, the cent the
+      // floors left short went to AAPL on the tie, so the total less the cash
+      // band (the invested value the Portfolio Value report plots) read
+      // 100.01 against the daily series' 100.00. The cash band takes it.
+      prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+      reportQuery.mockResolvedValueOnce([
+        {
+          id: "brok-1",
+          account_type: "INVESTMENT",
+          account_sub_type: "INVESTMENT_BROKERAGE",
+          currency_code: "USD",
+          opening_balance: 0,
+        },
+        {
+          id: "cash-1",
+          account_type: "INVESTMENT",
+          account_sub_type: "INVESTMENT_CASH",
+          currency_code: "USD",
+          opening_balance: 0,
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          account_id: "brok-1",
+          security_id: "sec-1",
+          action: "BUY",
+          quantity: "10",
+          transaction_date: "2024-05-15",
+        },
+      ]);
+      securityRepository.findByIds.mockResolvedValue([
+        {
+          id: "sec-1",
+          symbol: "AAPL",
+          name: "Apple Inc.",
+          currencyCode: "USD",
+          skipPriceUpdates: false,
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([
+        {
+          security_id: "sec-1",
+          price_date: "2024-05-31",
+          close_price: "10.0004",
+        },
+      ]);
+      reportQuery.mockResolvedValueOnce([]);
+      reportQuery.mockResolvedValueOnce([
+        { account_id: "cash-1", month: "2024-05-01", balance: "50.004" },
+      ]);
+
+      const result = await service.getInvestmentBreakdown("user-1", {
+        granularity: "monthly",
+        startDate: "2024-05-01",
+        endDate: "2024-05-31",
+      });
+
+      expect(result.points[0]).toMatchObject({
+        total: 150.01,
+        values: { "sec-1": 100, cash: 50.01 },
       });
     });
 
@@ -5702,7 +6694,12 @@ describe("NetWorthService", () => {
           },
         ]);
         // inception: earliest transaction across the scope
-        reportQuery.mockResolvedValueOnce([{ earliest: "2025-01-01" }]);
+        reportQuery.mockResolvedValueOnce([
+          {
+            first_d: "2025-01-01",
+            created_at: "2024-01-01T00:00:00.000Z",
+          },
+        ]);
         // investment transactions
         reportQuery.mockResolvedValueOnce([
           {
@@ -5766,9 +6763,44 @@ describe("NetWorthService", () => {
             opening_balance: 250,
           },
         ]);
-        // No transactions anywhere, so the SQL COALESCEs to created_at.
-        reportQuery.mockResolvedValueOnce([{ earliest: "2025-02-01" }]);
+        // No transactions anywhere, so the account starts on its created day.
+        reportQuery.mockResolvedValueOnce([
+          { first_d: null, created_at: "2025-02-01T12:00:00.000Z" },
+        ]);
         // monthly cash balances (no brokerage ids, so no investment tx query)
+        reportQuery.mockResolvedValueOnce([
+          { account_id: "cash-1", month: "2025-02-01", balance: "250" },
+          { account_id: "cash-1", month: "2025-03-01", balance: "250" },
+        ]);
+
+        const result = await service.getInvestmentBreakdown("user-1", {
+          granularity: "monthly",
+          endDate: "2025-03-31",
+        });
+
+        expect(result.points.map((p) => p.date)).toEqual([
+          "2025-02-01",
+          "2025-03-01",
+        ]);
+      });
+
+      it("dates the creation fallback on the owner's calendar, not UTC (#2649)", async () => {
+        userTimezone = "America/Los_Angeles";
+        prefRepository.findOne.mockResolvedValue({ defaultCurrency: "USD" });
+
+        reportQuery.mockResolvedValueOnce([
+          {
+            id: "cash-1",
+            account_type: "INVESTMENT",
+            account_sub_type: "INVESTMENT_CASH",
+            currency_code: "USD",
+            opening_balance: 250,
+          },
+        ]);
+        // 19:00 on 2025-02-28 in Los Angeles; the UTC date is March.
+        reportQuery.mockResolvedValueOnce([
+          { first_d: null, created_at: "2025-03-01T03:00:00.000Z" },
+        ]);
         reportQuery.mockResolvedValueOnce([
           { account_id: "cash-1", month: "2025-02-01", balance: "250" },
           { account_id: "cash-1", month: "2025-03-01", balance: "250" },
@@ -5790,7 +6822,7 @@ describe("NetWorthService", () => {
       // made-up start: fall back to the window end, which yields the single
       // point "today" rather than an invented history.
       it.each([
-        ["a NULL aggregate", [{ earliest: null }]],
+        ["a row with no date at all", [{ first_d: null, created_at: null }]],
         ["no rows at all", []],
       ])(
         "falls back to the window end on %s",
@@ -5831,7 +6863,9 @@ describe("NetWorthService", () => {
           },
         ]);
         // Account created after the requested end date.
-        reportQuery.mockResolvedValueOnce([{ earliest: "2025-06-01" }]);
+        reportQuery.mockResolvedValueOnce([
+          { first_d: null, created_at: "2025-06-01T12:00:00.000Z" },
+        ]);
         reportQuery.mockResolvedValueOnce([]);
 
         const result = await service.getInvestmentBreakdown("user-1", {

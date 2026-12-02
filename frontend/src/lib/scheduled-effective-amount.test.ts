@@ -3,6 +3,7 @@ import {
   estimateAmountOn,
   estimateEntryOn,
   estimatedOccurrenceAmount,
+  estimatedOccurrenceOriginalAmount,
   nextOccurrenceEffectiveAmount,
   occurrenceFollowsEstimate,
   occurrenceAccountIds,
@@ -12,6 +13,7 @@ import {
   overrideEffectiveAmount,
   scheduleEffectiveAmount,
   sumEffectiveOccurrences,
+  withoutTransferLines,
 } from './scheduled-effective-amount';
 import { isComplete } from './currency-total';
 import type {
@@ -542,6 +544,28 @@ describe('estimated amounts (issue #2096)', () => {
     ).toBeNull();
   });
 
+  // Issue #2458: a foreign-currency bill's month carries the biller's figure.
+  it("reads a foreign-currency bill's biller-currency estimate", () => {
+    const foreign = estimated({
+      originalCurrencyCode: 'USD',
+      originalAmount: -100,
+      amountEstimate: {
+        ...estimated().amountEstimate!,
+        originalCurrencyCode: 'USD',
+        exchangeRate: 1.4,
+        months: { '2025-02': { amount: -154, basis: 'recent', originalAmount: -110 } },
+      },
+    });
+    expect(estimatedOccurrenceOriginalAmount(foreign, '2025-02-10')).toBe(-110);
+    expect(estimatedOccurrenceAmount(foreign, '2025-02-10')).toBe(-154);
+    // A month it does not hold is unknown, never the stored -100.
+    expect(estimatedOccurrenceOriginalAmount(foreign, '2025-09-10')).toBeNull();
+    expect(estimatedOccurrenceOriginalAmount(estimated(), '2025-02-10')).toBeUndefined();
+    expect(
+      estimatedOccurrenceOriginalAmount({ ...foreign, amountIsEstimated: false }, '2025-02-10'),
+    ).toBeUndefined();
+  });
+
   it('is undefined for a schedule that does not estimate', () => {
     expect(
       estimatedOccurrenceAmount(estimated({ amountIsEstimated: false }), '2025-02-10'),
@@ -620,5 +644,24 @@ describe('estimated amounts (issue #2096)', () => {
       const { floors: _floors, ...older } = st.amountEstimate!;
       expect(estimateAmountOn(older, '2025-02-26')).toBe(-2000);
     });
+  });
+});
+
+describe('withoutTransferLines', () => {
+  it('nets the lines from the amount and the direction, at the occurrence currency', () => {
+    expect(
+      withoutTransferLines({ amount: -0.00013345, currencyCode: 'BTC', directionAmount: -0.00013345 }, -0.00001),
+    ).toMatchObject({ amount: -0.00012345, directionAmount: -0.00012345 });
+  });
+
+  it('nets a known direction even when the amount is unknown', () => {
+    expect(
+      withoutTransferLines({ amount: null, currencyCode: 'CAD', directionAmount: -100 }, -70),
+    ).toEqual({ amount: null, currencyCode: 'CAD', directionAmount: -30 });
+  });
+
+  it('returns the occurrence unchanged without lines', () => {
+    const o = { amount: -100, currencyCode: 'CAD', directionAmount: -100 };
+    expect(withoutTransferLines(o, 0)).toBe(o);
   });
 });

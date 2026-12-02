@@ -58,6 +58,8 @@ In either set the highest and lowest points on the chart carry a green and a red
 
 The hero is on by default. With it off, the dashboard opens with just the greeting and today's date.
 
+When the data behind one of the default widgets (Favourite Accounts, Upcoming Bills, Top Movers, Portfolio Value, Expenses by Category, Income vs Expenses, Budget Status, Net Worth and Assets vs Liabilities), the hero or the Cash Flow Forecast could not be loaded, it says so (for example "Couldn't load your accounts") and tells you to reload the dashboard. It does not show its empty message, such as "No upcoming bills" or "No active budget", because that would claim there is nothing to show. The other widgets keep working. Some optional widgets do not yet have this message.
+
 ---
 
 ## Customizing Your Dashboard
@@ -160,6 +162,8 @@ The **Upcoming Bills & Deposits** widget shows your scheduled transactions that 
 - **Name** and payee, with a **Bill**, **Deposit**, **Transfer**, or **Reminder** badge
 - A **Manual** badge on schedules that are not posted automatically
 - **Amount** of the occurrence, flagged when posting it would take its account below zero
+
+The flag counts scheduled transfers into the account, and other schedules due before the listed bill, even when they are not on the list. On one day, money coming in (a deposit or a transfer in) counts before that day's bills.
 
 ![The Upcoming Bills & Deposits widget](images/dashboard-upcoming-bills.png)
 
@@ -265,7 +269,7 @@ To add a security here, open **Tools -> Securities** and star the securities you
 The **Expenses by Category** widget is a donut chart of your spending by category over a selectable timeframe (default: 1M), optionally filtered to specific accounts. The total spent sits inside the donut.
 
 - Hover over a segment to see the category name and amount
-- Click a segment to open its transactions for the same period
+- Click a segment to open its transactions for the same period and the accounts selected in the widget
 - Small categories are grouped into **Other**; click it to see what it contains
 - Refunds reduce the category they were filed under, so the figures agree with the Spending by Category report
 - In the gear settings, **Top level categories** counts subcategories against their parent, and the **View** choice names the categories in **Labels** beside the donut or in a **Legend** under it
@@ -314,7 +318,7 @@ The Assets vs Liabilities widget compares your **current total assets** against 
 
 ## Spending by Payee
 
-The Spending by Payee widget (opt-in) ranks your spending by payee over the chosen timeframe (default: 3M).
+The Spending by Payee widget (opt-in) ranks spending after refunds by payee over the chosen timeframe (default: 3M). Its total includes payees outside the visible chart.
 
 ![The Spending by Payee widget](images/dashboard-spending-by-payee.png)
 
@@ -330,7 +334,7 @@ The Monthly Spending Trend widget (opt-in) trends your expenses and income month
 
 ## Income by Source
 
-The Income by Source widget (opt-in) breaks down your income by category over the chosen timeframe (default: 1Y), as a pie or a bar chart.
+The Income by Source widget (opt-in) breaks down your income by category over the chosen timeframe (default: 1Y), after reversals. When a source has negative net income, the widget uses bars so its sign is visible.
 
 ![The Income by Source widget](images/dashboard-income-by-source.png)
 
@@ -378,7 +382,7 @@ The Top Recurring Expenses widget (opt-in) finds the expenses that repeat and ch
 
 ## Weekend vs Weekday Spending
 
-The Weekend vs Weekday Spending widget (opt-in) splits your spending between weekends and weekdays over 1M, 3M (the default), 6M, or 1Y. The **By day** view breaks it down by day of the week.
+The Weekend vs Weekday Spending widget (opt-in) splits your spending between weekends and weekdays over 1M, 3M (the default), 6M, or 1Y. The **By day** view breaks it down by day of the week. A refund reduces spending on the day it posts. When refunds exceed purchases, the overview shows signed amounts in a bar chart. Purchases and refunds remain visible when they cancel out.
 
 ![The Weekend vs Weekday Spending widget](images/dashboard-weekend-weekday.png)
 
@@ -394,18 +398,18 @@ The Cash Flow Sankey widget (opt-in) is a flow diagram of the chosen period (def
 
 ## Trivia
 
-The **Trivia** widget points out something about your Monize, one fact at a time. It covers six topics, each with its own colour and picture:
+The **Trivia** widget points out something about your Monize, one fact at a time. Each day it shows about eight facts, chosen afresh from everything Monize can say about you. The list changes from day to day: a fact that moves with the calendar or with your latest spending (yesterday's spending, an anniversary) shows when it has something new to say, and the others take turns, so a fact you have seen comes back after about a week. A sentence is also worded a little differently from one day to the next. If you have only a few facts to show, you see all of them. The facts cover six topics, each with its own colour and picture:
 
-- **Net worth**: your high point, your biggest single-month jump, your biggest dip and your largest asset.
-- **Investments**: your gain or loss, your annualized return, your largest holding and your best performer.
-- **Spending**: over the last twelve whole months, the category and the payee that took the most, and your biggest spending month.
-- **Income**: over the same months, how much of what came in you kept, how many months came out ahead, and your biggest source of income.
-- **Your records**: how many transactions your registers hold and how far back they go, how many payees and categories you keep, and how many scheduled transactions Monize tracks.
-- **Warranties**: how many of your warranties are still in cover, and which runs out next.
+- **Net worth**: your high point, your biggest single-month jump, your biggest dip, your largest asset, where you stood a year ago, and the milestones you pass.
+- **Investments**: your gain or loss, your annualized return, your largest holding, your best performer, and the top mover of the latest trading session.
+- **Spending**: yesterday and the last seven days, the month so far against last month, how your budget is pacing, your biggest recent purchase, a streak of days with no spending, and how long it has been since you paid a payee. Over a window that changes (the past 30 or 90 days, the year so far, the past twelve months or all your records) it names the category or payee that took the most, sometimes the second or third largest, and a year-ago month and your biggest spending month.
+- **Income**: over a window, how much of what came in you kept, how many months came out ahead, and your biggest source of income, sometimes the second or third.
+- **Your records**: how many transactions your registers hold and how far back they go, how many payees you keep, how many scheduled transactions Monize tracks, your upcoming bills for the week and the next one due, and the anniversaries of your first transaction and your accounts.
+- **Warranties**: how many of your warranties are still in cover, which runs out next, and a countdown when one is about to.
 
 A fact's figures are picked out in the sentence. The widget stays the same size whatever the sentence, so the widgets around it never move. It moves to the next fact every 12 seconds, pauses while you point at it, and the arrows below it step through by hand.
 
-The list is rebuilt each morning while the widget is on your dashboard, and a fact is only stated when every figure in it is fully known. If you have an [AI provider](ai.md) set up, it words the facts in your language, marked **Written by AI from your figures**; every figure still comes from your own data, and account, security, category, payee and warranty names are not sent to the provider. Without one, or if it doesn't answer, Monize words them itself from the same calculations. A provider reached through the MCP relay is not used for this. To switch the facts off, use **AI trivia** in [AI Settings](ai.md#ai-trivia).
+The list is rebuilt in the first hours of each day, in your time zone, while the widget is on your dashboard, and a fact is only stated when every figure in it is fully known. Upcoming bills are worked out by that daily rebuild, so a list built when you first open the dashboard has none until the next one. If you have an [AI provider](ai.md) set up, it words the facts in your language, marked **Written by AI from your figures**, and may join two facts of one topic in a sentence; every figure still comes from your own data. The provider is sent the amounts, dates and counts of the day's facts so it knows what each one says, and the wording of yesterday's sentences so it does not repeat them. It is never sent account, security, category, payee or warranty names, or the figures from yesterday's sentences. Without a provider, or if it doesn't answer, Monize words the facts itself from the same calculations. A provider reached through the MCP relay is not used for this. To switch the facts off, use **AI trivia** in [AI Settings](ai.md#ai-trivia).
 
 ## Refreshing Data
 

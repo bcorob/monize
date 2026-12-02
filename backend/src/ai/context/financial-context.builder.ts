@@ -1,6 +1,11 @@
 import { Injectable, Inject, forwardRef } from "@nestjs/common";
+import {
+  CategoryType,
+  categoryTypeOf,
+} from "../../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../../common/db/scoped-db";
+import { userTodayFromPreference } from "../../common/users-by-timezone.util";
 import { AccountsService } from "../../accounts/accounts.service";
 import { CategoriesService } from "../../categories/categories.service";
 import { UserPreference } from "../../users/entities/user-preference.entity";
@@ -12,8 +17,19 @@ import { preferredCurrency } from "../../common/default-currency.util";
 interface CategoryNode {
   id: string;
   name: string;
-  isIncome: boolean;
+  categoryType: CategoryType;
   children?: CategoryNode[];
+}
+
+const CATEGORY_TYPE_LABELS: Record<CategoryType, string> = {
+  income: "Income",
+  expense: "Expense",
+  transfer: "Transfer",
+};
+
+/** The type a category prints in the assistant's context. */
+function categoryTypeLabel(category: CategoryNode): string {
+  return CATEGORY_TYPE_LABELS[categoryTypeOf(category)];
 }
 
 @Injectable()
@@ -36,7 +52,7 @@ export class FinancialContextBuilder {
     ]);
 
     const currency = preferredCurrency(preferences);
-    const today = new Date().toISOString().substring(0, 10);
+    const today = userTodayFromPreference(userId, preferences);
 
     // LLM06-F1: Only include account names and types, not balances.
     // Balances are available through the list_accounts tool.
@@ -80,7 +96,7 @@ ${categoryList || "(No categories configured)"}
     return categories
       .map((cat) => {
         const prefix = "  ".repeat(indent) + "- ";
-        const type = cat.isIncome ? "[Income]" : "[Expense]";
+        const type = `[${categoryTypeLabel(cat)}]`;
         const safeName = sanitizePromptValue(cat.name);
         const children =
           cat.children && cat.children.length > 0

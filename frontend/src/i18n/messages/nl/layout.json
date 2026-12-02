@@ -127,8 +127,12 @@
       "deletedTransaction": "Transactie {payee} {amount} verwijderd",
       "convertedToTransfer": "Transactie {payee} {amount} omgezet naar een overboeking",
       "convertedToTransaction": "Overboeking {payee} {amount} omgezet naar een transactie",
+      "confirmedTransactionAmount": "Geschat bedrag van {payee} {amount} bevestigd",
       "bulkUpdatedTransactions": "{count, plural, one {# transactie} other {# transacties}} in bulk bijgewerkt",
       "createdTransfer": "Overboeking {amount} van {from} naar {to} aangemaakt",
+      "editedTransfer": "Overboeking bewerkt",
+      "changedTransferStatus": "Status van een overboeking gewijzigd",
+      "deletedTransfer": "Overboeking verwijderd",
       "createdInvestmentTransaction": "{action}-transactie aangemaakt",
       "updatedInvestmentTransaction": "{action}-transactie bijgewerkt",
       "deletedInvestmentTransaction": "{action}-transactie verwijderd",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "Regel “{name}” uitgevoerd op {count, plural, one {# transactie} other {# transacties}}"
     },
     "undonePrefix": "Ongedaan gemaakt: {description}",
-    "redonePrefix": "Opnieuw gedaan: {description}"
+    "redonePrefix": "Opnieuw gedaan: {description}",
+    "deletedTransactionsLink": "Verwijderde transacties"
   },
   "pageHeader": {
     "helpAriaLabel": "Help voor deze pagina",
-    "helpTooltip": "Help voor deze pagina"
+    "helpTooltip": "Help voor deze pagina",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "Monize wordt geladen",

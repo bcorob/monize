@@ -24,6 +24,7 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useChartDateFormat } from '@/hooks/useChartDateFormat';
 import { gainLossColor } from '@/lib/format';
 import { CHART_COLOURS } from '@/lib/chart-colours';
+import { ChartLegend } from '@/components/ui/ChartLegend';
 import { chartColors } from '@/lib/chart-colors';
 import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions';
 import { SortableHeader } from '@/components/ui/SortableHeader';
@@ -43,6 +44,7 @@ import { parseLocalDate } from '@/lib/utils';
 import type { InvestmentAccountPerformance } from '@/types/monthly-comparison';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 type ComparisonSortField = 'category' | 'current' | 'previous' | 'change' | 'changePercent';
 type TopMoversSortField = 'symbol' | 'name' | 'price' | 'change' | 'changePercent';
@@ -88,14 +90,20 @@ function canGoForward(month: string): boolean {
 function DeltaBadge({
   value,
   percent,
+  formatChange,
   invert = false,
   formatSignedPercent,
 }: {
-  value: number;
-  percent: number;
+  value: number | null;
+  percent: number | null;
+  formatChange: (value: number) => string;
   invert?: boolean;
   formatSignedPercent: (value: number, decimals?: number) => string;
 }) {
+  if (value === null) return <UnknownAmount reason="displayFx" />;
+  if (percent === null) {
+    return <span>{formatChange(value)} <UnknownAmount reason="noBaseline" /></span>;
+  }
   const positive = invert ? value <= 0 : value >= 0;
   const color = gainLossColor(positive ? 1 : -1);
   // The sign comes from the amount, never from the percentage: the server
@@ -144,9 +152,14 @@ export function MonthlyComparisonReport() {
           comparison = compareValues(a.previousTotal, b.previousTotal);
           break;
         case 'change':
+          if (a.change === null || b.change === null) return compareValues(a.change, b.change);
           comparison = compareValues(a.change, b.change);
           break;
         case 'changePercent':
+          // Keep an undefined comparison after the measured changes in either direction.
+          if (a.changePercent === null || b.changePercent === null) {
+            return compareValues(a.changePercent, b.changePercent);
+          }
           comparison = compareValues(a.changePercent, b.changePercent);
           break;
       }
@@ -211,14 +224,14 @@ export function MonthlyComparisonReport() {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+        <div className={`${CARD_CLASS} p-4`}>
           <div className="animate-pulse skeleton-shimmer flex items-center justify-center gap-4">
             <div className="h-8 w-8 bg-gray-200 dark:bg-gray-700 rounded" />
             <div className="h-8 w-40 bg-gray-200 dark:bg-gray-700 rounded" />
             <div className="h-8 w-8 bg-gray-200 dark:bg-gray-700 rounded" />
           </div>
         </div>
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-64 w-full" />
@@ -230,7 +243,7 @@ export function MonthlyComparisonReport() {
 
   if (!data) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-8 text-center">
+      <div className={`${CARD_CLASS} p-8 text-center`}>
         <p className="text-gray-500 dark:text-gray-400">{t('monthlyComparison.loadError')}</p>
       </div>
     );
@@ -267,7 +280,7 @@ export function MonthlyComparisonReport() {
   const currentMonthLabel = formatChartDate(parseMonth(data.currentMonth), 'MMMM yyyy');
   const previousMonthLabel = formatChartDate(parseMonth(data.previousMonth), 'MMMM yyyy');
 
-  const savingsNote = t(
+  const savingsNote = ie.currentSavings === null || ie.savingsChange === null || ie.savingsChangePercent === null ? null : t(
     ie.savingsChange >= 0 ? 'monthlyComparison.savingsNoteMore' : 'monthlyComparison.savingsNoteLess',
     {
       currentMonth: currentMonthLabel,
@@ -276,7 +289,7 @@ export function MonthlyComparisonReport() {
       amount: formatCurrency(ie.currentSavings, currency),
     },
   );
-  const incomeNote = t(
+  const incomeNote = ie.currentIncome === null || ie.incomeChange === null ? null : t(
     ie.incomeChange >= 0 ? 'monthlyComparison.incomeNoteMore' : 'monthlyComparison.incomeNoteLess',
     {
       currentMonth: currentMonthLabel,
@@ -286,13 +299,28 @@ export function MonthlyComparisonReport() {
     },
   );
 
+  const partialAmount = (amount: string) => t('monthlyComparison.pdfPartialSuffix', { amount });
+  const flowAmount = (total: number | null, known?: number) => {
+    if (total !== null) return formatCurrencyCompact(total, currency);
+    return known === undefined ? t('monthlyComparison.pdfNotAvailable') : partialAmount(formatCurrencyCompact(known, currency));
+  };
+  const spendingAmount = (value: number, partial: boolean) =>
+    partial ? partialAmount(formatCurrency(value, currency)) : formatCurrency(value, currency);
+  const missingCurrencies = [...new Set([
+    ...(ie.currentPartial?.missingCurrencies ?? []), ...(ie.previousPartial?.missingCurrencies ?? []),
+    ...(expenses.currentPartial?.missingCurrencies ?? []), ...(expenses.previousPartial?.missingCurrencies ?? []),
+  ])];
+  const coverageNote = missingCurrencies.length ? t('partialData.pdfNote', { currencies: missingCurrencies.join(', ') }) : null;
+  const positiveSavings = ie.currentSavings !== null && ie.currentSavings >= 0;
+  const changeText = (value: number) => (value >= 0 ? '+' : '') + formatCurrency(value, currency);
+
   const handleExportPdf = async () => {
     const { exportToPdf } = await import('@/lib/pdf-export');
     const { incomeExpenses, expenses: exp, topCategories: topCats, netWorth: netW, investments: inv, currency: cur } = data;
-    const savingsColor = incomeExpenses.currentSavings >= 0 ? '#2563eb' : '#ea580c';
+    const savingsColor = incomeExpenses.currentSavings === null ? undefined : positiveSavings ? '#2563eb' : '#ea580c';
 
     // Summary notes
-    const descriptionParts = [savingsNote, incomeNote];
+    const descriptionParts = [coverageNote, savingsNote, incomeNote].filter(Boolean);
 
     // Chart legend for expense categories
     const chartLegend = exp.comparison.slice(0, 10).map((item, i) => ({
@@ -305,10 +333,10 @@ export function MonthlyComparisonReport() {
       headers: [t('monthlyComparison.colCategory'), currentMonthLabel, previousMonthLabel, t('monthlyComparison.colChange'), t('monthlyComparison.colChangePercent')],
       rows: exp.comparison.map((item) => [
         item.categoryName,
-        formatCurrency(item.currentTotal, cur),
-        formatCurrency(item.previousTotal, cur),
-        `${item.change >= 0 ? '+' : ''}${formatCurrency(item.change, cur)}`,
-        formatSignedPercent(item.changePercent, 1),
+        spendingAmount(item.currentTotal, Boolean(exp.currentPartial)),
+        spendingAmount(item.previousTotal, Boolean(exp.previousPartial)),
+        item.change === null ? t('monthlyComparison.pdfNotAvailable') : changeText(item.change),
+        item.changePercent === null ? t('monthlyComparison.pdfNotAvailable') : formatSignedPercent(item.changePercent, 1),
       ]),
     } : undefined;
 
@@ -323,7 +351,7 @@ export function MonthlyComparisonReport() {
         rows: topCats.currentMonth.map((cat, i) => [
           i + 1,
           cat.categoryName,
-          formatCurrency(Math.abs(cat.total), cur),
+          spendingAmount(cat.total, Boolean(exp.currentPartial)),
         ]),
       });
     }
@@ -334,7 +362,7 @@ export function MonthlyComparisonReport() {
         rows: topCats.previousMonth.map((cat, i) => [
           i + 1,
           cat.categoryName,
-          formatCurrency(Math.abs(cat.total), cur),
+          spendingAmount(cat.total, Boolean(exp.previousPartial)),
         ]),
       });
     }
@@ -389,9 +417,9 @@ export function MonthlyComparisonReport() {
       subtitle: t('monthlyComparison.pdfSubtitle', { current: currentMonthLabel, previous: previousMonthLabel }),
       description: descriptionParts.length > 0 ? descriptionParts.join('\n') : undefined,
       summaryCards: [
-        { label: t('monthlyComparison.income'), value: formatCurrencyCompact(incomeExpenses.currentIncome, cur), color: '#16a34a' },
-        { label: t('monthlyComparison.expenses'), value: formatCurrencyCompact(incomeExpenses.currentExpenses, cur), color: '#dc2626' },
-        { label: t('monthlyComparison.savings'), value: formatCurrencyCompact(incomeExpenses.currentSavings, cur), color: savingsColor },
+        { label: t('monthlyComparison.income'), value: flowAmount(incomeExpenses.currentIncome, incomeExpenses.currentPartial?.knownIncome), color: '#16a34a' },
+        { label: t('monthlyComparison.expenses'), value: flowAmount(incomeExpenses.currentExpenses, incomeExpenses.currentPartial?.knownExpenses), color: '#dc2626' },
+        { label: t('monthlyComparison.savings'), value: flowAmount(incomeExpenses.currentSavings, incomeExpenses.currentPartial?.knownSavings), color: savingsColor },
       ],
       chartContainer: chartRef.current,
       chartColumns: 2,
@@ -430,7 +458,7 @@ export function MonthlyComparisonReport() {
   return (
     <div ref={chartRef} className="space-y-6">
       {/* Month Picker */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         {/* Wraps, so the actions row lands under the month stepper on a phone
             instead of being squeezed beside it. */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -466,82 +494,87 @@ export function MonthlyComparisonReport() {
       </div>
 
       {/* Income vs Expenses Summary */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('monthlyComparison.incomeVsExpenses')}</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Income */}
-          <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
+          <div className="ui-rep-tile bg-green-50 dark:bg-green-900/20 rounded-lg p-4">
             <div className="text-sm text-green-600 dark:text-green-400 mb-1">{t('monthlyComparison.income')}</div>
             <div className="text-2xl font-bold text-green-700 dark:text-green-300">
-              {formatCurrencyCompact(ie.currentIncome, currency)}
+              {flowAmount(ie.currentIncome, ie.currentPartial?.knownIncome)}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-gray-500 dark:text-gray-400">
-                {t('monthlyComparison.inMonth', { amount: formatCurrencyCompact(ie.previousIncome, currency), month: previousMonthLabel })}
+                {t('monthlyComparison.inMonth', { amount: flowAmount(ie.previousIncome, ie.previousPartial?.knownIncome), month: previousMonthLabel })}
               </span>
-              <DeltaBadge value={ie.incomeChange} percent={ie.incomeChangePercent} formatSignedPercent={formatSignedPercent} />
+              <DeltaBadge value={ie.incomeChange} percent={ie.incomeChangePercent} formatChange={changeText} formatSignedPercent={formatSignedPercent} />
             </div>
           </div>
           {/* Expenses */}
-          <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
+          <div className="ui-rep-tile bg-red-50 dark:bg-red-900/20 rounded-lg p-4">
             <div className="text-sm text-red-600 dark:text-red-400 mb-1">{t('monthlyComparison.expenses')}</div>
             <div className="text-2xl font-bold text-red-700 dark:text-red-300">
-              {formatCurrencyCompact(ie.currentExpenses, currency)}
+              {flowAmount(ie.currentExpenses, ie.currentPartial?.knownExpenses)}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-gray-500 dark:text-gray-400">
-                {t('monthlyComparison.inMonth', { amount: formatCurrencyCompact(ie.previousExpenses, currency), month: previousMonthLabel })}
+                {t('monthlyComparison.inMonth', { amount: flowAmount(ie.previousExpenses, ie.previousPartial?.knownExpenses), month: previousMonthLabel })}
               </span>
-              <DeltaBadge value={ie.expensesChange} percent={ie.expensesChangePercent} invert formatSignedPercent={formatSignedPercent} />
+              <DeltaBadge value={ie.expensesChange} percent={ie.expensesChangePercent} invert formatChange={changeText} formatSignedPercent={formatSignedPercent} />
             </div>
           </div>
           {/* Savings */}
-          <div className={`rounded-lg p-4 ${ie.currentSavings >= 0 ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-orange-50 dark:bg-orange-900/20'}`}>
-            <div className={`text-sm mb-1 ${ie.currentSavings >= 0 ? 'text-blue-600 dark:text-blue-400' : 'text-orange-600 dark:text-orange-400'}`}>
+          <div className={`rounded-lg p-4 ${ie.currentSavings === null ? 'bg-gray-50 dark:bg-gray-800' : positiveSavings ? 'bg-blue-50 dark:bg-blue-900/20' : 'bg-orange-50 dark:bg-orange-900/20'}`}>
+            <div className={`text-sm mb-1 ${ie.currentSavings === null ? 'text-gray-600 dark:text-gray-400' : positiveSavings ? 'text-blue-600 dark:text-blue-400' : 'text-orange-600 dark:text-orange-400'}`}>
               {t('monthlyComparison.savings')}
             </div>
-            <div className={`text-2xl font-bold ${ie.currentSavings >= 0 ? 'text-blue-700 dark:text-blue-300' : 'text-orange-700 dark:text-orange-300'}`}>
-              {formatCurrencyCompact(ie.currentSavings, currency)}
+            <div className={`text-2xl font-bold ${ie.currentSavings === null ? 'text-gray-700 dark:text-gray-300' : positiveSavings ? 'text-blue-700 dark:text-blue-300' : 'text-orange-700 dark:text-orange-300'}`}>
+              {flowAmount(ie.currentSavings, ie.currentPartial?.knownSavings)}
             </div>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-gray-500 dark:text-gray-400">
-                {t('monthlyComparison.inMonth', { amount: formatCurrencyCompact(ie.previousSavings, currency), month: previousMonthLabel })}
+                {t('monthlyComparison.inMonth', { amount: flowAmount(ie.previousSavings, ie.previousPartial?.knownSavings), month: previousMonthLabel })}
               </span>
-              <DeltaBadge value={ie.savingsChange} percent={ie.savingsChangePercent} formatSignedPercent={formatSignedPercent} />
+              <DeltaBadge value={ie.savingsChange} percent={ie.savingsChangePercent} formatChange={changeText} formatSignedPercent={formatSignedPercent} />
             </div>
           </div>
         </div>
       </div>
 
       {/* Summary Notes */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-3">{t('monthlyComparison.summary')}</h2>
         <div className="space-y-2 text-sm text-gray-700 dark:text-gray-300">
-          <p>{savingsNote}</p>
-          <p>{incomeNote}</p>
+          {coverageNote && <p role="note">{coverageNote}</p>}
+          {savingsNote && <p>{savingsNote}</p>}
+          {incomeNote && <p>{incomeNote}</p>}
         </div>
       </div>
 
       {/* Monthly Expenses Compared */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('monthlyComparison.monthlyExpenses')}</h2>
         {/* Pie Charts */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-          <ExpensePieChart
+          <MonthlyExpenseBreakdown
             title={currentMonthLabel}
             data={expenses.currentMonth}
+            netSpending={expenses.netSpending}
             currency={currency}
             formatCurrency={formatCurrencyCompact}
             noDataLabel={t('monthlyComparison.noExpenseData')}
-            totalLabel={t('monthlyComparison.netWorthTotal', { amount: formatCurrencyCompact(expenses.currentTotal, currency) })}
+            total={expenses.currentTotal}
+            partial={expenses.currentPartial}
           />
-          <ExpensePieChart
+          <MonthlyExpenseBreakdown
             title={previousMonthLabel}
             data={expenses.previousMonth}
+            netSpending={expenses.netSpending}
             currency={currency}
             formatCurrency={formatCurrencyCompact}
             noDataLabel={t('monthlyComparison.noExpenseData')}
-            totalLabel={t('monthlyComparison.netWorthTotal', { amount: formatCurrencyCompact(expenses.previousTotal, currency) })}
+            total={expenses.previousTotal}
+            partial={expenses.previousPartial}
           />
         </div>
         {/* Comparison Table */}
@@ -617,19 +650,19 @@ export function MonthlyComparisonReport() {
                     </td>
                     <td role="cell" className={`col-start-2 row-start-1 text-gray-900 dark:text-gray-100 ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{currentMonthLabel}</CellLabel>
-                      {formatCurrency(item.currentTotal, currency)}
+                      {spendingAmount(item.currentTotal, Boolean(expenses.currentPartial))}
                     </td>
                     <td role="cell" className={`col-start-3 row-start-1 text-gray-900 dark:text-gray-100 ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{previousMonthLabel}</CellLabel>
-                      {formatCurrency(item.previousTotal, currency)}
+                      {spendingAmount(item.previousTotal, Boolean(expenses.previousPartial))}
                     </td>
-                    <td role="cell" className={`col-start-2 row-start-2 font-medium ${gainLossColor(-item.change)} ${MONEY_CELL}`}>
+                    <td role="cell" className={`col-start-2 row-start-2 font-medium ${item.change === null ? '' : gainLossColor(-item.change)} ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{t('monthlyComparison.colChange')}</CellLabel>
-                      {item.change >= 0 ? '+' : ''}{formatCurrency(item.change, currency)}
+                      {item.change === null ? <UnknownAmount reason="displayFx" /> : changeText(item.change)}
                     </td>
-                    <td role="cell" className={`col-start-3 row-start-2 font-medium ${gainLossColor(-item.changePercent)} ${MONEY_CELL}`}>
+                    <td role="cell" className={`col-start-3 row-start-2 font-medium ${item.changePercent === null ? '' : gainLossColor(-item.changePercent)} ${MONEY_CELL}`}>
                       <CellLabel className={CAPTION_CLASS}>{t('monthlyComparison.colChangePercent')}</CellLabel>
-                      {formatSignedPercent(item.changePercent, 1)}
+                      {item.changePercent === null ? <UnknownAmount reason={item.change === null ? "displayFx" : "noBaseline"} /> : formatSignedPercent(item.changePercent, 1)}
                     </td>
                   </tr>
                 ))}
@@ -640,15 +673,15 @@ export function MonthlyComparisonReport() {
       </div>
 
       {/* Top 5 Expense Categories */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('monthlyComparison.topExpenseCategories')}</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <TopCategoriesTable
             title={currentMonthLabel}
             categories={topCategories.currentMonth}
             currency={currency}
-            formatCurrency={formatCurrency}
-            noDataLabel={t('monthlyComparison.noData')}
+            formatCurrency={(value) => spendingAmount(value, Boolean(expenses.currentPartial))}
+            noDataLabel={expenses.currentPartial ? t('monthlyComparison.pdfNotAvailable') : t('monthlyComparison.noData')}
             colCategory={t('monthlyComparison.colCategory')}
             colAmount={t('monthlyComparison.colAmount')}
             colHash={t('monthlyComparison.pdfColHash')}
@@ -657,8 +690,8 @@ export function MonthlyComparisonReport() {
             title={previousMonthLabel}
             categories={topCategories.previousMonth}
             currency={currency}
-            formatCurrency={formatCurrency}
-            noDataLabel={t('monthlyComparison.noData')}
+            formatCurrency={(value) => spendingAmount(value, Boolean(expenses.previousPartial))}
+            noDataLabel={expenses.previousPartial ? t('monthlyComparison.pdfNotAvailable') : t('monthlyComparison.noData')}
             colCategory={t('monthlyComparison.colCategory')}
             colAmount={t('monthlyComparison.colAmount')}
             colHash={t('monthlyComparison.pdfColHash')}
@@ -667,7 +700,7 @@ export function MonthlyComparisonReport() {
       </div>
 
       {/* Net Worth */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('monthlyComparison.netWorth')}</h2>
         {nw.monthlyHistory.length > 0 ? (
           <>
@@ -731,7 +764,7 @@ export function MonthlyComparisonReport() {
 
       {/* Investment Performance */}
       {(investments.accountPerformance.length > 0 || investments.topMovers.length > 0) && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+        <div className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('monthlyComparison.investmentPerformance')}</h2>
 
           {investments.accountPerformance.length > 0 && (
@@ -884,57 +917,71 @@ export function MonthlyComparisonReport() {
   );
 }
 
-function ExpensePieChart({
+function MonthlyExpenseBreakdown({
   title,
   data,
+  netSpending,
   currency,
   formatCurrency,
   noDataLabel,
-  totalLabel,
+  total,
+  partial,
 }: {
   title: string;
   data: CategorySpendingSnapshot[];
+  netSpending?: true;
   currency: string;
   formatCurrency: (amount: number, currency?: string) => string;
   noDataLabel: string;
-  totalLabel: string;
+  total: number | null;
+  partial?: { knownSpending: number };
 }) {
+  const t = useTranslations('reports');
   if (data.length === 0) {
     return (
       <div className="text-center">
         <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">{title}</h3>
-        <p className="text-gray-500 dark:text-gray-400 text-sm py-8">{noDataLabel}</p>
+        <p className="text-gray-500 dark:text-gray-400 text-sm py-8">{partial ? t('monthlyComparison.pdfNotAvailable') : noDataLabel}</p>
       </div>
     );
   }
 
+  const showPie = !partial && (!netSpending || data.every((item) => item.percentage !== undefined));
   return (
     <div>
       <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 text-center">{title}</h3>
-      <div className="h-56">
-        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-          <PieChart>
-            <Pie
-              data={data.map((d) => ({ name: d.categoryName, value: Math.abs(d.total) }))}
-              cx="50%"
-              cy="50%"
-              innerRadius={50}
-              outerRadius={80}
-              paddingAngle={2}
-              dataKey="value"
-            >
-              {data.map((d, i) => (
-                <Cell key={d.categoryId || i} fill={d.color || CHART_COLOURS[i % CHART_COLOURS.length]} />
-              ))}
-            </Pie>
-            <Tooltip
-              formatter={(value, name) => [formatCurrency(Number(value), currency), String(name)]}
-            />
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
+      {showPie ? (
+        <div className="h-56">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+            <PieChart>
+              <Pie
+                data={data}
+                nameKey="categoryName"
+                dataKey={netSpending ? 'percentage' : 'total'}
+                cx="50%"
+                cy="50%"
+                innerRadius={50}
+                outerRadius={80}
+                paddingAngle={2}
+              >
+                {data.map((d, i) => (
+                  <Cell key={d.categoryId || i} fill={d.color || CHART_COLOURS[i % CHART_COLOURS.length]} />
+                ))}
+              </Pie>
+              <Tooltip formatter={(_value, name, entry) => [formatCurrency(entry.payload.total, currency), String(name)]} />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <ChartLegend items={data.map((item, i) => ({
+          key: item.categoryId ?? item.categoryName,
+          name: item.categoryName,
+          color: item.color || CHART_COLOURS[i % CHART_COLOURS.length],
+          trailing: partial ? t('monthlyComparison.pdfPartialSuffix', { amount: formatCurrency(item.total, currency) }) : formatCurrency(item.total, currency),
+        }))} />
+      )}
       <div className="text-center text-sm text-gray-600 dark:text-gray-400">
-        {totalLabel}
+        {total !== null ? t('monthlyComparison.netWorthTotal', { amount: formatCurrency(total, currency) }) : partial ? t('monthlyComparison.pdfPartialSuffix', { amount: formatCurrency(partial.knownSpending, currency) }) : t('monthlyComparison.pdfNotAvailable')}
       </div>
     </div>
   );
@@ -984,7 +1031,7 @@ function TopCategoriesTable({
                   {cat.categoryName}
                 </td>
                 <td className="px-3 py-2 text-sm text-right text-gray-900 dark:text-gray-100">
-                  {formatCurrency(Math.abs(cat.total), currency)}
+                  {formatCurrency(cat.total, currency)}
                 </td>
               </tr>
             ))}

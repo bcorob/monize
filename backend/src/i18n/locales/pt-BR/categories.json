@@ -367,6 +367,16 @@
         "tips": "Gorjetas",
         "vacationPay": "Pagamento de Férias"
       }
+    },
+    "transfers": {
+      "name": "Transferências",
+      "sub": {
+        "betweenOwnAccounts": "Entre contas próprias",
+        "cashWithdrawals": "Saques em dinheiro",
+        "creditCardPayments": "Pagamentos de cartão de crédito",
+        "investmentContributions": "Aportes de investimento",
+        "savingsContributions": "Aportes de poupança"
+      }
     }
   }
 }

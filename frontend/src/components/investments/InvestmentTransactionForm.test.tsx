@@ -10,6 +10,7 @@ import {
 } from '@/hooks/useTransactionSubmitMode';
 import toast from 'react-hot-toast';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { getSelectByLabel, querySelectByLabel } from '@/test/icon-select';
 
 // A case about the reader's own number locale switches this on and sets the
 // preferences store; every other case keeps the deterministic en-US stand-in.
@@ -256,11 +257,11 @@ describe('InvestmentTransactionForm', () => {
   it('only shows brokerage accounts in account dropdown', async () => {
     render(<InvestmentTransactionForm accounts={accounts} />);
     await waitFor(() => {
-      const select = screen.getByLabelText('Brokerage Account');
+      const select = getSelectByLabel('Brokerage Account');
       const options = select.querySelectorAll('option');
       // "Select account..." + "RRSP Brokerage" only (no chequing, no cash)
       expect(options).toHaveLength(2);
-      expect(options[1].textContent).toBe('RRSP Brokerage (CAD)');
+      expect(options[1].label).toBe('RRSP Brokerage (CAD)');
     });
   });
 
@@ -414,7 +415,7 @@ describe('InvestmentTransactionForm', () => {
   it('uses defaultAccountId when provided', async () => {
     render(<InvestmentTransactionForm accounts={accounts} defaultAccountId="a1" />);
     await waitFor(() => {
-      const select = screen.getByLabelText('Brokerage Account');
+      const select = getSelectByLabel('Brokerage Account');
       expect((select as HTMLSelectElement).value).toBe('a1');
     });
   });
@@ -430,6 +431,138 @@ describe('InvestmentTransactionForm', () => {
     await waitFor(() => {
       expect(screen.getByText('Update Transaction')).toBeInTheDocument();
     });
+  });
+
+  it('loads a distribution with fees or taxes at its gross, so an unedited save changes nothing', async () => {
+    // A dividend of 10.00 with 2.50 withheld: the stored total is the 7.50
+    // that was deposited. The server takes the charges off the amount it is
+    // sent, so the form sends back the gross it derived the net from.
+    const transaction = {
+      id: 't1', accountId: 'a1', action: 'DIVIDEND' as const, transactionDate: '2024-06-15',
+      quantity: null, price: 10, commission: 2.5, totalAmount: 7.5, grossAmount: 10,
+      description: 'Q2 Dividend', securityId: 'sec-1',
+    } as any;
+
+    render(<InvestmentTransactionForm accounts={accounts} transaction={transaction} />);
+    await waitFor(() => {
+      expect(screen.getByText('Update Transaction')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Update Transaction'));
+    });
+    await waitFor(() => {
+      expect(investmentsApi.updateTransaction).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(investmentsApi.updateTransaction).mock.calls[0][1] as any;
+    expect(payload.price).toBe(10);
+    expect(payload.commission).toBe(2.5);
+    expect(payload.totalAmount).toBeUndefined();
+  });
+
+  it('shows a stored distribution\'s deposit as its total: the amount less the charges it carries', async () => {
+    const transaction = {
+      id: 't1', accountId: 'a1', action: 'DIVIDEND' as const, transactionDate: '2024-06-15',
+      quantity: null, price: 10, commission: 2.5, totalAmount: 7.5, grossAmount: 10,
+      description: 'Q2 Dividend', securityId: 'sec-1',
+    } as any;
+    render(<InvestmentTransactionForm accounts={accounts} transaction={transaction} />);
+    await waitFor(() => {
+      expect(screen.getByText('Update Transaction')).toBeInTheDocument();
+    });
+    // The amount field holds the gross of 10.00; the total is the 7.50 that arrives.
+    expect(screen.getByLabelText(/Amount/)).toHaveValue('10.00');
+    expect(screen.getAllByText(/7\.50/).length).toBeGreaterThan(0);
+  });
+
+  it('sends no commission for a new distribution, whatever was typed for another action', async () => {
+    render(<InvestmentTransactionForm accounts={accounts} />);
+    await waitFor(() => {
+      expect(screen.getByText('Funds From')).toBeInTheDocument();
+    });
+    // A commission typed while the form was a BUY...
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Commission/), { target: { value: '9.99' } });
+    });
+    // ...and then the form becomes a dividend, which shows no commission field.
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'DIVIDEND' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Brokerage Account'), { target: { value: 'a1' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Security'), { target: { value: 'sec-1' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Amount/), { target: { value: '100' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Create Transaction'));
+    });
+    await waitFor(() => {
+      expect(investmentsApi.createTransaction).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(investmentsApi.createTransaction).mock.calls[0][0] as any;
+    expect(payload.action).toBe('DIVIDEND');
+    expect(payload.price).toBe(100);
+    // The server takes a distribution's commission off its deposit.
+    expect(payload.commission).toBe(0);
+    expect(payload.charges).toBeUndefined();
+  });
+
+  it('gives up the fees and the income category a row held when it is edited into an action that takes none', async () => {
+    const transaction = {
+      id: 't1', accountId: 'a1', action: 'REINVEST' as const, transactionDate: '2024-06-15',
+      quantity: 10, price: 150, commission: 9.99, totalAmount: 0,
+      description: 'Reinvested', securityId: 'sec-1',
+      charges: [{ id: 'c1', kind: 'TAX', amount: 9.99, categoryId: null, category: null, memo: null, sortOrder: 0, needsReview: false }],
+      incomeCategoryId: 'cat-income',
+    } as any;
+    render(<InvestmentTransactionForm accounts={accounts} transaction={transaction} />);
+    await waitFor(() => {
+      expect(screen.getByText('Update Transaction')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'ADD_SHARES' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Update Transaction'));
+    });
+    await waitFor(() => {
+      expect(investmentsApi.updateTransaction).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(investmentsApi.updateTransaction).mock.calls[0][1] as any;
+    expect(payload.action).toBe('ADD_SHARES');
+    // Stated as removed, so the server does not refuse the change.
+    expect(payload.charges).toEqual([]);
+    expect(payload.incomeCategoryId).toBeNull();
+  });
+
+  it('states nothing as removed for a row that holds neither, so a server of the previous release takes the edit', async () => {
+    // As that server returns a row: no `charges`, no `incomeCategoryId`. It
+    // refuses a field it does not know, so neither may be sent.
+    const transaction = {
+      id: 't1', accountId: 'a1', action: 'BUY' as const, transactionDate: '2024-06-15',
+      quantity: 10, price: 150, commission: 9.99, totalAmount: 1509.99,
+      description: 'Buy', securityId: 'sec-1',
+    } as any;
+    render(<InvestmentTransactionForm accounts={accounts} transaction={transaction} />);
+    await waitFor(() => {
+      expect(screen.getByText('Update Transaction')).toBeInTheDocument();
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'ADD_SHARES' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Update Transaction'));
+    });
+    await waitFor(() => {
+      expect(investmentsApi.updateTransaction).toHaveBeenCalled();
+    });
+    const payload = vi.mocked(investmentsApi.updateTransaction).mock.calls[0][1] as any;
+    expect(payload.action).toBe('ADD_SHARES');
+    expect('charges' in payload).toBe(false);
+    expect('incomeCategoryId' in payload).toBe(false);
   });
 
   it('shows funding account select for BUY action', async () => {
@@ -452,9 +585,9 @@ describe('InvestmentTransactionForm', () => {
 
     render(<InvestmentTransactionForm accounts={[...accounts, investmentCash, wallet]} />);
     await waitFor(() => {
-      const fundingSelect = screen.getByLabelText('Funds From');
+      const fundingSelect = getSelectByLabel('Funds From');
       const options = fundingSelect.querySelectorAll('option');
-      const optionTexts = Array.from(options).map(o => o.textContent);
+      const optionTexts = Array.from(options).map(o => o.label);
       expect(optionTexts).not.toContain('Cash Account');
       expect(optionTexts).not.toContain('RRSP Brokerage');
       expect(optionTexts.some((text) => text?.includes('Bitcoin Wallet'))).toBe(false);
@@ -490,7 +623,7 @@ describe('InvestmentTransactionForm', () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('Deposit to')).toBeInTheDocument();
+      expect(getSelectByLabel('Deposit to')).toBeInTheDocument();
     });
     expect(screen.queryByText('Funds From')).not.toBeInTheDocument();
   });
@@ -534,7 +667,7 @@ describe('InvestmentTransactionForm', () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('Deposit to')).toBeInTheDocument();
+      expect(getSelectByLabel('Deposit to')).toBeInTheDocument();
     });
 
     await act(async () => {
@@ -543,7 +676,7 @@ describe('InvestmentTransactionForm', () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('Deposit to')).toBeInTheDocument();
+      expect(getSelectByLabel('Deposit to')).toBeInTheDocument();
     });
   });
 
@@ -576,12 +709,12 @@ describe('InvestmentTransactionForm', () => {
       });
     });
     await waitFor(() => {
-      expect(screen.getByLabelText('Deposit to')).toBeInTheDocument();
+      expect(getSelectByLabel('Deposit to')).toBeInTheDocument();
     });
 
-    const select = screen.getByLabelText('Deposit to');
+    const select = getSelectByLabel('Deposit to');
     const optionTexts = Array.from(select.querySelectorAll('option')).map(
-      (o) => o.textContent,
+      (o) => o.label,
     );
     expect(optionTexts).toContain('Main Chequing (CAD)');
     expect(optionTexts).toContain('Cash Account (CAD)');
@@ -601,7 +734,7 @@ describe('InvestmentTransactionForm', () => {
     });
 
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+      fireEvent.change(getSelectByLabel('Brokerage Account'), {
         target: { value: 'a1' },
       });
     });
@@ -615,7 +748,7 @@ describe('InvestmentTransactionForm', () => {
     });
     await chooseSecurity('sec-1');
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Deposit to'), {
+      fireEvent.change(getSelectByLabel('Deposit to'), {
         target: { value: 'a2' },
       });
     });
@@ -652,7 +785,7 @@ describe('InvestmentTransactionForm', () => {
       await waitFor(() => {
         expect(screen.getByLabelText('Security')).toBeInTheDocument();
       });
-      expect(screen.getByLabelText('Deposit to')).toBeInTheDocument();
+      expect(getSelectByLabel('Deposit to')).toBeInTheDocument();
       expect(screen.getByLabelText(/Amount/)).toBeInTheDocument();
       expect(screen.getByText(/lowers the cost basis of your holding/)).toBeInTheDocument();
       // Not a trade: no shares, no per-share price, no commission.
@@ -685,7 +818,7 @@ describe('InvestmentTransactionForm', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -699,7 +832,7 @@ describe('InvestmentTransactionForm', () => {
       });
       await chooseSecurity('sec-1');
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Deposit to'), {
+        fireEvent.change(getSelectByLabel('Deposit to'), {
           target: { value: 'a2' },
         });
       });
@@ -739,7 +872,7 @@ describe('InvestmentTransactionForm', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -816,7 +949,7 @@ describe('InvestmentTransactionForm', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -955,9 +1088,9 @@ describe('InvestmentTransactionForm', () => {
     it('reveals destination account, security, quantity and cost-per-share fields', async () => {
       await selectTransfer();
       await waitFor(() => {
-        expect(screen.getByLabelText('To Account')).toBeInTheDocument();
+        expect(getSelectByLabel('To Account')).toBeInTheDocument();
       });
-      expect(screen.getByLabelText('From Account')).toBeInTheDocument();
+      expect(getSelectByLabel('From Account')).toBeInTheDocument();
       expect(screen.getByText('Security')).toBeInTheDocument();
       expect(screen.getByLabelText('Quantity (Shares)')).toBeInTheDocument();
       expect(screen.getByLabelText(/Cost per Share/)).toBeInTheDocument();
@@ -966,12 +1099,12 @@ describe('InvestmentTransactionForm', () => {
     it('excludes the source account from the destination dropdown', async () => {
       await selectTransfer();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
       await waitFor(() => {
-        const dest = screen.getByLabelText('To Account');
+        const dest = getSelectByLabel('To Account');
         const values = Array.from(dest.querySelectorAll('option')).map((o) =>
           o.getAttribute('value'),
         );
@@ -983,7 +1116,7 @@ describe('InvestmentTransactionForm', () => {
     it('lists only securities held in the source account', async () => {
       await selectTransfer();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
@@ -995,7 +1128,7 @@ describe('InvestmentTransactionForm', () => {
         fireEvent.click(screen.getByLabelText('Security'));
       });
       await waitFor(() => {
-        expect(screen.getByText('AAPL - Apple Inc. (USD)')).toBeInTheDocument();
+        expect(screen.getByText('AAPL - Apple Inc.')).toBeInTheDocument();
       });
       expect(screen.queryByText(/^GONE - /)).not.toBeInTheDocument();
       expect(screen.queryByText(/^DUST - /)).not.toBeInTheDocument();
@@ -1009,7 +1142,7 @@ describe('InvestmentTransactionForm', () => {
     it('prefills cost per share from the source holding average cost', async () => {
       await selectTransfer();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
@@ -1028,12 +1161,12 @@ describe('InvestmentTransactionForm', () => {
     it('submits a transfer with the correct payload', async () => {
       await selectTransfer();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('To Account'), {
+        fireEvent.change(getSelectByLabel('To Account'), {
           target: { value: 'b1' },
         });
       });
@@ -1067,7 +1200,7 @@ describe('InvestmentTransactionForm', () => {
     it('blocks a transfer to the same source and destination account', async () => {
       await selectTransfer();
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
@@ -1112,12 +1245,12 @@ describe('InvestmentTransactionForm', () => {
         });
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('From Account'), {
+        fireEvent.change(getSelectByLabel('From Account'), {
           target: { value: 'a1' },
         });
       });
       await waitFor(() => {
-        const dest = screen.getByLabelText('To Account');
+        const dest = getSelectByLabel('To Account');
         const values = Array.from(dest.querySelectorAll('option')).map((o) =>
           o.getAttribute('value'),
         );
@@ -1201,8 +1334,8 @@ describe('InvestmentTransactionForm', () => {
         expect(investmentsApi.getTransaction).toHaveBeenCalledWith('leg-in');
       });
       await waitFor(() => {
-        expect(screen.getByLabelText('From Account')).toHaveValue('a1');
-        expect(screen.getByLabelText('To Account')).toHaveValue('b1');
+        expect(getSelectByLabel('From Account')).toHaveValue('a1');
+        expect(getSelectByLabel('To Account')).toHaveValue('b1');
       });
     });
 
@@ -1244,8 +1377,8 @@ describe('InvestmentTransactionForm', () => {
         expect(investmentsApi.getTransaction).toHaveBeenCalledWith('leg-out');
       });
       await waitFor(() => {
-        expect(screen.getByLabelText('From Account')).toHaveValue('a1');
-        expect(screen.getByLabelText('To Account')).toHaveValue('b1');
+        expect(getSelectByLabel('From Account')).toHaveValue('a1');
+        expect(getSelectByLabel('To Account')).toHaveValue('b1');
       });
     });
 
@@ -1257,7 +1390,7 @@ describe('InvestmentTransactionForm', () => {
         />,
       );
       await waitFor(() => {
-        expect(screen.getByLabelText('To Account')).toHaveValue('b1');
+        expect(getSelectByLabel('To Account')).toHaveValue('b1');
       });
       await act(async () => {
         fireEvent.change(screen.getByLabelText('Quantity (Shares)'), {
@@ -1308,7 +1441,7 @@ describe('InvestmentTransactionForm', () => {
         />,
       );
       await waitFor(() => {
-        expect(screen.getByLabelText('To Account')).toHaveValue('b1');
+        expect(getSelectByLabel('To Account')).toHaveValue('b1');
       });
       await waitFor(() => {
         expect(investmentsApi.getHoldings).toHaveBeenCalledWith('a1');
@@ -1334,12 +1467,12 @@ describe('InvestmentTransactionForm', () => {
     });
     // Pick a funding account on BUY first
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+      fireEvent.change(getSelectByLabel('Brokerage Account'), {
         target: { value: 'a1' },
       });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Funds From'), {
+      fireEvent.change(getSelectByLabel('Funds From'), {
         target: { value: 'a2' },
       });
     });
@@ -1352,8 +1485,8 @@ describe('InvestmentTransactionForm', () => {
     });
 
     await waitFor(() => {
-      expect(screen.queryByLabelText('Funds From')).not.toBeInTheDocument();
-      expect(screen.queryByLabelText('Deposit to')).not.toBeInTheDocument();
+      expect(querySelectByLabel('Funds From')).not.toBeInTheDocument();
+      expect(querySelectByLabel('Deposit to')).not.toBeInTheDocument();
     });
 
     // Now switch back to BUY: funding should be empty (default), not stale 'a2'
@@ -1363,7 +1496,7 @@ describe('InvestmentTransactionForm', () => {
       });
     });
     await waitFor(() => {
-      const sel = screen.getByLabelText('Funds From') as HTMLSelectElement;
+      const sel = getSelectByLabel('Funds From') as HTMLSelectElement;
       expect(sel.value).toBe('');
     });
   });
@@ -1376,9 +1509,9 @@ describe('InvestmentTransactionForm', () => {
 
     render(<InvestmentTransactionForm accounts={accounts} allAccounts={[...accounts, extraAccount]} />);
     await waitFor(() => {
-      const fundingSelect = screen.getByLabelText('Funds From');
+      const fundingSelect = getSelectByLabel('Funds From');
       const options = fundingSelect.querySelectorAll('option');
-      const optionTexts = Array.from(options).map(o => o.textContent);
+      const optionTexts = Array.from(options).map(o => o.label);
       expect(optionTexts).toContain('Savings');
     });
   });
@@ -1946,7 +2079,7 @@ describe('InvestmentTransactionForm', () => {
       });
 
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2062,7 +2195,7 @@ describe('InvestmentTransactionForm', () => {
       });
 
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2099,7 +2232,7 @@ describe('InvestmentTransactionForm', () => {
       });
 
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2291,7 +2424,7 @@ describe('InvestmentTransactionForm', () => {
     await act(async () => {
       fireEvent.click(screen.getByLabelText('Security'));
     });
-    expect(screen.getByText('AAPL - Apple Inc. (USD)')).toBeInTheDocument();
+    expect(screen.getByText('AAPL - Apple Inc.')).toBeInTheDocument();
     expect(screen.getAllByText('OLD - Old Corp (CAD)').length).toBeGreaterThan(0);
   });
 
@@ -2309,7 +2442,7 @@ describe('InvestmentTransactionForm', () => {
         'RECONCILED',
         'VOID',
       ]);
-      expect(options.map((o) => o.textContent)).toEqual([
+      expect(options.map((o) => o.label)).toEqual([
         'Unreconciled',
         'Cleared',
         'Reconciled',
@@ -2372,7 +2505,7 @@ describe('InvestmentTransactionForm', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2403,7 +2536,7 @@ describe('InvestmentTransactionForm', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2465,11 +2598,11 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'TRANSFER' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'a1' } });
+      fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'a1' } });
     });
     await waitFor(() => expect(investmentsApi.getHoldings).toHaveBeenCalledWith('a1'));
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'b1' } });
+      fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'b1' } });
     });
     await chooseSecurity('sec-1');
     await act(async () => {
@@ -2487,11 +2620,11 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'TRANSFER' } });
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('From Account'), { target: { value: 'a1' } });
+      fireEvent.change(getSelectByLabel('From Account'), { target: { value: 'a1' } });
     });
     await waitFor(() => expect(investmentsApi.getHoldings).toHaveBeenCalledWith('a1'));
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('To Account'), { target: { value: 'b1' } });
+      fireEvent.change(getSelectByLabel('To Account'), { target: { value: 'b1' } });
     });
     await chooseSecurity('sec-1');
     await act(async () => {
@@ -2509,7 +2642,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
     render(<InvestmentTransactionForm accounts={accounts} />);
     await waitFor(() => expect(screen.getByText('Brokerage Account')).toBeInTheDocument());
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Brokerage Account'), { target: { value: 'a1' } });
+      fireEvent.change(getSelectByLabel('Brokerage Account'), { target: { value: 'a1' } });
     });
     await act(async () => {
       fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'SPLIT' } });
@@ -2556,7 +2689,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       render(<InvestmentTransactionForm accounts={accounts} transaction={outLeg} />);
     });
     await waitFor(() => expect(screen.getByText('Update Transaction')).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByLabelText('To Account')).toHaveValue('b1'));
+    await waitFor(() => expect(getSelectByLabel('To Account')).toHaveValue('b1'));
     // Re-assert the source/security/quantity explicitly so the submit payload
     // is deterministic regardless of async resync timing.
     await chooseSecurity('sec-1');
@@ -2587,7 +2720,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
     render(<InvestmentTransactionForm accounts={[cadBrokerage]} />);
     await waitFor(() => expect(screen.getByText('Brokerage Account')).toBeInTheDocument());
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Brokerage Account'), { target: { value: 'a-cad' } });
+      fireEvent.change(getSelectByLabel('Brokerage Account'), { target: { value: 'a-cad' } });
     });
     await chooseSecurity('sec-usd');
     // The conversion section appears once the USD security is selected.
@@ -2633,7 +2766,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       // commit an unpriced trade and the submit never fires.
       getMarketRateMock.mockReturnValue(1.35);
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), {
+        fireEvent.change(getSelectByLabel('Brokerage Account'), {
           target: { value: 'a1' },
         });
       });
@@ -2724,7 +2857,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       // Restarted, but still filed against the account and date just used --
       // what a freshly opened window would show.
       await waitFor(() => {
-        expect(screen.getByLabelText('Brokerage Account')).toHaveValue('a1');
+        expect(getSelectByLabel('Brokerage Account')).toHaveValue('a1');
       });
       expect(canonicalDateValue()).toBe('2026-09-09');
       expect(screen.getByLabelText('Security')).toHaveValue('');
@@ -2751,7 +2884,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       await waitFor(() => {
         expect(screen.getByLabelText('Transaction Type')).toHaveValue('SELL');
       });
-      expect(screen.getByLabelText('Funds To')).toBeInTheDocument();
+      expect(getSelectByLabel('Funds To')).toBeInTheDocument();
       expect(screen.getByLabelText('Security')).toHaveValue('');
     });
 
@@ -2880,6 +3013,111 @@ describe('InvestmentTransactionForm - extra coverage', () => {
       const totalInput = screen.getByLabelText(/Total Amount/) as HTMLInputElement;
       expect(Number(totalInput.value)).toBeCloseTo(46.6557, 4);
     });
+
+    describe('a typed price and a typed total leave the commission (#2267)', () => {
+      const enter = async (label: RegExp | string, value: string) => {
+        await act(async () => {
+          fireEvent.change(screen.getByLabelText(label), { target: { value } });
+        });
+      };
+      // The total field reports every keystroke, so the total is typed the way
+      // a person types it: through smaller totals on its way to the real one.
+      const typeTotal = async (value: string) => {
+        for (let i = 1; i <= value.length; i++) {
+          await enter(/Total Amount/, value.slice(0, i));
+        }
+      };
+      const openTrade = async (action: 'BUY' | 'SELL') => {
+        render(<InvestmentTransactionForm accounts={accounts} />);
+        await waitFor(() => {
+          expect(screen.getByLabelText('Transaction Type')).toBeInTheDocument();
+        });
+        await enter('Transaction Type', action);
+        await enter('Quantity (Shares)', '10');
+      };
+      const field = (label: RegExp | string) =>
+        Number((screen.getByLabelText(label) as HTMLInputElement).value);
+      const submit = async () => {
+        await act(async () => {
+          fireEvent.click(screen.getByText('Create Transaction'));
+        });
+        await waitFor(() => {
+          expect(investmentsApi.createTransaction).toHaveBeenCalled();
+        });
+        return vi.mocked(investmentsApi.createTransaction).mock.calls[0][0] as {
+          price?: number;
+          commission?: number;
+          totalAmount?: number;
+        };
+      };
+
+      /**
+       * Invariant: the executed total is the fact (INV-TRADE-001); with the
+       * price typed as well, what is left over is the commission.
+       * Canonical adversarial input: 10 shares at 100 for a total of 1,005.
+       * Minimal mutation: derive the price from the total regardless of a
+       * typed price.
+       * Test that fails under it: this one -- the price becomes 100.50 and the
+       * commission stays 0.
+       */
+      it('puts what a buy cost beyond quantity x price into the commission', async () => {
+        await openTrade('BUY');
+        await enter(/Price per Share/, '100');
+        await typeTotal('1005');
+
+        expect(field(/Price per Share/)).toBe(100);
+        expect(field('Commission / Fees')).toBe(5);
+        const payload = await submit();
+        expect(payload.price).toBe(100);
+        expect(payload.commission).toBe(5);
+        expect(payload.totalAmount).toBeCloseTo(1005, 4);
+      });
+
+      it('puts what a sale fetched short of quantity x price into the commission', async () => {
+        await openTrade('SELL');
+        await enter(/Price per Share/, '100');
+        await typeTotal('995');
+
+        expect(field(/Price per Share/)).toBe(100);
+        expect(field('Commission / Fees')).toBe(5);
+        const payload = await submit();
+        expect(payload.commission).toBe(5);
+        expect(payload.totalAmount).toBeCloseTo(995, 4);
+      });
+
+      it('derives the price when the total leaves no commission, taking back one it wrote', async () => {
+        await openTrade('BUY');
+        await enter(/Price per Share/, '100');
+        await typeTotal('1005');
+        expect(field('Commission / Fees')).toBe(5);
+
+        await enter(/Total Amount/, '950');
+
+        expect(field(/Price per Share/)).toBe(95);
+        expect(screen.getByLabelText('Commission / Fees')).toHaveValue('');
+        const payload = await submit();
+        expect(payload.price).toBe(95);
+        expect(payload.commission ?? 0).toBe(0);
+      });
+
+      it('keeps a commission the person typed when the total sets the price', async () => {
+        await openTrade('BUY');
+        await enter(/Price per Share/, '100');
+        await enter('Commission / Fees', '7');
+        await enter(/Total Amount/, '957');
+
+        expect(field(/Price per Share/)).toBe(95);
+        expect(field('Commission / Fees')).toBe(7);
+      });
+
+      it('still derives the price from quantity and total when no price was typed', async () => {
+        await openTrade('BUY');
+        await typeTotal('1005');
+
+        expect(field(/Price per Share/)).toBe(100.5);
+        expect(screen.getByLabelText('Commission / Fees')).toHaveValue('');
+      });
+    });
   });
 
   describe('Interest on any security (issue #2257)', () => {
@@ -2895,7 +3133,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), { target: { value: 'a1' } });
+        fireEvent.change(getSelectByLabel('Brokerage Account'), { target: { value: 'a1' } });
       });
       await act(async () => {
         fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'INTEREST' } });
@@ -2969,7 +3207,7 @@ describe('InvestmentTransactionForm - extra coverage', () => {
         expect(screen.getByText('Brokerage Account')).toBeInTheDocument();
       });
       await act(async () => {
-        fireEvent.change(screen.getByLabelText('Brokerage Account'), { target: { value: 'a1' } });
+        fireEvent.change(getSelectByLabel('Brokerage Account'), { target: { value: 'a1' } });
       });
       await act(async () => {
         fireEvent.change(screen.getByLabelText('Transaction Type'), { target: { value: 'DIVIDEND' } });

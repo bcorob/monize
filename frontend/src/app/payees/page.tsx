@@ -37,6 +37,7 @@ import { getErrorMessage } from '@/lib/errors';
 import { PAGE_SIZE } from '@/lib/constants';
 import { useHighlightParam } from '@/hooks/useHighlightTarget';
 import { useMobileAddAction } from '@/store/mobileAddActionStore';
+import { searchIncludes } from '@/lib/helpers/search-match';
 
 const logger = createLogger('Payees');
 
@@ -76,7 +77,7 @@ function PayeesContent() {
     const run = async () => {
       try {
         const [payeesData, categoriesData] = await Promise.all([
-          payeesApi.getAll('all'),
+          payeesApi.getAll('all', { withUsage: true }),
           categoriesApi.getAll(),
         ]);
         setPayees(payeesData);
@@ -156,7 +157,8 @@ function PayeesContent() {
     try {
       const reactivated = await payeesApi.reactivatePayee(payeeId);
       toast.success(t('page.toasts.reactivated', { name: reactivated.name }));
-      setPayees(prev => prev.map(p => p.id === reactivated.id ? reactivated : p));
+      // The response carries no list-only counts; keep the ones the row had.
+      setPayees(prev => prev.map(p => p.id === reactivated.id ? { ...p, ...reactivated } : p));
     } catch (error) {
       toast.error(getErrorMessage(error, t('page.toasts.reactivateFailed')));
       logger.error(error);
@@ -226,7 +228,7 @@ function PayeesContent() {
   const filteredPayees = useMemo(() => {
     if (!searchQuery) return categoryFilteredPayees;
     return categoryFilteredPayees.filter((p) =>
-      p.name.toLowerCase().includes(searchQuery.toLowerCase())
+      searchIncludes(p.name, searchQuery)
     );
   }, [categoryFilteredPayees, searchQuery]);
 
@@ -240,7 +242,8 @@ function PayeesContent() {
         const catB = b.defaultCategory ? (categoryLabelMap.get(b.defaultCategory.id) ?? b.defaultCategory.name) : '';
         comparison = catA.localeCompare(catB, undefined, { sensitivity: 'base' });
       } else if (sortField === 'count') {
-        comparison = (a.transactionCount ?? 0) - (b.transactionCount ?? 0);
+        // The column shows usageCount, so it is what orders (and pages) the list.
+        comparison = (a.usageCount ?? a.transactionCount ?? 0) - (b.usageCount ?? b.transactionCount ?? 0);
       } else if (sortField === 'aliases') {
         comparison = (a.aliasCount ?? 0) - (b.aliasCount ?? 0);
       } else if (sortField === 'lastUsed') {
@@ -318,6 +321,7 @@ function PayeesContent() {
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
+          eyebrow={t('page.eyebrow')}
           subtitle={t('page.subtitle')}
           help='payees'
           actions={
@@ -366,6 +370,7 @@ function PayeesContent() {
         {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <SummaryCard
+            lead
             label={t('page.summary.totalPayees')}
             value={payees.length}
             icon={SummaryIcons.users}

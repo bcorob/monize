@@ -16,7 +16,8 @@
     "switchCategory": "Cambiar a otra categoría",
     "switchPlaceholder": "Filtrar categorías...",
     "switchNoMatches": "Ninguna categoría coincide",
-    "since": "Categoría desde {date}"
+    "since": "Categoría desde {date}",
+    "transferPill": "Transferencia"
   },
   "summary": {
     "spentThisYear": "Gastado este año",
@@ -29,7 +30,10 @@
     "sinceYear": "Desde {year}",
     "lastTransaction": "Última transacción",
     "convertedNote": "Convertido a {currency}",
-    "partialRatesNote": "Algunos meses no tienen tipo de cambio"
+    "partialRatesNote": "Algunos meses no tienen tipo de cambio",
+    "outgoingThisYear": "Salientes este año",
+    "incomingThisYear": "Entrantes este año",
+    "netThisYear": "Neto este año"
   },
   "topPayees": {
     "title": "Beneficiarios principales",
@@ -56,6 +60,8 @@
     "title": "Próximas programadas",
     "subtitle": "Facturas y depósitos en esta categoría",
     "empty": "No hay nada programado en esta categoría",
+    "loadFailed": "No se pudieron cargar las facturas programadas.",
+    "categoriesLoadFailed": "No se pudo cargar la lista de categorías, por lo que no se encuentran las facturas programadas de sus subcategorías.",
     "noPayee": "Sin beneficiario"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} el {date}",
     "defaultFor": "Categoría predeterminada para",
     "defaultForMore": "+{count} más",
-    "description": "Descripción"
+    "description": "Descripción",
+    "transfer": "Transferencia"
   },
   "tabs": {
     "ariaLabel": "Secciones de la categoría",
@@ -93,6 +100,7 @@
     "openInRegister": "Abrir en el registro"
   },
   "subcategoriesTab": {
+    "loadFailed": "No se pudo cargar la lista de categorías, por lo que no se pueden mostrar las subcategorías.",
     "empty": "Esta categoría no tiene subcategorías",
     "name": "Nombre",
     "total": "Total",

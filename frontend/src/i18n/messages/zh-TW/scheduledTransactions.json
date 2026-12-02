@@ -25,6 +25,10 @@
     "modifiedDateTitle": "已修改此次執行的日期",
     "splitBadge": "分割（{count}）",
     "autoPostBadge": "開",
+    "autoPostNextOnBadge": "下次自動",
+    "autoPostNextOffBadge": "下次手動",
+    "autoPostNextOnTitle": "{date} 的這次將自動入帳，儘管此帳單通常手動入帳。可在「編輯付款」中變更。",
+    "autoPostNextOffTitle": "{date} 的這次留待您親自入帳，儘管此帳單通常自動入帳。可在「編輯付款」中變更。",
     "inactiveSuffix": " — 非活躍",
     "actionTitles": {
       "post": "過帳交易",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "在 {account} 過帳 {action} {security}。如此次付款金額不同，請在下方調整數量 / 價格 / 總額。",
     "descriptionTransfer": "過帳轉帳「{name}」，從 {sourceAccount} 至 {targetAccount}。",
     "descriptionRegular": "將「{name}」過帳至 {account}。如需僅針對此次過帳修改，請在下方修改值。",
+    "paymentWebsite": "付款網站：<link>{site}</link>",
     "transactionDateLabel": "交易日期",
     "todayButton": "今天",
     "quantityLabel": "數量（股數）",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "總金額為必填"
     },
     "estimatedHint": "此金額是這次發生的估算值。保持不變，這次發生會隨著新付款繼續沿用估算。{detail}",
-    "keepEstimate": "保留此金額，即使新付款改變了估算"
+    "keepEstimate": "保留此金額，即使新付款改變了估算",
+    "autoPostLabel": "到期自動過帳",
+    "autoPostNeedsAmount": "輸入此次發生的金額即可自動入帳。在其沿用估算值期間，需由您親自入帳來確認。"
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "選擇目的科目...",
     "transferAmountLabel": "轉帳金額",
     "transferCategoryLabel": "類別（選填）",
-    "transferCategoryNote": "選填：為此轉帳設定類別（例如定期投資繳款），使其顯示在每月類別明細中。它不會計為收入或支出。",
+    "transferCategoryNote": "選填：為這筆轉帳分類（例如定期投資提撥）。選擇轉帳類別後，它會顯示在每月類別明細中該類別之下。它不計為收入或支出。",
     "actionLabel": "操作",
     "securityLabel": "證券",
     "securityPlaceholder": "選擇證券...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "到期自動過帳",
     "tagsLabel": "標籤",
     "tagsPlaceholder": "選擇標籤...",
+    "paymentWebsiteLabel": "付款網站",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "建立新標籤...",
     "newTagTitle": "新增標籤",
     "noPriceHistory": "此證券尚無價格歷史。請手動輸入價格。",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "名稱為必填",
-    "dueDateRequired": "到期日為必填"
+    "dueDateRequired": "到期日為必填",
+    "paymentWebsiteInvalid": "請輸入網址，例如 example.com"
   },
   "estimate": {
     "thePayee": "此收款對象",

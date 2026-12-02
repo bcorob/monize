@@ -16,7 +16,10 @@
     "summaryTotal": "Kategorien gesamt",
     "summaryIncome": "Einnahmenkategorien",
     "summaryExpense": "Ausgabenkategorien",
-    "summaryTopLevel": "Oberste Ebene"
+    "summaryTopLevel": "Oberste Ebene",
+    "eyebrow": "Kategorienübersicht",
+    "filterTransfers": "Überweisungen ({count})",
+    "summaryTransfer": "Überweisungskategorien"
   },
   "empty": {
     "heading": "Noch keine Kategorien",
@@ -69,7 +72,8 @@
     "iconNone": "Kein Symbol",
     "descriptionLabel": "Beschreibung (optional)",
     "submitCreate": "Kategorie erstellen",
-    "submitUpdate": "Kategorie aktualisieren"
+    "submitUpdate": "Kategorie aktualisieren",
+    "typeTransfer": "Überweisung"
   },
   "list": {
     "emptyHeading": "Keine Kategorien gefunden",
@@ -83,15 +87,17 @@
     "badgeExpense": "Ausgabe",
     "systemBadge": "(System)",
     "inheritedColorTitle": "Von übergeordneter Kategorie übernommen",
-    "viewTransactionsTitle": "Buchungen in dieser Kategorie anzeigen"
+    "viewTransactionsTitle": "Buchungen in dieser Kategorie anzeigen",
+    "badgeTransfer": "Überweisung"
   },
   "deleteDialog": {
     "title": "\"{name}\" löschen",
     "checkingUsage": "Verwendung wird geprüft...",
-    "usedBy": "Diese Kategorie wird von {count, plural, one {# Eintrag} other {# Einträgen}} verwendet (Buchungen und/oder terminierte Rechnungen & Einzahlungen).",
+    "usedBy": "Diese Kategorie wird von {count, plural, one {# Eintrag} other {# Einträgen}} verwendet: Buchungen, geplanten Zahlungen und Einnahmen, Budgets, Regeln, Berichten und mehr.",
     "reassignLabel": "Neu zuweisen an:",
     "leaveUncategorized": "Ohne Kategorie lassen",
     "safeToDelete": "Diese Kategorie wird nicht verwendet. Sie kann sicher gelöscht werden.",
+    "usageUnknown": "Es konnte nicht geprüft werden, wo diese Kategorie verwendet wird. Wird sie noch verwendet, wird das Löschen abgelehnt und nichts ändert sich.",
     "cannotUndo": "Diese Aktion kann nicht rückgängig gemacht werden."
   },
   "validation": {

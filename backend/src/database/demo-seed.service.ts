@@ -1,3 +1,5 @@
+import { writeInvestmentCharges } from "../securities/investment-charge-lines";
+import { InvestmentChargeKind } from "../securities/entities/investment-transaction-charge.entity";
 import { Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
@@ -88,6 +90,9 @@ export function counterpartLeg(
     exchangeRate: roundFxRate(Math.abs(received) / Math.abs(amount)),
   };
 }
+
+/** The brokerage fee each seeded BUY carries. */
+const DEMO_BUY_COMMISSION = 9.99;
 
 @Injectable()
 export class DemoSeedService {
@@ -220,8 +225,8 @@ export class DemoSeedService {
     for (const cat of incomeCategories) {
       const result = await withScopedDb(this.dataSource, (manager) =>
         manager.query(
-          `INSERT INTO categories (user_id, name, icon, color, is_income)
-         VALUES ($1, $2, $3, $4, true) RETURNING id`,
+          `INSERT INTO categories (user_id, name, icon, color, category_type)
+         VALUES ($1, $2, $3, $4, 'income') RETURNING id`,
           [userId, cat.name, cat.icon, cat.color],
         ),
       );
@@ -307,8 +312,8 @@ export class DemoSeedService {
     for (const cat of expenseCategories) {
       const parentResult = await withScopedDb(this.dataSource, (manager) =>
         manager.query(
-          `INSERT INTO categories (user_id, name, icon, color, is_income)
-         VALUES ($1, $2, $3, $4, false) RETURNING id`,
+          `INSERT INTO categories (user_id, name, icon, color, category_type)
+         VALUES ($1, $2, $3, $4, 'expense') RETURNING id`,
           [userId, cat.name, cat.icon, cat.color],
         ),
       );
@@ -318,8 +323,8 @@ export class DemoSeedService {
       for (const subName of cat.subs) {
         const subResult = await withScopedDb(this.dataSource, (manager) =>
           manager.query(
-            `INSERT INTO categories (user_id, parent_id, name, is_income)
-           VALUES ($1, $2, $3, false) RETURNING id`,
+            `INSERT INTO categories (user_id, parent_id, name, category_type)
+           VALUES ($1, $2, $3, 'expense') RETURNING id`,
             [userId, parentId, subName],
           ),
         );
@@ -744,6 +749,7 @@ export class DemoSeedService {
             : null;
           await withScopedDb(this.dataSource, (manager) =>
             manager.query(
+              // category-fit-ok: the demo's own Income and Expense categories
               `INSERT INTO transaction_splits (transaction_id, category_id, amount, memo)
              VALUES ($1, $2, $3, $4)`,
               [parentTx.id, splitCategoryId, split.amount, split.memo],
@@ -757,6 +763,7 @@ export class DemoSeedService {
         // Regular transaction
         await withScopedDb(this.dataSource, (manager) =>
           manager.query(
+            // category-fit-ok: the demo's own Income and Expense categories
             `INSERT INTO transactions (
             user_id, account_id, transaction_date, payee_id, payee_name,
             category_id, amount, currency_code, description, status
@@ -924,6 +931,7 @@ export class DemoSeedService {
         this.dataSource,
         async (manager) => {
           const [row] = await manager.query(
+            // category-fit-ok: the demo's own Income and Expense categories
             `INSERT INTO scheduled_transactions (
           user_id, account_id, name, payee_id, payee_name,
           category_id, amount, currency_code, frequency,
@@ -951,6 +959,7 @@ export class DemoSeedService {
           );
           for (const split of st.splits ?? []) {
             await manager.query(
+              // category-fit-ok: the demo's own Income and Expense categories
               `INSERT INTO scheduled_transaction_splits
                (scheduled_transaction_id, kind, category_id, amount, memo)
              VALUES ($1, 'category', $2, $3, $4)`,
@@ -1266,12 +1275,13 @@ export class DemoSeedService {
       for (const buyDate of buyDates) {
         const qty = quantityPerBuy;
         const total = qty * sec.averageCost;
-        await withScopedDb(this.dataSource, (manager) =>
-          manager.query(
+        await withScopedDb(this.dataSource, async (manager) => {
+          const [row]: { id: string }[] = await manager.query(
             `INSERT INTO investment_transactions (
             user_id, account_id, security_id, action, transaction_date,
             quantity, price, commission, total_amount, description
-          ) VALUES ($1, $2, $3, 'BUY', $4, $5, $6, $7, $8, $9)`,
+          ) VALUES ($1, $2, $3, 'BUY', $4, $5, $6, $7, $8, $9)
+          RETURNING id`,
             [
               userId,
               accountId,
@@ -1279,12 +1289,26 @@ export class DemoSeedService {
               buyDate.toISOString().split("T")[0],
               qty,
               sec.averageCost,
-              9.99,
-              total + 9.99,
+              DEMO_BUY_COMMISSION,
+              total + DEMO_BUY_COMMISSION,
               `Buy ${qty} ${sec.symbol}`,
             ],
-          ),
-        );
+          );
+          // The commission is the sum of the row's charge lines
+          // (INV-CHARGE-001): one brokerage fee, in the same transaction.
+          await writeInvestmentCharges(manager, userId, row.id, {
+            commission: DEMO_BUY_COMMISSION,
+            lines: [
+              {
+                kind: InvestmentChargeKind.FEE,
+                amount: DEMO_BUY_COMMISSION,
+                categoryId: null,
+                memo: null,
+                needsReview: false,
+              },
+            ],
+          });
+        });
       }
 
       // Quarterly dividend (for ETFs)

@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Tanggal diubah untuk kejadian ini",
     "splitBadge": "Bagi ({count})",
     "autoPostBadge": "Aktif",
+    "autoPostNextOnBadge": "Berikutnya aktif",
+    "autoPostNextOffBadge": "Berikutnya nonaktif",
+    "autoPostNextOnTitle": "Kemunculan pada {date} diposting otomatis, meskipun tagihan ini biasanya diposting manual. Ubah di Edit Kemunculan.",
+    "autoPostNextOffTitle": "Kemunculan pada {date} dibiarkan untuk Anda posting, meskipun tagihan ini biasanya diposting otomatis. Ubah di Edit Kemunculan.",
     "inactiveSuffix": " — Tidak Aktif",
     "actionTitles": {
       "post": "Posting transaksi",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "Posting {action} {security} di {account}. Sesuaikan kuantitas / harga / total di bawah jika kemunculan ini berbeda.",
     "descriptionTransfer": "Posting transfer \"{name}\" dari {sourceAccount} ke {targetAccount}.",
     "descriptionRegular": "Posting \"{name}\" ke {account}. Ubah nilai di bawah jika diperlukan untuk posting ini saja.",
+    "paymentWebsite": "Situs pembayaran: <link>{site}</link>",
     "transactionDateLabel": "Tanggal Transaksi",
     "todayButton": "Hari Ini",
     "quantityLabel": "Kuantitas (lembar)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "Total jumlah wajib diisi"
     },
     "estimatedHint": "Jumlah ini adalah perkiraan untuk kejadian ini. Biarkan apa adanya dan kejadian ini akan terus mengikuti perkiraan saat pembayaran baru masuk. {detail}",
-    "keepEstimate": "Pertahankan jumlah ini, meskipun pembayaran baru mengubah perkiraan"
+    "keepEstimate": "Pertahankan jumlah ini, meskipun pembayaran baru mengubah perkiraan",
+    "autoPostLabel": "Posting otomatis saat jatuh tempo",
+    "autoPostNeedsAmount": "Masukkan jumlah kemunculan ini untuk mempostingnya secara otomatis. Selama masih mengikuti perkiraan, Anda mengonfirmasinya dengan mempostingnya sendiri."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Pilih akun tujuan...",
     "transferAmountLabel": "Jumlah Transfer",
     "transferCategoryLabel": "Kategori (opsional)",
-    "transferCategoryNote": "Opsional: kategorikan transfer ini (mis. kontribusi investasi berulang) agar muncul di rincian kategori bulanan. Ini tidak dihitung sebagai pemasukan atau pengeluaran.",
+    "transferCategoryNote": "Opsional: kategorikan transfer ini (mis. kontribusi investasi berulang). Kategori transfer mencantumkannya di bawah kategori tersebut dalam rincian kategori bulanan. Transfer tidak dihitung sebagai pemasukan atau pengeluaran.",
     "actionLabel": "Tindakan",
     "securityLabel": "Sekuritas",
     "securityPlaceholder": "Pilih sekuritas...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Posting otomatis saat jatuh tempo",
     "tagsLabel": "Tag",
     "tagsPlaceholder": "Pilih tag...",
+    "paymentWebsiteLabel": "Situs Pembayaran",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Buat tag baru...",
     "newTagTitle": "Tag Baru",
     "noPriceHistory": "Belum ada riwayat harga untuk sekuritas ini. Masukkan harga secara manual.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "Nama wajib diisi",
-    "dueDateRequired": "Tanggal jatuh tempo wajib diisi"
+    "dueDateRequired": "Tanggal jatuh tempo wajib diisi",
+    "paymentWebsiteInvalid": "Masukkan alamat web, mis. example.com"
   },
   "estimate": {
     "thePayee": "penerima ini",

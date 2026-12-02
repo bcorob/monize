@@ -1,4 +1,9 @@
 import { statusFromQifFlags } from "./qif-status.util";
+import { markSuperseded } from "../common/db/delete-audit";
+import {
+  categoryIdForCategoryRow,
+  categoryRowFit,
+} from "../categories/category-row-gate";
 import { BadRequestException, Injectable, Logger } from "@nestjs/common";
 import { Account, AccountType } from "../accounts/entities/account.entity";
 import {
@@ -30,19 +35,17 @@ import { deletionBalanceEffect } from "../common/deletion-balance.util";
 import {
   applyFxConversion,
   resolveFxRateOrNull,
+  roundFxRate,
 } from "../common/fx-entry.util";
-import { roundMoney } from "../common/round.util";
 import { ExchangeRateService } from "../currencies/exchange-rate.service";
 import { tr } from "../i18n/translate";
 import { TransactionRulesApplierService } from "../transaction-rules/transaction-rules-applier.service";
 
 /**
- * The flag on a cross-currency transfer leg whose amount is not the bank's own:
- * importing the other account's file corrects it. The pending lookups below
- * search for this text.
+ * The predicate every pending lookup matches a provisional leg with: the
+ * column, never the description (design P1).
  */
-const PENDING_IMPORT_NOTE =
-  "⚠️ PENDING IMPORT: Amount may need adjustment when importing the other account.";
+const PROVISIONAL_LEG_SQL = "t.amount_is_provisional = true";
 
 @Injectable()
 export class ImportRegularProcessorService {
@@ -117,10 +120,25 @@ export class ImportRegularProcessorService {
     const { categoryId, isLoanPaymentTx, transferAccountId } =
       this.resolveTransactionTarget(ctx, qifTx, isSplit);
 
-    // If payee has a default category and no category was resolved from the import, use the payee's default
+    const isTransfer = !isSplit && (qifTx.isTransfer || isLoanPaymentTx);
+
+    // If payee has a default category and no category was resolved from the
+    // import, use the payee's default; never on a transfer, whose category is
+    // the transfer's own (docs/specs/transfer-categories.md section 4.5). The
+    // file's category, or the account's asset category, is a Transfer
+    // category only when the person mapped one: on a category row it is
+    // imported uncategorized and counted, as is a stored Transfer payee
+    // default (written by a pod of the previous release), uncounted
+    // (INV-CATEGORY-001).
     const effectiveCategoryId = isSplit
       ? null
-      : categoryId || resolvedPayee.defaultCategoryId || null;
+      : isTransfer
+        ? null
+        : await this.fittingCategory(
+            ctx,
+            categoryId,
+            resolvedPayee.defaultCategoryId,
+          );
 
     // Generate unique createdAt timestamp
     const counter = ctx.dateCounters.get(qifTx.date) || 0;
@@ -133,7 +151,6 @@ export class ImportRegularProcessorService {
     const status = statusFromQifFlags(qifTx);
 
     // Create transaction (use canonical payee name if alias-matched)
-    const isTransfer = !isSplit && (qifTx.isTransfer || isLoanPaymentTx);
     const transaction = ctx.manager.create(Transaction, {
       userId: ctx.userId,
       accountId: ctx.accountId,
@@ -153,6 +170,11 @@ export class ImportRegularProcessorService {
     });
 
     const savedTx = await ctx.manager.save(transaction);
+    if (ctx.supersedes) {
+      await markSuperseded(ctx.manager, ctx.userId, [
+        { oldId: ctx.supersedes, newId: savedTx.id },
+      ]);
+    }
 
     // Assign tags to the transaction
     await this.assignTransactionTags(ctx, savedTx.id, qifTx.tagNames);
@@ -294,9 +316,7 @@ export class ImportRegularProcessorService {
       })
       .andWhere("t.transaction_date = :date", { date: qifTx.date })
       .andWhere("t.is_transfer = true")
-      .andWhere("t.description LIKE :note", {
-        note: "%PENDING IMPORT%",
-      })
+      .andWhere(PROVISIONAL_LEG_SQL)
       .andWhere(expectedSign > 0 ? "t.amount > 0" : "t.amount < 0")
       .andWhere("linked.account_id = :linkedAccountId", {
         linkedAccountId: mappedTransferAccountId,
@@ -309,8 +329,18 @@ export class ImportRegularProcessorService {
     const newAmount = qifTx.amount;
     const balanceDiff = newAmount - oldAmount;
 
+    // This account's own file states the amount, so the leg is confirmed:
+    // the estimate, its flag and its note go in one update, and the balance
+    // moves by the difference (design section 7, P6).
+    const settlement = await this.confirmedSettlementRates(
+      ctx,
+      pendingTransfer,
+      newAmount,
+    );
     await ctx.manager.update(Transaction, pendingTransfer.id, {
       amount: newAmount,
+      amountIsProvisional: false,
+      ...(settlement ? { exchangeRate: settlement.confirmedLegRate } : {}),
       description: qifTx.memo || null,
       payeeName: qifTx.payee || pendingTransfer.payeeName,
       referenceNumber: qifTx.number || pendingTransfer.referenceNumber,
@@ -319,6 +349,12 @@ export class ImportRegularProcessorService {
       // row already holds is kept.
       ...(externalId && !pendingTransfer.externalId ? { externalId } : {}),
     });
+
+    if (settlement && settlement.otherLegRate !== null) {
+      await ctx.manager.update(Transaction, settlement.otherLegId, {
+        exchangeRate: settlement.otherLegRate,
+      });
+    }
 
     if (balanceDiff !== 0) {
       await updateAccountBalance(
@@ -333,6 +369,59 @@ export class ImportRegularProcessorService {
     }
 
     return true;
+  }
+
+  /**
+   * The rates a transfer's legs hold once both amounts are stated. Until then
+   * the provisional leg carries the market rate its estimate was struck at;
+   * left there after confirmation it would be a plausible and wrong settlement
+   * rate (a transfer edit scales a resent amount by the destination leg's
+   * rate). The legs take the convention every other transfer writer follows
+   * (`transfer-leg-columns.ts`): the source leg holds 1, the destination leg
+   * holds destination units per source unit, here the two stated amounts'
+   * ratio.
+   *
+   * The other side is the linked row, or, when that row is a split parent,
+   * the split line that points at this leg; a split parent's own rate is not
+   * a transfer rate and is left alone (`otherLegRate` null). `null` when the
+   * other side is unknown or either amount is zero: no ratio exists, and the
+   * stored rates stay as they are.
+   */
+  private async confirmedSettlementRates(
+    ctx: ImportContext,
+    leg: Transaction,
+    confirmedAmount: number,
+  ): Promise<{
+    confirmedLegRate: number;
+    otherLegId: string;
+    otherLegRate: number | null;
+  } | null> {
+    const other = leg.linkedTransaction;
+    if (!other) return null;
+    const otherAmount = other.isSplit
+      ? (
+          await ctx.manager.findOne(TransactionSplit, {
+            where: { transactionId: other.id, linkedTransactionId: leg.id },
+          })
+        )?.amount
+      : other.amount;
+    const otherAbs = Math.abs(Number(otherAmount));
+    const confirmedAbs = Math.abs(confirmedAmount);
+    if (!Number.isFinite(otherAbs) || otherAbs === 0 || confirmedAbs === 0) {
+      return null;
+    }
+    const legIsDestination = confirmedAmount > 0;
+    return {
+      confirmedLegRate: legIsDestination
+        ? roundFxRate(confirmedAbs / otherAbs)
+        : 1,
+      otherLegId: other.id,
+      otherLegRate: other.isSplit
+        ? null
+        : legIsDestination
+          ? 1
+          : roundFxRate(otherAbs / confirmedAbs),
+    };
   }
 
   private async resolvePayee(
@@ -416,6 +505,43 @@ export class ImportRegularProcessorService {
     return true;
   }
 
+  /**
+   * The category a category row or line is written with: the file's (or the
+   * account's asset category), else the payee's default, each only when it
+   * fits a category row. The file's category skipped for being a Transfer
+   * category is counted in `categoriesNotFitting`; a skipped payee default
+   * is not, since the file named none.
+   */
+  private async fittingCategory(
+    ctx: ImportContext,
+    fileCategoryId: string | null,
+    payeeDefaultCategoryId: string | null,
+  ): Promise<string | null> {
+    if (fileCategoryId) {
+      const fitting = await categoryIdForCategoryRow(
+        ctx.manager,
+        ctx.userId,
+        fileCategoryId,
+      );
+      if (fitting) return fitting;
+      // Counted only for a Transfer category, which is what the notice says
+      // (the same cached lookup).
+      if (
+        (await categoryRowFit(ctx.manager, ctx.userId, fileCategoryId)) ===
+        "transfer"
+      ) {
+        ctx.importResult.categoriesNotFitting =
+          (ctx.importResult.categoriesNotFitting ?? 0) + 1;
+      }
+      return null;
+    }
+    return categoryIdForCategoryRow(
+      ctx.manager,
+      ctx.userId,
+      payeeDefaultCategoryId,
+    );
+  }
+
   private resolveTransactionTarget(
     ctx: ImportContext,
     qifTx: any,
@@ -497,7 +623,12 @@ export class ImportRegularProcessorService {
             ctx.loanCategoryMap.get(split.category) || null;
           isLoanPayment = true;
         } else {
-          splitCategoryId = ctx.categoryMap.get(split.category) || null;
+          // A category line takes only Income or Expense (INV-CATEGORY-001).
+          splitCategoryId = await this.fittingCategory(
+            ctx,
+            ctx.categoryMap.get(split.category) || null,
+            null,
+          );
         }
       }
 
@@ -543,11 +674,12 @@ export class ImportRegularProcessorService {
     baseTime: Date,
   ): Promise<void> {
     ctx.affectedAccountIds.add(splitTransferAccountId);
-    const leg = await this.splitTransferLeg(
+    const leg = await this.transferLeg(
       ctx,
       splitTransferAccountId,
       -split.amount,
       qifTx.date,
+      "split",
     );
     const linkedAmount = leg.amount;
 
@@ -589,22 +721,15 @@ export class ImportRegularProcessorService {
       return;
     }
 
-    // Check for pending cross-currency transfer
-    const expectedSign = linkedAmount >= 0 ? 1 : -1;
-    const pendingTransfer = await ctx.manager
-      .createQueryBuilder(Transaction, "t")
-      .where("t.user_id = :userId", { userId: ctx.userId })
-      .andWhere("t.account_id = :accountId", {
-        accountId: splitTransferAccountId,
-      })
-      .andWhere("t.transaction_date = :date", { date: qifTx.date })
-      .andWhere("t.is_transfer = true")
-      .andWhere("t.linked_transaction_id IS NULL")
-      .andWhere("t.description LIKE :note", {
-        note: "%PENDING IMPORT%",
-      })
-      .andWhere(expectedSign > 0 ? "t.amount > 0" : "t.amount < 0")
-      .getOne();
+    // An orphaned provisional leg in the target account (its source gone) is
+    // re-linked and re-estimated; it stays provisional, since this file is
+    // the source's and still does not state the target's amount.
+    const pendingTransfer = await this.findOrphanedProvisionalLeg(
+      ctx,
+      splitTransferAccountId,
+      qifTx.date,
+      linkedAmount,
+    );
 
     if (pendingTransfer) {
       const oldAmount = Number(pendingTransfer.amount);
@@ -612,6 +737,7 @@ export class ImportRegularProcessorService {
 
       await ctx.manager.update(Transaction, pendingTransfer.id, {
         amount: linkedAmount,
+        exchangeRate: leg.exchangeRate,
         description: split.memo || qifTx.memo || null,
         linkedTransactionId: savedTx.id,
       });
@@ -644,12 +770,11 @@ export class ImportRegularProcessorService {
       payeeName: isLoanPayment
         ? qifTx.payee || `Loan Payment from ${ctx.account.name}`
         : qifTx.payee || null,
-      description: leg.crossCurrency
-        ? `${split.memo || qifTx.memo || ""} ${PENDING_IMPORT_NOTE}`.trim()
-        : split.memo || qifTx.memo,
+      description: split.memo || qifTx.memo || null,
       status,
       currencyCode: leg.currencyCode,
       exchangeRate: leg.exchangeRate,
+      amountIsProvisional: leg.crossCurrency,
       isTransfer: true,
       createdAt: new Date(baseTime.getTime() + 0.1),
     });
@@ -673,25 +798,34 @@ export class ImportRegularProcessorService {
   }
 
   /**
-   * The split-transfer leg as the target account holds it (A26-M18,
-   * INV-CURRENCY-001): a row's currency is its account's, so a split line
-   * into an account in another currency is converted at the stored rate for
-   * the row's date and carries that rate. QIF carries no rate of its own, and
-   * the market rate is not the bank's, so the caller flags the row with the
-   * plain transfer path's `PENDING IMPORT` note. Without a rate the row is
-   * refused (its savepoint rolls back and the result names the pair): a
-   * balance moved by a number in the wrong currency is worse than a row the
-   * user can re-import once a rate exists.
+   * The other account's leg of a transfer as that account holds it (A26-M18,
+   * INV-CURRENCY-001): a row's currency is its account's, so a transfer into
+   * an account in another currency is converted at the stored rate for the
+   * row's date and carries that rate. The plain path and the split path share
+   * this one computation (design docs/specs/provisional-amounts.md,
+   * decision 2). The file carries no rate of its own and the market rate is
+   * not the bank's, so the caller writes the leg as provisional
+   * (`amountIsProvisional`); its description is the file's memo, as a
+   * confirmed leg's is (design P1: nothing about the state is in the text).
+   * Without a rate the row is refused (its savepoint rolls back and the
+   * result names the pair and the date, decision 3): a balance moved by a
+   * number in the wrong currency is worse than a row the user can re-import
+   * once a rate exists.
    */
-  private async splitTransferLeg(
+  private async transferLeg(
     ctx: ImportContext,
     targetAccountId: string,
     sourceAmount: number,
     date: string | Date,
+    line: "transfer" | "split",
   ): Promise<{
     amount: number;
     currencyCode: string;
     exchangeRate: number;
+    /**
+     * The amount is an estimate in another currency, so the caller writes the
+     * leg provisional. False for a same-currency leg and for a zero one.
+     */
     crossCurrency: boolean;
     /** The money precision of the target account's currency. */
     decimals: number;
@@ -710,6 +844,18 @@ export class ImportRegularProcessorService {
         decimals: importMoneyDecimals(ctx),
       };
     }
+    // Zero needs no rate: nothing moves in either currency, so the leg is a
+    // known zero, written confirmed without a lookup and never refused (a
+    // Money "VOID" export imports as zero).
+    if (sourceAmount === 0) {
+      return {
+        amount: 0,
+        currencyCode: targetCurrency,
+        exchangeRate: 1,
+        crossCurrency: false,
+        decimals: await currencyMoneyDecimals(ctx, targetCurrency),
+      };
+    }
 
     const dateStr =
       typeof date === "string"
@@ -724,11 +870,17 @@ export class ImportRegularProcessorService {
     if (rate === null) {
       const pair = `${sourceCurrency} -> ${targetCurrency}`;
       throw new BadRequestException(
-        tr(
-          "errors.import.noRateForSplitTransfer",
-          `No exchange rate for ${pair} on ${dateStr}: a split line transfers into an account in another currency. Add an exchange rate for that pair and date, then import again.`,
-          { pair, date: dateStr },
-        ),
+        line === "split"
+          ? tr(
+              "errors.import.noRateForSplitTransfer",
+              `No exchange rate for ${pair} on ${dateStr}: a split line transfers into an account in another currency. Add an exchange rate for that pair and date, then import again.`,
+              { pair, date: dateStr },
+            )
+          : tr(
+              "errors.import.noRateForTransfer",
+              `No exchange rate for ${pair} on ${dateStr}: the transfer's other account is in another currency. Add an exchange rate for that pair and date, then import again.`,
+              { pair, date: dateStr },
+            ),
       );
     }
     // The converted line is in the target account's currency, so it rounds at
@@ -743,6 +895,32 @@ export class ImportRegularProcessorService {
       crossCurrency: true,
       decimals,
     };
+  }
+
+  /**
+   * A provisional leg in the target account that lost its source (deleted;
+   * the link is ON DELETE SET NULL), of the row's date and sign, found by the
+   * column alone: a confirmed row whose description happens to hold the old
+   * importer note is not one, and a provisional leg whose description was
+   * edited or cleared still is (design P1).
+   */
+  private async findOrphanedProvisionalLeg(
+    ctx: ImportContext,
+    targetAccountId: string,
+    date: string | Date,
+    legAmount: number,
+  ): Promise<Transaction | null> {
+    const expectedSign = legAmount >= 0 ? 1 : -1;
+    return ctx.manager
+      .createQueryBuilder(Transaction, "t")
+      .where("t.user_id = :userId", { userId: ctx.userId })
+      .andWhere("t.account_id = :accountId", { accountId: targetAccountId })
+      .andWhere("t.transaction_date = :date", { date })
+      .andWhere("t.is_transfer = true")
+      .andWhere("t.linked_transaction_id IS NULL")
+      .andWhere(PROVISIONAL_LEG_SQL)
+      .andWhere(expectedSign > 0 ? "t.amount > 0" : "t.amount < 0")
+      .getOne();
   }
 
   private async linkExistingSplitTransfer(
@@ -786,6 +964,10 @@ export class ImportRegularProcessorService {
         }
         ctx.affectedAccountIds.add(ctx.accountId);
         await ctx.manager.delete(Transaction, placeholderTx.id);
+        // The imported row replaces the placeholder: not a deletion.
+        await markSuperseded(ctx.manager, ctx.userId, [
+          { oldId: placeholderTx.id, newId: savedTx.id },
+        ]);
         await ctx.manager.update(Transaction, existingLinkedTx.id, {
           linkedTransactionId: null,
         });
@@ -842,40 +1024,41 @@ export class ImportRegularProcessorService {
   ): Promise<void> {
     ctx.affectedAccountIds.add(transferAccountId);
 
-    const targetAccount = await ctx.manager.findOne(Account, {
-      where: { id: transferAccountId },
-    });
+    // The leg as the target account holds it: the file's figure in the same
+    // currency, or the historical-rate estimate across currencies (refused
+    // without a rate, before anything is written for the other account).
+    const leg = await this.transferLeg(
+      ctx,
+      transferAccountId,
+      -qifTx.amount,
+      qifTx.date,
+      "transfer",
+    );
 
-    const isCrossCurrency =
-      targetAccount && targetAccount.currencyCode !== ctx.account.currencyCode;
+    // Same rule as the split path above: blank transfer payees stay blank
+    // (issue #1214); only the loan-payment stamp survives.
+    const linkedPayeeName = isLoanPaymentTx
+      ? qifTx.payee || `Loan Payment from ${ctx.account.name}`
+      : qifTx.payee || null;
 
-    // Check for existing pending transfer (cross-currency)
-    let existingPendingTransfer: Transaction | null = null;
-    if (isCrossCurrency) {
-      const expectedSign = qifTx.amount < 0 ? 1 : -1;
-      existingPendingTransfer = await ctx.manager
-        .createQueryBuilder(Transaction, "t")
-        .where("t.user_id = :userId", { userId: ctx.userId })
-        .andWhere("t.account_id = :accountId", {
-          accountId: transferAccountId,
-        })
-        .andWhere("t.transaction_date = :date", { date: qifTx.date })
-        .andWhere("t.is_transfer = true")
-        .andWhere("t.linked_transaction_id IS NULL")
-        .andWhere("t.description LIKE :note", {
-          note: "%PENDING IMPORT%",
-        })
-        .andWhere(expectedSign > 0 ? "t.amount > 0" : "t.amount < 0")
-        .getOne();
-    }
+    // An orphaned provisional leg in the target account (its source gone) is
+    // re-linked and re-estimated at this row's rate; it stays provisional,
+    // since this file is the source's and still does not state the target's
+    // amount. Only a cross-currency leg is ever provisional.
+    const existingPendingTransfer = leg.crossCurrency
+      ? await this.findOrphanedProvisionalLeg(
+          ctx,
+          transferAccountId,
+          qifTx.date,
+          leg.amount,
+        )
+      : null;
 
     if (existingPendingTransfer) {
-      // Same rule as the split path above: blank transfer payees stay blank
-      // (issue #1214); only the loan-payment stamp survives.
-      const linkedPayeeName = isLoanPaymentTx
-        ? qifTx.payee || `Loan Payment from ${ctx.account.name}`
-        : qifTx.payee || null;
+      const balanceDiff = leg.amount - Number(existingPendingTransfer.amount);
       await ctx.manager.update(Transaction, existingPendingTransfer.id, {
+        amount: leg.amount,
+        exchangeRate: leg.exchangeRate,
         linkedTransactionId: savedTx.id,
         payeeName: linkedPayeeName,
         description: qifTx.memo || null,
@@ -884,37 +1067,32 @@ export class ImportRegularProcessorService {
       await ctx.manager.update(Transaction, savedTx.id, {
         linkedTransactionId: existingPendingTransfer.id,
       });
+
+      if (balanceDiff !== 0) {
+        await updateAccountBalance(
+          ctx.manager,
+          transferAccountId,
+          balanceDiff,
+          leg.decimals,
+        );
+      }
       return;
     }
 
     // Create new linked transaction
     const linkedTime = new Date(baseTime.getTime() + 0.5);
-    const targetDecimals = await currencyMoneyDecimals(
-      ctx,
-      targetAccount?.currencyCode ?? ctx.account.currencyCode,
-    );
-    // A cross-currency leg carries the file's figure as a placeholder (flagged
-    // PENDING IMPORT), so it is held to the target currency's precision.
-    const linkedAmount = isCrossCurrency
-      ? roundMoney(-qifTx.amount, targetDecimals)
-      : -qifTx.amount;
-    const linkedDescription = isCrossCurrency
-      ? `${qifTx.memo || ""} ${PENDING_IMPORT_NOTE}`.trim()
-      : qifTx.memo;
-
-    const linkedPayeeName = isLoanPaymentTx
-      ? qifTx.payee || `Loan Payment from ${ctx.account.name}`
-      : qifTx.payee || null;
     const linkedTx = ctx.manager.create(Transaction, {
       userId: ctx.userId,
       accountId: transferAccountId,
       transactionDate: qifTx.date,
-      amount: linkedAmount,
+      amount: leg.amount,
       payeeName: linkedPayeeName,
-      description: linkedDescription,
+      description: qifTx.memo || null,
       referenceNumber: qifTx.number,
       status,
-      currencyCode: targetAccount?.currencyCode || ctx.account.currencyCode,
+      currencyCode: leg.currencyCode,
+      exchangeRate: leg.exchangeRate,
+      amountIsProvisional: leg.crossCurrency,
       isTransfer: true,
       linkedTransactionId: savedTx.id,
       createdAt: linkedTime,
@@ -929,8 +1107,8 @@ export class ImportRegularProcessorService {
     await updateAccountBalance(
       ctx.manager,
       transferAccountId,
-      linkedAmount,
-      targetDecimals,
+      leg.amount,
+      leg.decimals,
     );
   }
 }

@@ -11,7 +11,6 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
-import { Select } from '@/components/ui/Select';
 import { Modal } from '@/components/ui/Modal';
 import { transactionModalProps } from '@/components/transactions/transaction-modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -34,6 +33,7 @@ import { ScheduledTransaction } from '@/types/scheduled-transaction';
 import { ReconciliationData, Transaction } from '@/types/transaction';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
+import { splitTransferParent } from '@/lib/split-transfer-leg';
 import { useSortableTable } from '@/hooks/useSortableTable';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { useFormModal } from '@/hooks/useFormModal';
@@ -49,10 +49,13 @@ import {
 } from '@/lib/format';
 import { getErrorMessage } from '@/lib/errors';
 import { notifyReconciliationChanged } from '@/lib/reconciliationSignal';
+import { AccountSelect } from '@/components/accounts/shared/AccountSelect';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const TransactionForm = dynamic(
   () => import('@/components/transactions/TransactionForm').then((m) => m.TransactionForm),
-  { ssr: false },
+  { ssr: false, loading: TransactionFormPlaceholder },
 );
 
 const LIABILITY_TYPES = new Set(['CREDIT_CARD', 'LOAN', 'MORTGAGE', 'LINE_OF_CREDIT']);
@@ -139,6 +142,7 @@ function ReconcileContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Transaction | null>(null);
+  const deleteSplitParent = deleteTarget ? splitTransferParent(deleteTarget) : null;
   const [isDeleting, setIsDeleting] = useState(false);
   // Post-reconciliation liability-payment prompt: the scheduled bill (if any)
   // that pays down the reconciled liability account.
@@ -317,6 +321,21 @@ function ReconcileContent() {
     await reloadReconciliationData();
   }, [closeTransactionModal, reloadReconciliationData]);
 
+  // A transfer is read in full first: the receiving leg of a split transfer
+  // links to its split parent, and deleting it removes only its line from that
+  // split, which the dialog must say. A failed read falls back to the row as listed.
+  const handleDeleteRequest = useCallback(async (transaction: Transaction) => {
+    if (!transaction.isTransfer) {
+      setDeleteTarget(transaction);
+      return;
+    }
+    try {
+      setDeleteTarget(await transactionsApi.getById(transaction.id));
+    } catch {
+      setDeleteTarget(transaction);
+    }
+  }, []);
+
   const handleDeleteConfirm = useCallback(async () => {
     if (!deleteTarget || isDeleting) return;
     setIsDeleting(true);
@@ -488,7 +507,7 @@ function ReconcileContent() {
 
   const renderSetupStep = () => (
     <div className="max-w-xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('setup.title')}
         </h2>
@@ -497,7 +516,7 @@ function ReconcileContent() {
         </p>
 
         <div className="space-y-4">
-          <Select
+          <AccountSelect
             label={t('setup.accountLabel')}
             options={[
               { value: '', label: t('setup.accountPlaceholder') },
@@ -570,31 +589,34 @@ function ReconcileContent() {
             user works down a long statement. */}
         <div
           data-testid="reconcile-summary"
-          className="sticky top-[calc(4rem+env(safe-area-inset-top)-var(--app-header-offset,0px))] z-20 bg-white dark:bg-gray-800 rounded-lg shadow p-4 mb-6"
+          className={`sticky top-[calc(4rem+env(safe-area-inset-top)-var(--app-header-offset,0px))] z-20 ${CARD_CLASS} p-4 mb-6`}
         >
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.statementBalance')}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+          <div className="ui-recon-sheet grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.statementBalance')}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {formatAccountAmount(statementBalance ?? 0)}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.reconciledBalance')}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.reconciledBalance')}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {formatAccountAmount(Number(reconciliationData.reconciledBalance))}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.selected', { count: selectedCount })}</p>
-              <p className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+            <div className="ui-recon-cell">
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.selected', { count: selectedCount })}</p>
+              <p className="ui-recon-figure text-lg font-semibold text-gray-900 dark:text-gray-100">
                 {formatAccountAmount(sumAmounts(selectedTransactions, reconcileMoneyDecimals))}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.difference')}</p>
+            <div
+              className="ui-recon-cell ui-recon-diff"
+              data-balanced={Math.abs(calculatedDifference) < differenceTolerance ? 'true' : 'false'}
+            >
+              <p className="ui-recon-label text-xs text-gray-500 dark:text-gray-400 uppercase">{t('summary.difference')}</p>
               <p
-                className={`text-lg font-semibold ${
+                className={`ui-recon-figure text-lg font-semibold ${
                   Math.abs(calculatedDifference) < differenceTolerance
                     ? 'text-green-600 dark:text-green-400'
                     : 'text-red-600 dark:text-red-400'
@@ -610,7 +632,7 @@ function ReconcileContent() {
             (cancelling <main>'s px-4) so the table gets the full device width;
             the corners square off there because a rounded card flush with the
             viewport reads as a clipping fault. */}
-        <div className="bg-white dark:bg-gray-800 rounded-lg max-sm:-mx-4 max-sm:rounded-none shadow overflow-hidden">
+        <div className={`${CARD_CLASS} max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 overflow-hidden`}>
           <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex flex-wrap justify-between items-center gap-3">
             <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
               {t('list.heading', { count: totalCount })}
@@ -666,7 +688,7 @@ function ReconcileContent() {
               formatCurrency={formatAccountAmount}
               moneyDecimals={reconcileMoneyDecimals}
               onEdit={transactionModal.openEdit}
-              onDelete={setDeleteTarget}
+              onDelete={handleDeleteRequest}
               onCycleStatus={handleCycleStatus}
               reconciledLocked={reconciledLocked}
             />
@@ -691,7 +713,7 @@ function ReconcileContent() {
 
   const renderCompleteStep = () => (
     <div className="max-w-xl mx-auto">
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6 text-center">
+      <div className={`${CARD_CLASS} p-6 text-center`}>
         <div className="mx-auto flex items-center justify-center h-12 w-12 rounded-full bg-green-100 dark:bg-green-900 mb-4">
           <svg
             className="h-6 w-6 text-green-600 dark:text-green-400"
@@ -770,10 +792,13 @@ function ReconcileContent() {
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('title')}
+          eyebrow={t('eyebrow')}
           subtitle={selectedAccount
             ? t('subtitleActive', { name: selectedAccount.name })
             : t('subtitle')}
           help="transactionReconcile"
+          // The summary bar below is this page's bar pinned under the header.
+          floatingBar={false}
         />
         {step === 'setup' && renderSetupStep()}
         {step === 'reconcile' && renderReconcileStep()}
@@ -800,8 +825,24 @@ function ReconcileContent() {
 
         <ConfirmDialog
           isOpen={deleteTarget !== null}
-          title={deleteTarget?.isTransfer ? t('delete.transferTitle') : t('delete.title')}
-          message={deleteTarget?.isTransfer ? t('delete.transferMessage') : t('delete.message')}
+          title={
+            deleteSplitParent
+              ? t('delete.splitLegTitle')
+              : deleteTarget?.isTransfer
+                ? t('delete.transferTitle')
+                : t('delete.title')
+          }
+          message={
+            deleteSplitParent
+              ? t('delete.splitLegMessage', {
+                  hasPayee: deleteSplitParent.payeeName ? 'true' : 'false',
+                  payee: deleteSplitParent.payeeName ?? '',
+                  date: formatDate(deleteSplitParent.transactionDate),
+                })
+              : deleteTarget?.isTransfer
+                ? t('delete.transferMessage')
+                : t('delete.message')
+          }
           confirmLabel={tc('actions.delete')}
           cancelLabel={tc('cancel')}
           variant="danger"

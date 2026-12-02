@@ -49,7 +49,9 @@
     "editAria": "Categorie bewerken",
     "collapseAria": "Categorie-info verbergen",
     "show": "Categorie-info tonen",
-    "amountUnavailable": "Geen koers"
+    "amountUnavailable": "Geen koers",
+    "transfer": "Overboeking",
+    "totalTransferred": "Totaal overgeboekt"
   },
   "accountWidget": {
     "currentBalance": "Huidig saldo",
@@ -125,7 +127,9 @@
       "attachments": "Bijlagen",
       "status": "Status",
       "statusHelp": "Niet afgestemd, Bevestigd of Afgestemd zijn stappen op weg naar overeenstemming met een bankafschrift. Ongeldig annuleert een transactie maar behoudt de registratie; deze beïnvloedt het rekeningsaldo niet meer.",
-      "actions": "Acties"
+      "actions": "Acties",
+      "payment": "Betaling",
+      "deposit": "Storting"
     },
     "sort": {
       "balanceHiddenHint": "Sorteer op datum om het lopende saldo te zien",
@@ -150,7 +154,11 @@
       "transferTitle": "Overboeking verwijderen",
       "transactionTitle": "Transactie verwijderen",
       "transferMessage": "Weet je zeker dat je deze overboeking wilt verwijderen? Beide gekoppelde transacties worden verwijderd.",
+      "splitLegTitle": "Overboeking uit splitsing verwijderen",
+      "splitLegMessage": "Deze overboeking is één regel van een gesplitste transactie {hasPayee, select, true {met {payee} } other {}}van {date}. Bij verwijderen wordt alleen deze regel verwijderd en wordt het totaal van de splitsing opnieuw berekend. De splitsing en de andere regels blijven staan.",
       "transactionMessage": "Weet je zeker dat je deze transactie wilt verwijderen? Deze actie kan niet ongedaan worden gemaakt.",
+      "investmentTitle": "Beleggingstransactie verwijderen",
+      "investmentMessage": "Dit is de geldkant van een beleggingstransactie. Als je deze verwijdert, wordt ook de beleggingstransactie verwijderd, samen met het effect op je posities. Deze actie kan niet ongedaan worden gemaakt.",
       "success": "Transactie verwijderd",
       "transferSuccess": "Overboeking verwijderd",
       "error": "Verwijderen van transactie mislukt",
@@ -191,7 +199,26 @@
       "editButton": "Bewerken",
       "deleteButton": "Verwijderen"
     },
-    "itemNamePlural": "transacties"
+    "itemNamePlural": "transacties",
+    "folio": {
+      "entriesShown": "{count, plural, one {# regel getoond} other {# regels getoond}}",
+      "legendCleared": "bevestigd",
+      "legendReconciled": "afgestemd",
+      "legendRule": "De lijn onder elk saldo vergelijkt dat saldo met het hoogste op deze pagina.",
+      "markCleared": "b",
+      "markReconciled": "A"
+    },
+    "pebble": {
+      "inspectorLabel": "Geselecteerde transactie",
+      "balanceAfter": "Saldo erna",
+      "splits": "Splitsingen",
+      "yesterday": "Gisteren"
+    },
+    "dayHeading": {
+      "closingBalance": "Saldo aan het einde van de dag",
+      "continuedPrevious": "Gaat verder op de vorige pagina",
+      "continuedNext": "Gaat verder op de volgende pagina"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "Dupliceren",
     "scheduleRecurring": "Plannen als terugkerend",
     "delete": "Verwijderen"
+  },
+  "provisional": {
+    "label": "Geschat bedrag",
+    "tooltip": "Monize heeft dit bedrag geschat tegen de historische wisselkoers bij het importeren van de kant van deze overboeking van de andere rekening. Het blijft een schatting totdat het eigen bestand van deze rekening is geïmporteerd of u het bedrag bevestigt.",
+    "confirmAction": "Bedrag bevestigen",
+    "confirmActionTitle": "Dit bedrag behouden als het werkelijk ontvangen of betaalde bedrag",
+    "confirmed": "Bedrag bevestigd",
+    "confirmFailed": "Bedrag bevestigen mislukt"
   },
   "filter": {
     "favourites": "Favorieten:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "Geldt voor de hele transactie, inclusief verborgen regels: {fields}.",
+      "category": "De categorie verandert alleen voor overeenkomende regels.",
+      "match": "In dit rapport",
+      "hidden": "Verborgen in dit rapport",
+      "exclude": "Transactie uitsluiten"
+    },
     "banner": {
       "selected": "{count, plural, one {# transactie geselecteerd} other {# transacties geselecteerd}}",
       "selectAllMatching": "Alle {count} overeenkomende transacties selecteren",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "De andere kant van deze overboeking staat op een rekening die niet meer met je wordt gedeeld. Het bedrag, de datum en de rekeningen zijn vergrendeld, maar je kunt de details van deze transactie nog steeds bewerken.",
-    "transferCategoryNote": "Optioneel. De overboeking telt nog steeds niet mee als inkomsten of uitgaven, maar met deze categorie verschijnt hij wel in het maandelijkse categorieoverzicht (bijv. maandelijkse beleggingsinleg).",
+    "transferCategoryNote": "Optioneel. De overboeking telt nog steeds niet als inkomsten of uitgaven. Een overboekingscategorie toont ze onder die categorie in het maandelijkse categorieoverzicht (bijv. maandelijkse beleggingsbijdragen); een inkomsten- of uitgavencategorie telt zoals voorheen.",
     "amountReceivedNote": "Ontvangen bedrag na valutaomrekening",
     "splitTransaction": "Transactie splitsen",
     "splitDisabledDuringTour": "Niet beschikbaar tijdens de begeleide rondleiding",
@@ -482,9 +524,32 @@
       "expires": "Verloopt op {date}",
       "loading": "Garanties laden",
       "loadError": "De garanties bij deze transactie konden niet worden geladen.",
-      "empty": "Nog geen garanties"
+      "empty": "Nog geen garanties",
+      "linkExisting": "Bestaande koppelen",
+      "link": {
+        "title": "Een garantie koppelen",
+        "help": "Kies een garantie die u al hebt om die aan deze transactie te koppelen. Een garantie hoort bij één aankoop, dus een garantie die elders gekoppeld is, wordt hierheen verplaatst.",
+        "searchPlaceholder": "Garanties zoeken",
+        "loadFailed": "De garanties konden niet worden geladen.",
+        "retry": "Opnieuw proberen",
+        "empty": "Geen andere garanties om te koppelen. Voeg er in plaats daarvan een toe.",
+        "emptySearch": "Geen garanties komen overeen met de zoekopdracht.",
+        "bought": "Gekocht op {date}",
+        "boughtFrom": "Gekocht op {date} bij {vendor}",
+        "linkedElsewhere": "Gekoppeld aan een andere aankoop; koppelen verplaatst hem hierheen.",
+        "linkRow": "{name} koppelen",
+        "linkButton": "Koppelen",
+        "hasMore": "De eerste {count} worden getoond. Zoek om de juiste te vinden.",
+        "failed": "De garantie kon niet worden gekoppeld.",
+        "linked": "Garantie gekoppeld",
+        "moveTitle": "Garantie verplaatsen",
+        "moveMessage": "\"{name}\" is gekoppeld aan een andere aankoop. In plaats daarvan aan deze transactie koppelen? De andere aankoop toont hem dan niet meer.",
+        "moveConfirm": "Hierheen verplaatsen"
+      }
     },
-    "conversionLockedNote": "Deze overboeking hoort bij een gesplitste transactie of bij de rekening van een andere eigenaar en kan hier alleen een overboeking blijven. Wijzig hem via de splitsing of verwijder hem en maak de gewenste boeking aan."
+    "conversionLockedNote": "Deze overboeking hoort bij een gesplitste transactie of bij de rekening van een andere eigenaar en kan hier alleen een overboeking blijven. Wijzig hem via de splitsing of verwijder hem en maak de gewenste boeking aan.",
+    "modeGroupLabel": "Soort transactie",
+    "entryHint": "Tab gaat door de velden. Esc sluit."
   },
   "splitEditor": {
     "header": "Splitsingsdetails",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "Splitsbedragen tonen en bewerken in {code}"
     },
     "splitLabel": "Splitsing {number}",
+    "accountForSplit": "Rekening voor splitsing {number}",
+    "transferCategoryForSplit": "Categorie voor splitsing {number}",
+    "transferCategoryPlaceholder": "Categorie (optioneel)",
     "columns": {
       "type": "Type",
       "categoryAccount": "Categorie / rekening",
@@ -570,7 +638,9 @@
       "message": "Alle geselecteerde rekeningen hebben een saldo van nul, dus er is geen saldografiek om weer te geven."
     },
     "monthlyTotals": {
-      "title": "Maandtotalen",
+      "titleMonthly": "Maandtotalen",
+      "titleQuarterly": "Kwartaaltotalen",
+      "titleYearly": "Jaartotalen",
       "noData": "Geen transactiegegevens beschikbaar",
       "monthlyAvg": "Maandgemiddelde",
       "quarterlyAvg": "Kwartaalgemiddelde",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "Overboekingen",
         "split": "Gesplitste transacties",
-        "uncategorized": "Zonder categorie"
+        "uncategorized": "Zonder categorie",
+        "provisional": "Geschatte bedragen"
       },
       "has": {
         "attachment": "Heeft een bijlage",
@@ -696,5 +767,145 @@
         "tag": "Heeft een tag"
       }
     }
+  },
+  "quickAdd": {
+    "button": "Snel toevoegen",
+    "title": "Snel toevoegen",
+    "description": "Typ wat je hebt uitgegeven, ontvangen of verplaatst, bijvoorbeeld 84.37 Loblaws boodschappen. Kies een willekeurig deel van de interpretatie om het te wijzigen.",
+    "inputLabel": "Invoer",
+    "placeholder": "bijv. 84.37 Loblaws boodschappen",
+    "readAs": "Gelezen als",
+    "memoLabel": "Omschrijving:",
+    "reading": "Invoer lezen...",
+    "readFailed": "De invoer kon niet worden gelezen",
+    "tooLong": "Deze regel is te lang om te lezen. Kort hem in om verder te gaan.",
+    "tryAgain": "Opnieuw proberen",
+    "pinRefused": {
+      "title": "Iets wat je hebt gekozen is niet meer beschikbaar",
+      "description": "Een rekening, begunstigde of categorie die je op een chip hebt gekozen, is inmiddels gesloten of verwijderd. Wis je wijzigingen om de invoer opnieuw te lezen.",
+      "clearChanges": "Wijzigingen wissen"
+    },
+    "fullForm": "Volledig formulier",
+    "save": "Opslaan",
+    "saveAndNew": "Opslaan & nieuw",
+    "saveAndNewDescription": "Sla het op en maak de regel leeg voor de volgende.",
+    "cannotSave": "Deze invoer kan zo niet worden opgeslagen. Gebruik Volledig formulier om hem af te maken.",
+    "kinds": {
+      "payment": "Betaling",
+      "deposit": "Storting",
+      "transfer": "Overboeking"
+    },
+    "fields": {
+      "kind": "Type"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, geraden",
+      "assumed": "{field}: {value}, niet getypt",
+      "missing": "{field}: ontbreekt",
+      "matches": "{field}: {value}, {count, plural, one {# overeenkomst} other {# overeenkomsten}}",
+      "new": "{field}: {value}, nieuwe begunstigde"
+    },
+    "need": {
+      "missing": "Ontbreekt",
+      "matches": "{count, plural, one {# overeenkomst} other {# overeenkomsten}}",
+      "new": "Nieuw"
+    },
+    "cleared": {
+      "payee": "Geen begunstigde",
+      "category": "Geen categorie"
+    },
+    "editor": {
+      "alternatives": "Andere overeenkomsten",
+      "done": "Klaar",
+      "categoryPlaceholder": "Categorie selecteren..."
+    },
+    "balance": {
+      "after": "{account}: nu {current}, na opslaan {after}",
+      "movesOn": "{account}: nu {current}. Het saldo verandert op {date}.",
+      "current": "{account}: nu {current}",
+      "nowLabel": "Nu",
+      "afterLabel": "Na opslaan",
+      "movesOnNote": "Verandert op {date}"
+    },
+    "blockers": {
+      "missingAmount": "Typ een bedrag.",
+      "zeroAmount": "Het bedrag mag niet nul zijn.",
+      "amountPrecision": "Het bedrag heeft meer decimalen dan de valuta van de rekening toestaat.",
+      "missingAccount": "Kies een rekening.",
+      "ambiguousAccount": "Meer dan één rekening komt overeen. Kies er een.",
+      "missingToAccount": "Kies de rekening waar het geld naartoe gaat.",
+      "sameAccount": "Een overboeking heeft twee verschillende rekeningen nodig.",
+      "amountTooLarge": "Het bedrag is groter dan een transactie kan bevatten.",
+      "foreignCurrency": "Het bedrag is in een andere valuta dan die van de rekening. Gebruik Volledig formulier om het in te voeren.",
+      "crossCurrencyTransfer": "De twee rekeningen hebben verschillende valuta. Gebruik Volledig formulier voor deze overboeking.",
+      "unknown": "Deze invoer kan hier niet worden opgeslagen. Gebruik Volledig formulier om hem af te maken."
+    },
+    "assumedNote": "Het gestippelde veld is niet getypt. Het is voor u ingevuld, controleer het dus.",
+    "hints": {
+      "enter": "Enter slaat op",
+      "shiftEnter": "Shift Enter slaat op en begint een nieuwe",
+      "tab": "Tab gaat door de velden",
+      "esc": "Esc sluit"
+    }
+  },
+  "deleted": {
+    "title": "Verwijderde transacties",
+    "subtitle": "Een overzicht van de transacties die u hebt verwijderd. Het is alleen-lezen.",
+    "columns": {
+      "date": "Datum",
+      "account": "Rekening",
+      "payee": "Begunstigde",
+      "category": "Categorie",
+      "amount": "Bedrag",
+      "deletedAt": "Verwijderd",
+      "deletedBy": "Verwijderd door",
+      "via": "Via",
+      "status": "Status"
+    },
+    "filters": {
+      "searchPlaceholder": "Zoeken op begunstigde, categorie of omschrijving...",
+      "account": "Rekening",
+      "allAccounts": "Alle rekeningen",
+      "from": "Verwijderd vanaf",
+      "to": "Verwijderd tot",
+      "showReplaced": "Door bewerkingen vervangen rijen tonen"
+    },
+    "by": {
+      "self": "Ik",
+      "delegate": "Een gemachtigde",
+      "other": "Een andere gebruiker"
+    },
+    "via": {
+      "app": "App",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AI-assistent",
+      "import": "Import",
+      "bank_sync": "Banksynchronisatie",
+      "system": "Systeem"
+    },
+    "unknown": "Onbekend",
+    "accountDeleted": "Verwijderde rekening",
+    "restoredAt": "Hersteld op {date}",
+    "replaced": "Vervangen door een bewerking",
+    "deletedCaption": "Verwijderd op {date} door {by} via {via}",
+    "forbiddenTitle": "Niet beschikbaar",
+    "forbiddenBody": "Alleen de eigenaar van de rekening kan verwijderde transacties zien. Ga terug naar uw eigen gegevens om ze te zien.",
+    "loadFailedTitle": "Verwijderde transacties laden mislukt",
+    "loadFailedBody": "Controleer uw verbinding en probeer het opnieuw.",
+    "tryAgain": "Opnieuw proberen",
+    "loading": "Verwijderde transacties laden...",
+    "emptyTitle": "Geen verwijderde transacties",
+    "emptyBody": "Transacties die u verwijdert, verschijnen hier.",
+    "itemName": "verwijderde transacties",
+    "count": "{count, plural, one {# verwijderde transactie} other {# verwijderde transacties}}",
+    "filteredEmptyTitle": "Geen verwijderde transacties komen overeen met deze filters",
+    "filteredEmptyBody": "Wijzig of wis de filters om meer te zien.",
+    "dateRangeHint": "'Verwijderd vanaf' mag niet na 'Verwijderd tot' liggen.",
+    "accountsFailed": "Rekeningen konden niet worden geladen.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "Verwijderde transacties bekijken"
   }
 }

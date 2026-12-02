@@ -367,6 +367,16 @@
         "tips": "Napiwki",
         "vacationPay": "Wynagrodzenie za urlop"
       }
+    },
+    "transfers": {
+      "name": "Przelewy",
+      "sub": {
+        "betweenOwnAccounts": "Między własnymi kontami",
+        "cashWithdrawals": "Wypłaty gotówki",
+        "creditCardPayments": "Płatności kartą kredytową",
+        "investmentContributions": "Wpłaty inwestycyjne",
+        "savingsContributions": "Wpłaty oszczędnościowe"
+      }
     }
   }
 }

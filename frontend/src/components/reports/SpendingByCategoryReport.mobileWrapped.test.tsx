@@ -35,10 +35,10 @@ vi.mock('@/hooks/useNumberFormat', async () => {
 });
 
 let mockIsValid = true;
-vi.mock('@/hooks/useDateRange', () => {
+vi.mock('@/hooks/useReportPeriod', () => {
   const resolvedRange = { start: '2025-01-01', end: '2025-03-31' };
   return {
-    useDateRange: () => ({
+    useReportPeriod: () => ({
       dateRange: '3m',
       setDateRange: vi.fn(),
       startDate: '',
@@ -379,7 +379,7 @@ describe('SpendingByCategoryReport (phone wrapped table)', () => {
       fireEvent.click(zebra);
     });
     expect(mockPush).toHaveBeenCalledWith(
-      '/transactions?categoryId=c-zebra&startDate=2025-01-01&endDate=2025-03-31',
+      '/transactions?categoryId=c-zebra&accountStatus=all&startDate=2025-01-01&endDate=2025-03-31',
     );
 
     // A row with no category id is inert and carries no pointer cue.

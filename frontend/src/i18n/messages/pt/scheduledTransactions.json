@@ -25,6 +25,10 @@
     "modifiedDateTitle": "Data alterada para esta ocorrência",
     "splitBadge": "Dividida ({count})",
     "autoPostBadge": "Ativo",
+    "autoPostNextOnBadge": "Próxima sim",
+    "autoPostNextOffBadge": "Próxima não",
+    "autoPostNextOnTitle": "A ocorrência de {date} é lançada automaticamente, embora esta fatura seja normalmente lançada à mão. Altere-o em Editar Ocorrência.",
+    "autoPostNextOffTitle": "A ocorrência de {date} fica para lançar por si, embora esta fatura seja normalmente lançada automaticamente. Altere-o em Editar Ocorrência.",
     "inactiveSuffix": " — Inativo",
     "actionTitles": {
       "post": "Lançar transação",
@@ -83,6 +87,7 @@
     "descriptionInvestment": "Lançar {action} {security} em {account}. Ajuste a quantidade / preço / total abaixo se esta ocorrência for diferente.",
     "descriptionTransfer": "Lançar transferência \"{name}\" de {sourceAccount} para {targetAccount}.",
     "descriptionRegular": "Lançar \"{name}\" em {account}. Modifique os valores abaixo se necessário apenas para este lançamento.",
+    "paymentWebsite": "Website de pagamento: <link>{site}</link>",
     "transactionDateLabel": "Data da Transação",
     "todayButton": "Hoje",
     "quantityLabel": "Quantidade (ações)",
@@ -204,7 +209,9 @@
       "totalAmountRequired": "O montante total é obrigatório"
     },
     "estimatedHint": "Este montante é a estimativa desta ocorrência. Deixe-o como está e a ocorrência continuará a seguir a estimativa à medida que chegam novos pagamentos. {detail}",
-    "keepEstimate": "Manter este montante, mesmo que novos pagamentos alterem a estimativa"
+    "keepEstimate": "Manter este montante, mesmo que novos pagamentos alterem a estimativa",
+    "autoPostLabel": "Lançar automaticamente na data de vencimento",
+    "autoPostNeedsAmount": "Introduza o montante desta ocorrência para a lançar automaticamente. Enquanto seguir a estimativa, confirma-a lançando-a você mesmo."
   },
   "form": {
     "tabs": {
@@ -264,7 +271,7 @@
     "toAccountPlaceholder": "Selecionar conta de destino...",
     "transferAmountLabel": "Montante da Transferência",
     "transferCategoryLabel": "Categoria (opcional)",
-    "transferCategoryNote": "Opcional: categorize esta transferência (por exemplo, uma contribuição de investimento recorrente) para que apareça no resumo mensal por categoria. Não conta como receita nem despesa.",
+    "transferCategoryNote": "Opcional: categorize esta transferência (p. ex., uma contribuição de investimento recorrente). Uma categoria de transferência lista-a nessa categoria na discriminação mensal por categoria. Não conta como receita nem como despesa.",
     "actionLabel": "Ação",
     "securityLabel": "Título",
     "securityPlaceholder": "Selecionar título...",
@@ -286,6 +293,8 @@
     "autoPostLabel": "Lançar automaticamente na data de vencimento",
     "tagsLabel": "Etiquetas",
     "tagsPlaceholder": "Selecionar etiquetas...",
+    "paymentWebsiteLabel": "Website de pagamento",
+    "paymentWebsitePlaceholder": "billpay.example.com",
     "createTagLabel": "Criar nova etiqueta...",
     "newTagTitle": "Nova Etiqueta",
     "noPriceHistory": "Ainda não existe histórico de cotações para este título. Introduza o preço manualmente.",
@@ -395,7 +404,8 @@
   },
   "validation": {
     "nameRequired": "O nome é obrigatório",
-    "dueDateRequired": "A data de vencimento é obrigatória"
+    "dueDateRequired": "A data de vencimento é obrigatória",
+    "paymentWebsiteInvalid": "Insira um endereço web, ex.: example.com"
   },
   "estimate": {
     "thePayee": "este beneficiário",

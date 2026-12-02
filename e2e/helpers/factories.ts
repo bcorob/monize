@@ -77,7 +77,7 @@ export function createWarranty(
 export interface CreatedCategory {
   id: string;
   name: string;
-  isIncome: boolean;
+  categoryType: 'income' | 'expense' | 'transfer';
   parentId: string | null;
 }
 
@@ -85,14 +85,15 @@ export function createCategory(
   api: ApiClient,
   data: {
     name?: string;
-    isIncome?: boolean;
     parentId?: string;
     description?: string;
+    /** The category type; omitted, the server makes an Expense category (a subcategory takes its parent's). */
+    type?: 'income' | 'expense' | 'transfer';
   } = {},
 ): Promise<CreatedCategory> {
   return api.post<CreatedCategory>('/categories', {
     name: data.name ?? `E2E Category ${uniqueId()}`,
-    isIncome: data.isIncome ?? false,
+    ...(data.type !== undefined ? { type: data.type } : {}),
     ...(data.parentId !== undefined ? { parentId: data.parentId } : {}),
     ...(data.description !== undefined ? { description: data.description } : {}),
   });
@@ -189,6 +190,61 @@ export function createTransaction(
   });
 }
 
+/** A whole transfer: two linked rows, `amount` leaving `fromAccountId`. */
+export function createTransfer(
+  api: ApiClient,
+  data: {
+    fromAccountId: string;
+    toAccountId: string;
+    amount: number;
+    transactionDate?: string;
+    tagIds?: string[];
+    /** A category of any type, written to both legs. */
+    categoryId?: string;
+  },
+): Promise<{ fromTransaction: { id: string }; toTransaction: { id: string } }> {
+  return api.post('/transactions/transfer', {
+    fromAccountId: data.fromAccountId,
+    toAccountId: data.toAccountId,
+    amount: data.amount,
+    transactionDate: data.transactionDate ?? new Date().toISOString().slice(0, 10),
+    ...(data.tagIds !== undefined ? { tagIds: data.tagIds } : {}),
+    ...(data.categoryId !== undefined ? { categoryId: data.categoryId } : {}),
+  });
+}
+
+/**
+ * A split parent. Each line is a category line or a transfer line (a
+ * `transferAccountId`), signed like the parent; the lines sum to `amount`.
+ */
+export function createSplitTransaction(
+  api: ApiClient,
+  data: {
+    accountId: string;
+    amount: number;
+    splits: {
+      amount: number;
+      /** On a transfer line (`transferAccountId`) a category of any type; on a category line Income or Expense. */
+      categoryId?: string;
+      transferAccountId?: string;
+      tagIds?: string[];
+    }[];
+    payeeName?: string;
+    transactionDate?: string;
+    tagIds?: string[];
+  },
+): Promise<CreatedTransaction> {
+  return api.post<CreatedTransaction>('/transactions', {
+    accountId: data.accountId,
+    amount: data.amount,
+    payeeName: data.payeeName ?? `E2E Split ${uniqueId()}`,
+    transactionDate: data.transactionDate ?? new Date().toISOString().slice(0, 10),
+    currencyCode: 'USD',
+    splits: data.splits,
+    ...(data.tagIds !== undefined ? { tagIds: data.tagIds } : {}),
+  });
+}
+
 export interface CreatedScheduledTransaction {
   id: string;
   name: string;
@@ -205,9 +261,15 @@ export function createScheduledTransaction(
     frequency?: string;
     nextDueDate?: string;
     currencyCode?: string;
+    reminderDaysBefore?: number;
+    /** A transfer out of `accountId` into `transferAccountId`; the amount is the source leg (negative). */
+    isTransfer?: boolean;
+    transferAccountId?: string;
   },
 ): Promise<CreatedScheduledTransaction> {
   return api.post<CreatedScheduledTransaction>('/scheduled-transactions', {
+    ...(data.reminderDaysBefore !== undefined && { reminderDaysBefore: data.reminderDaysBefore }),
+    ...(data.isTransfer && { isTransfer: true, transferAccountId: data.transferAccountId }),
     accountId: data.accountId,
     name: data.name ?? `E2E Schedule ${uniqueId()}`,
     amount: data.amount ?? -100,
@@ -386,6 +448,8 @@ export function createBudget(
     budgetType?: 'MONTHLY' | 'ANNUAL' | 'PAY_PERIOD';
     strategy?: 'FIXED' | 'ROLLOVER' | 'ZERO_BASED' | 'FIFTY_THIRTY_TWENTY' | 'BUCKET';
     baseIncome?: number;
+    /** `budgets.config`, e.g. `{ excludedAccountIds: [...] }`. */
+    config?: Record<string, unknown>;
   } = {},
 ): Promise<CreatedBudget> {
   const now = new Date();
@@ -397,6 +461,7 @@ export function createBudget(
     budgetType: data.budgetType ?? 'MONTHLY',
     strategy: data.strategy ?? 'FIXED',
     ...(data.baseIncome !== undefined ? { baseIncome: data.baseIncome } : {}),
+    ...(data.config !== undefined ? { config: data.config } : {}),
   });
 }
 
@@ -468,9 +533,51 @@ export interface CreatedCustomReport {
 // report so the viewer/open path can be exercised.
 export function createCustomReport(
   api: ApiClient,
-  data: { name?: string } = {},
+  data: { name?: string; filters?: { payeeIds?: string[]; categoryIds?: string[] } } = {},
 ): Promise<CreatedCustomReport> {
   return api.post<CreatedCustomReport>('/reports/custom', {
     name: data.name ?? `E2E Report ${uniqueId()}`,
+    ...(data.filters !== undefined ? { filters: data.filters } : {}),
+  });
+}
+
+export interface CreatedTransactionRule {
+  id: string;
+  name: string;
+}
+
+// A rule that adds the given tags to a created transaction whose description
+// contains `match`; the tag ids sit in the rule's `actions` JSONB.
+export function createTagRule(
+  api: ApiClient,
+  data: { tagIds: string[]; name?: string; match?: string },
+): Promise<CreatedTransactionRule> {
+  return api.post<CreatedTransactionRule>('/transaction-rules', {
+    name: data.name ?? `E2E Rule ${uniqueId()}`,
+    triggers: ['create'],
+    condition: { field: 'description', op: 'contains', value: data.match ?? 'e2e-rule-match' },
+    actions: [{ type: 'add_tags', tagIds: data.tagIds }],
+  });
+}
+
+export interface CreatedReceiptParser {
+  id: string;
+  name: string;
+}
+
+// A receipt profile whose definition names `defaultCategoryId` (JSONB, no
+// foreign key); the minimal valid version 2 definition reads only a total.
+export function createReceiptParser(
+  api: ApiClient,
+  data: { defaultCategoryId: string; name?: string },
+): Promise<CreatedReceiptParser> {
+  return api.post<CreatedReceiptParser>('/email-receipt-parsers', {
+    name: data.name ?? `E2E Receipt Profile ${uniqueId()}`,
+    fromDomains: ['shop.example.com'],
+    definition: {
+      version: 2,
+      total: ['Order total: {amount}'],
+      defaultCategoryId: data.defaultCategoryId,
+    },
   });
 }

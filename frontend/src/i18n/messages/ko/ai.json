@@ -1,7 +1,8 @@
 {
   "page": {
     "title": "AI 어시스턴트",
-    "subtitle": "자연어로 재정에 관한 질문을 하세요"
+    "subtitle": "자연어로 재정에 관한 질문을 하세요",
+    "eyebrow": "어시스턴트"
   },
   "bubble": {
     "launcherAriaLabel": "AI 어시스턴트 열기",
@@ -138,6 +139,8 @@
     "rowSkippedBadge": "건너뜀",
     "reconciledBadge": "조정됨",
     "reconciledWarning": "이 거래는 조정되었습니다. 변경하면 완료된 조정에 영향을 줍니다.",
+    "splitLineDeleteNote": "이 작업은 {date}의 {payee} 분할 거래에서 이 이체 줄만 제거하고 분할 합계를 다시 계산합니다. 분할과 다른 줄은 그대로 남습니다.",
+    "splitLineDeleteNoteNoPayee": "이 작업은 {date}의 분할 거래에서 이 이체 줄만 제거하고 분할 합계를 다시 계산합니다. 분할과 다른 줄은 그대로 남습니다.",
     "investmentActions": {
       "BUY": "매수",
       "SELL": "매도",
@@ -232,7 +235,7 @@
     "tagColor": "색상",
     "tagIcon": "아이콘",
     "tagRemovedFrom": "제거 대상",
-    "tagCarriedCount": "{count, plural, =0 {거래 없음} other {# 개의 거래 및 분할 항목}}",
+    "tagCarriedCount": "{count, plural, =0 {기록 없음} other {# 개의 기록 (거래, 분할 항목, 예약 거래, 증권)}}",
     "createRuleTitle": "이 규칙을 만들까요?",
     "updateRuleTitle": "이 규칙 수정을 적용할까요?",
     "deleteRuleTitle": "이 규칙을 삭제할까요?",

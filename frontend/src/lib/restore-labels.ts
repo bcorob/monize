@@ -30,6 +30,9 @@ export const RESTORE_LABELS: Record<string, string | { translationKey: string }>
   transactionTags: 'Transaction Tags',
   transactionSplitTags: 'Transaction Split Tags',
   investmentTransactions: 'Investment Transactions',
+  investmentTransactionCharges: {
+    translationKey: 'restoreResult.counts.investmentTransactionCharges',
+  },
   loanRateChanges: 'Loan Rate Changes',
   loanFees: 'Mortgage Fees',
   loanScenarios: 'Loan Scenarios',
@@ -64,6 +67,7 @@ export const RESTORE_LABELS: Record<string, string | { translationKey: string }>
   gemStrategyAccounts: 'GEM Strategy Accounts',
   gemStrategyAssets: 'GEM Strategy Assets',
   gemStrategySignals: 'GEM Strategy Signals',
+  deletedTransactions: { translationKey: 'restoreResult.counts.deletedTransactions' },
   sharedGroups: { translationKey: 'restoreResult.counts.sharedGroups' },
   sharedParticipants: { translationKey: 'restoreResult.counts.sharedParticipants' },
   sharedEntries: { translationKey: 'restoreResult.counts.sharedEntries' },

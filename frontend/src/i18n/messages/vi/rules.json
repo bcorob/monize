@@ -4,7 +4,8 @@
     "subtitle": "Tự động điền thẻ, danh mục và người nhận khi một giao dịch được tạo hoặc nhập",
     "createButton": "Tạo quy tắc",
     "loading": "Đang tải quy tắc...",
-    "totalCount": "{count, plural, other {# quy tắc}}"
+    "totalCount": "{count, plural, other {# quy tắc}}",
+    "eyebrow": "Tự động hóa"
   },
   "empty": {
     "title": "Chưa có quy tắc nào",
@@ -232,6 +233,7 @@
       "directionFrom": "Thu: tiền đến từ tài khoản khác",
       "clearCategory": "Xóa danh mục",
       "clearCategoryHelp": "Giao dịch chuyển khoản không có danh mục. Tắt để giữ danh mục mà giao dịch đã có.",
+      "convertCategory": "Danh mục cho khoản chuyển (tùy chọn)",
       "splitPayee": "Người nhận của giao dịch (tùy chọn)",
       "splitHint": "Mỗi phần lấy số tiền từ một giá trị bắt được trong các mẫu ở trên, hoặc lấy phần còn lại. Các phần phải cộng lại bằng số tiền của giao dịch, nếu không quy tắc sẽ bỏ qua giao dịch đó.",
       "splitNoCaptures": "Chưa có giá trị bắt nào được định nghĩa. Hãy đặt một tên trong dấu ngoặc nhọn ở một mẫu phía trên, ví dụ PRINCIPAL: {example}, để dùng làm số tiền ở đây.",
@@ -277,7 +279,8 @@
         "interestCategory": "Danh mục lãi (không bắt buộc)",
         "interestCategoryPlaceholder": "Danh mục lãi riêng của khoản vay",
         "autoPostTitle": "Khoản thanh toán theo lịch của khoản vay tự đăng",
-        "autoPostBody": "Tự động đăng đang được bật cho khoản thanh toán theo lịch của khoản vay này, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán sẽ cùng trả cho một kỳ trả góp. Hãy tắt tự động đăng trên khoản thanh toán theo lịch."
+        "autoPostBody": "Tự động đăng đang được bật cho khoản thanh toán theo lịch của khoản vay này, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán sẽ cùng trả cho một kỳ trả góp. Hãy tắt tự động đăng trên khoản thanh toán theo lịch.",
+        "autoPostBodyOccurrence": "Một kỳ trả góp sắp tới của khoản thanh toán theo lịch của khoản vay này được đặt tự đăng, vì vậy nó và khoản ghi nợ ngân hàng mà quy tắc này thanh toán đều có thể trả kỳ đó. Hãy tắt tự động đăng cho kỳ đó trong Chỉnh sửa lần xuất hiện."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "đã đối chiếu và bị khóa",
-      "transfer_leg_category": "là giao dịch chuyển khoản, không có danh mục",
+      "transfer_category_on_category_row": "đây không phải là chuyển khoản, và danh mục chuyển khoản chỉ dùng được cho chuyển khoản",
       "split_category": "đã được chia nhỏ nên danh mục thuộc về các phần chia",
       "cross_owner_transfer_payee": "là chuyển khoản cho chủ sở hữu khác, người nhận của nó quy tắc này không được thay đổi",
       "empty_render": "văn bản của một hành động bị trống đối với nó",

@@ -180,7 +180,8 @@
       "saved": "Voorkeuren opgeslagen",
       "saveFailed": "Opslaan van voorkeuren mislukt",
       "themeSaveFailed": "Opslaan van thema mislukt",
-      "colorThemeSaveFailed": "Opslaan van kleurthema mislukt"
+      "colorThemeSaveFailed": "Opslaan van kleurthema mislukt",
+      "uiStyleSaveFailed": "Interfacestijl opslaan mislukt"
     },
     "browserLocale": "Browserinstelling gebruiken (automatisch detecteren)",
     "numberFormatOptions": {
@@ -204,8 +205,25 @@
       "light": "Licht",
       "dark": "Donker"
     },
+    "uiStyleLabel": "Interfacestijl",
+    "uiStyleHint": "Wijzigt typografie, vormen en tabelstijl. Werkt met elk kleurthema.",
+    "uiStyleOptions": {
+      "standard": {
+        "name": "Standaard",
+        "description": "De vertrouwde Monize-look."
+      },
+      "folio": {
+        "name": "Folio",
+        "description": "Geïnspireerd op het grootboek: koppen met schreef, tabellen met lijnen, rechte hoeken."
+      },
+      "pebble": {
+        "name": "Kiezel",
+        "description": "Vet lettertype, afgeronde kleurvlakken en pilvormige knoppen."
+      }
+    },
     "colorThemeLabel": "Kleurthema",
     "colorThemeHint": "Voorbeelden gebruiken je huidige lichte of donkere modus.",
+    "colorThemeStyleHint": "De kleurthema’s die voor de stijl {style} zijn gemaakt, worden getoond.",
     "colorThemeOptions": {
       "default": "Standaard",
       "latte": "Latte",
@@ -219,6 +237,8 @@
       "dracula": "Dracula",
       "tokyonight": "Tokyo Night",
       "rosepine": "Rosé Pine",
+      "ledger": "Grootboek",
+      "studio": "Studio",
       "midnight": "Midnight",
       "highcontrast": "Hoog contrast",
       "colorblind": "Kleurenblindveilig"
@@ -250,7 +270,13 @@
     "mobileTabs": {
       "intro": "Kies maximaal drie tabbladen voor de balk onder aan je telefoon of tablet. De knop Toevoegen en Meer zijn er altijd.",
       "slotLabel": "Tabblad {number}",
-      "none": "Geen"
+      "none": "Geen",
+      "addOpensLabel": "De knop + opent",
+      "addOpensOptions": {
+        "quickAdd": "Snel toevoegen",
+        "fullForm": "Formulier Nieuwe transactie"
+      },
+      "addOpensHelp": "Geldt waar de knop + een nieuwe transactie start: op de pagina Transacties en op een pagina die zelf niets heeft om toe te voegen. Snel toevoegen heeft een knop Volledig formulier voor de rest."
     }
   },
   "notifications": {
@@ -555,10 +581,12 @@
         "customReports": "Aangepaste rapporten, tags en importtoewijzingen",
         "actionHistory": "Actiegeschiedenis (ongedaan maken/opnieuw)",
         "rules": "Alle transactieregels",
-        "institutions": "Financiële instellingen"
+        "institutions": "Financiële instellingen",
+        "deletedTransactions": "Het overzicht van verwijderde transacties"
       },
       "optionalHeading": "Optioneel ook verwijderen:",
       "accountsOption": "Rekeningen",
+      "accountsOptionDetail": "Verwijdert ook de beleggingsrapporten en Monte Carlo-scenario's die een rekening noemen.",
       "categoriesOption": "Categorieën",
       "payeesOption": "Begunstigden",
       "currencyPreferencesOption": "Valutavoorkeuren",
@@ -671,6 +699,39 @@
     },
     "relative": {
       "never": "Nooit"
+    }
+  },
+  "connectedApps": {
+    "heading": "Gekoppelde apps",
+    "description": "Apps die je via het toestemmingsscherm toegang hebt gegeven tot je Monize-account, zoals AI-assistenten die via MCP zijn gekoppeld. Elke regel begint met de bestemming van de autorisaties van de app, want de naam van een app is wat ze zelf heeft gekozen. Trek de toegang in van elke app die je niet herkent.",
+    "emptyTitle": "Geen gekoppelde apps",
+    "emptyDescription": "Als je op het toestemmingsscherm van Monize een app toestaat, verschijnt die hier.",
+    "loadError": "Gekoppelde apps konden niet worden geladen, dus deze lijst is mogelijk niet volledig.",
+    "retryButton": "Opnieuw proberen",
+    "callsItself": "Noemt zichzelf “{name}”",
+    "destinationUnknown": "Bestemming onbekend",
+    "registrationExpired": "Registratie verlopen; de app registreert zich opnieuw wanneer ze weer verbinding maakt",
+    "scopes": {
+      "read": "Lezen",
+      "write": "Schrijven"
+    },
+    "connectedOn": "Gekoppeld op {date}",
+    "lastUsed": "Laatst gebruikt {time}",
+    "notUsedYet": "Nog niet gebruikt",
+    "expiresOn": "Toegang eindigt op {date}",
+    "separator": " · ",
+    "revokeButton": "Intrekken",
+    "revokeAriaLabel": "{name} intrekken",
+    "revokeModal": {
+      "title": "Deze app intrekken?",
+      "message": "“{name}” verliest direct de toegang tot je Monize-account. Om de app opnieuw te gebruiken, koppel je hem opnieuw vanuit de app.",
+      "confirmLabel": "Intrekken",
+      "revoking": "Intrekken..."
+    },
+    "toasts": {
+      "loadFailed": "Gekoppelde apps konden niet worden geladen",
+      "revoked": "App ingetrokken",
+      "revokeFailed": "De app kon niet worden ingetrokken"
     }
   },
   "autoBackup": {
@@ -873,7 +934,18 @@
         "sharedPostings": "Persoonlijke boekingen van gedeelde uitgaven",
         "sharedLedgerLinks": "Gekoppelde persoonlijke transacties",
         "budgetBuckets": "Budgetpotjes",
-        "budgetPeriodBuckets": "Budgetperiodepotjes"
+        "budgetPeriodBuckets": "Budgetperiodepotjes",
+        "investmentTransactionCharges": "Beleggingskosten en -belastingen",
+        "deletedTransactions": "Verwijderde transacties"
+      },
+      "delegationRowsLost": "Items voor gedeelde toegang die niet konden worden hersteld: {count}. Dit zijn machtigingen, of favorieten of uitsluitingen van het nettovermogen die een andere gebruiker op een van uw rekeningen heeft ingesteld. De rekening staat niet in de back-up, of het delen is verwijderd. Deel de rekening opnieuw met die gebruiker.",
+      "delegationRowsKept": "Items voor gedeelde toegang die bewaard zijn: {count}. Mensen met wie u rekeningen deelt, behouden hun toegang, favorieten en uitsluitingen van het nettovermogen op de herstelde rekeningen.",
+      "severedReferences": "Sommige rijen verwezen naar gegevens die niet in de back-up staan. Ze zijn hersteld zonder die koppeling:",
+      "severedReferenceKind": {
+        "transactions_linked_transaction_id": "Overboekingen van of naar een andere gebruiker die hun gekoppelde transactie kwijt zijn: {count}. De kant van de andere gebruiker staat niet in uw back-up.",
+        "accounts_institution_id": "Rekeningen die hun instelling kwijt zijn: {count}. De back-up bevat die niet. Kies de instelling opnieuw bij de rekening.",
+        "budget_categories_bucket_id": "Budgetcategorieën die hun bucket kwijt zijn: {count}. Ze tellen als niet toegewezen.",
+        "other": "Rijen die een koppeling kwijt zijn ({name}): {count}."
       }
     },
     "storedBackups": {
@@ -1088,6 +1160,7 @@
     "sharedAccess": "Gedeelde toegang",
     "emergencyAccess": "Noodtoegang",
     "apiAccess": "API-toegang",
+    "connectedApps": "Gekoppelde apps",
     "aiSettings": "AI-instellingen",
     "emailReceipts": "E-mailbonnen",
     "backupRestore": "Back-up en herstel",

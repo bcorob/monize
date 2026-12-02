@@ -16,7 +16,10 @@
     "summaryTotal": "分类总数",
     "summaryIncome": "收入分类",
     "summaryExpense": "支出分类",
-    "summaryTopLevel": "顶级分类"
+    "summaryTopLevel": "顶级分类",
+    "eyebrow": "分类总表",
+    "filterTransfers": "转账（{count}）",
+    "summaryTransfer": "转账类别"
   },
   "empty": {
     "heading": "尚无分类",
@@ -69,7 +72,8 @@
     "iconNone": "无图标",
     "descriptionLabel": "描述（可选）",
     "submitCreate": "创建分类",
-    "submitUpdate": "更新分类"
+    "submitUpdate": "更新分类",
+    "typeTransfer": "转账"
   },
   "list": {
     "emptyHeading": "未找到分类",
@@ -83,15 +87,17 @@
     "badgeExpense": "支出",
     "systemBadge": "（系统）",
     "inheritedColorTitle": "继承自父分类",
-    "viewTransactionsTitle": "查看此分类的交易"
+    "viewTransactionsTitle": "查看此分类的交易",
+    "badgeTransfer": "转账"
   },
   "deleteDialog": {
     "title": "删除 \"{name}\"",
     "checkingUsage": "检查使用情况...",
-    "usedBy": "此分类被 {count, plural, one {# 项} other {# 项}}（交易和/或定期账单及存款）使用。",
+    "usedBy": "此分类被 {count, plural, other {# 条记录}}使用：交易、计划账单和存款、预算、规则、报表等。",
     "reassignLabel": "重新分配至：",
     "leaveUncategorized": "保留未分类",
     "safeToDelete": "此分类未被使用，可以安全删除。",
+    "usageUnknown": "无法检查此分类在哪里被使用。如果仍有内容在使用它，删除将被拒绝，且不会有任何更改。",
     "cannotUndo": "此操作无法撤销。"
   },
   "validation": {

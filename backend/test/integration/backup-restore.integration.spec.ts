@@ -275,12 +275,12 @@ describe("Backup export/restore round-trip (integration)", () => {
     );
 
     await dataSource.query(
-      `INSERT INTO categories (id, user_id, name, is_income) VALUES ($1, $2, 'Food', false)`,
+      `INSERT INTO categories (id, user_id, name, category_type) VALUES ($1, $2, 'Food', 'expense')`,
       [ids.parentCategoryId, userId],
     );
     await dataSource.query(
-      `INSERT INTO categories (id, user_id, parent_id, name, is_income)
-       VALUES ($1, $2, $3, 'Groceries', false)`,
+      `INSERT INTO categories (id, user_id, parent_id, name, category_type)
+       VALUES ($1, $2, $3, 'Groceries', 'expense')`,
       [ids.childCategoryId, userId, ids.parentCategoryId],
     );
 
@@ -1099,6 +1099,259 @@ describe("Backup export/restore round-trip (integration)", () => {
         body: "Rent moved to the 15th",
       },
     ]);
+  });
+
+  describe("investment charge lines (docs/specs/investment-charges.md)", () => {
+    /** A dividend of 10.00 gross with three tax lines and an income category. */
+    const seedDividend = async (userId: string): Promise<string> => {
+      const ids = await seedUserData(userId);
+      const [tax] = await dataSource.query(
+        `INSERT INTO categories (user_id, name, category_type)
+         VALUES ($1, 'Withholding tax', 'expense') RETURNING id`,
+        [userId],
+      );
+      const [income] = await dataSource.query(
+        `INSERT INTO categories (user_id, name, category_type)
+         VALUES ($1, 'Dividend income', 'income') RETURNING id`,
+        [userId],
+      );
+      const id = randomUUID();
+      // One transaction: the row's commission is the sum of its lines, checked
+      // at commit (INV-CHARGE-001).
+      await dataSource.transaction(async (m) => {
+        await m.query(
+          `INSERT INTO investment_transactions
+             (id, user_id, account_id, security_id, action, transaction_date,
+              price, commission, total_amount, income_category_id)
+           VALUES ($1, $2, $3, $4, 'DIVIDEND', '2026-02-15', 10, 2.5, 7.5, $5)`,
+          [id, userId, ids.accountId, ids.securityId, income.id],
+        );
+        await m.query(
+          `INSERT INTO investment_transaction_charges
+             (user_id, investment_transaction_id, kind, amount, category_id,
+              memo, sort_order)
+           VALUES ($1, $2, 'TAX', 1.50, $3, 'Federal', 0),
+                  ($1, $2, 'TAX', 0.94, $3, NULL, 1),
+                  ($1, $2, 'TAX', 0.06, NULL, 'Surcharge', 2)`,
+          [userId, id, tax.id],
+        );
+      });
+      return id;
+    };
+
+    const restoredDividend = (userId: string) =>
+      dataSource.query(
+        `SELECT it.commission::text AS commission,
+                it.total_amount::text AS total,
+                ic.name AS income_category,
+                (SELECT json_agg(json_build_object(
+                          'kind', c.kind, 'amount', c.amount::text,
+                          'category', cc.name, 'memo', c.memo,
+                          'needsReview', c.needs_review)
+                        ORDER BY c.sort_order)
+                   FROM investment_transaction_charges c
+                   LEFT JOIN categories cc ON cc.id = c.category_id
+                  WHERE c.investment_transaction_id = it.id
+                    AND c.user_id = it.user_id) AS lines
+           FROM investment_transactions it
+           LEFT JOIN categories ic ON ic.id = it.income_category_id
+          WHERE it.user_id = $1 AND it.action = 'DIVIDEND'`,
+        [userId],
+      );
+
+    it("round-trips a row's lines, their categories and its income category", async () => {
+      const userA = await createTestUserDirect(dataSource, {
+        email: "charges-a@example.com",
+      });
+      const userB = await createTestUserDirect(dataSource, {
+        email: "charges-b@example.com",
+      });
+      await seedDividend(userA.id);
+
+      const { buffer: backup } = await withUserContext(userA.id, () =>
+        service.exportToBuffer(userA.id),
+      );
+      const exported = JSON.parse(gunzipSync(backup).toString("utf-8"));
+      expect(exported.investment_transaction_charges).toHaveLength(3);
+
+      await withUserContext(userB.id, () =>
+        service.restoreData(userB.id, {
+          compressedData: backup,
+          password: PASSWORD,
+        }),
+      );
+
+      // The restored user's own rows, pointing at their own restored
+      // categories: every reference was remapped, none left at user A's.
+      expect(await restoredDividend(userB.id)).toEqual([
+        {
+          commission: "2.50000000",
+          total: "7.50000000",
+          income_category: "Dividend income",
+          lines: [
+            {
+              kind: "TAX",
+              amount: "1.50000000",
+              category: "Withholding tax",
+              memo: "Federal",
+              needsReview: false,
+            },
+            {
+              kind: "TAX",
+              amount: "0.94000000",
+              category: "Withholding tax",
+              memo: null,
+              needsReview: false,
+            },
+            {
+              kind: "TAX",
+              amount: "0.06000000",
+              category: null,
+              memo: "Surcharge",
+              needsReview: false,
+            },
+          ],
+        },
+      ]);
+      expect(
+        await dataSource.query(
+          `SELECT 1 FROM investment_transaction_charges c
+             JOIN categories cat ON cat.id = c.category_id
+            WHERE c.user_id = $1 AND cat.user_id <> $1`,
+          [userB.id],
+        ),
+      ).toEqual([]);
+    });
+
+    it("gives the commission of an artifact older than charge lines its line (spec 11.2, 11.3)", async () => {
+      const userA = await createTestUserDirect(dataSource, {
+        email: "charges-old-a@example.com",
+      });
+      const userB = await createTestUserDirect(dataSource, {
+        email: "charges-old-b@example.com",
+      });
+      await seedDividend(userA.id);
+      const { buffer } = await withUserContext(userA.id, () =>
+        service.exportToBuffer(userA.id),
+      );
+      // As a release before the table wrote it: no lines member, no income
+      // category column, and no marker naming a migration that has them.
+      const {
+        investment_transaction_charges: _lines,
+        producedBy: _producedBy,
+        ...older
+      } = JSON.parse(gunzipSync(buffer).toString("utf-8"));
+      const legacy = {
+        ...older,
+        investment_transactions: older.investment_transactions.map(
+          ({ income_category_id: _income, ...row }: Record<string, unknown>) =>
+            row,
+        ),
+      };
+
+      await withUserContext(userB.id, () =>
+        service.restoreData(userB.id, {
+          compressedData: gzipSync(Buffer.from(JSON.stringify(legacy))),
+          password: PASSWORD,
+        }),
+      );
+
+      // The deposit and the charge are both kept, as one FEE line marked for
+      // review: a distribution with no linked cash row to read its source from.
+      expect(await restoredDividend(userB.id)).toEqual([
+        {
+          commission: "2.50000000",
+          total: "7.50000000",
+          income_category: null,
+          lines: [
+            {
+              kind: "FEE",
+              amount: "2.50000000",
+              category: null,
+              memo: null,
+              needsReview: true,
+            },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("carries the deleted-transactions audit through an export and restore, (#777)", async () => {
+    const userA = await createTestUserDirect(dataSource, {
+      email: "audit-a@example.com",
+    });
+    const userB = await createTestUserDirect(dataSource, {
+      email: "audit-b@example.com",
+    });
+    const gone = randomUUID();
+    await dataSource.query(
+      `INSERT INTO deleted_transactions
+         (user_id, transaction_id, account_name, transaction_date, amount, currency_code,
+          payee_name, is_transfer, snapshot, deleted_via)
+       VALUES ($1, $2, 'Old account', '2026-05-01', -12.5, 'USD', 'Corner Shop', false,
+               '{"splits": []}', 'app')`,
+      [userA.id, gone],
+    );
+
+    // An author that was the owner, another author, and a date from the future.
+    const byOwner = randomUUID();
+    const byStranger = randomUUID();
+    const future = randomUUID();
+    const insertRecord = (tx: string, by: string | null, at: string) =>
+      dataSource.query(
+        `INSERT INTO deleted_transactions
+           (user_id, transaction_id, transaction_date, amount, currency_code,
+            is_transfer, snapshot, deleted_by, deleted_by_kind, deleted_at)
+         VALUES ($1, $2, '2026-05-02', -1, 'USD', false, $5, $3,
+                 CASE WHEN $3::uuid = $1::uuid THEN 'self' ELSE 'delegate' END, $4)`,
+        [userA.id, tx, by, at, JSON.stringify({ id: tx })],
+      );
+    await insertRecord(byOwner, userA.id, "2026-05-02T10:00:00Z");
+    await insertRecord(byStranger, randomUUID(), "2026-05-02T10:00:00Z");
+    await insertRecord(future, null, "2999-01-01T00:00:00Z");
+
+    const { buffer: backup } = await withUserContext(userA.id, () =>
+      service.exportToBuffer(userA.id),
+    );
+    expect(
+      JSON.parse(gunzipSync(backup).toString("utf-8")).deleted_transactions,
+    ).toHaveLength(4);
+
+    await withUserContext(userB.id, () =>
+      service.restoreData(userB.id, {
+        compressedData: backup,
+        password: PASSWORD,
+      }),
+    );
+
+    const restored = await dataSource.query(
+      `SELECT transaction_id, account_name, amount, payee_name, deleted_via, deleted_by, deleted_by_kind, snapshot, deleted_at
+         FROM deleted_transactions WHERE user_id = $1`,
+      [userB.id],
+    );
+    expect(restored).toHaveLength(4);
+    const byTx = new Map<string, any>(
+      restored.map((r: any) => [r.transaction_id, r]),
+    );
+    expect(byTx.get(byOwner).deleted_by).toBe(userB.id);
+    expect(byTx.get(byStranger).deleted_by).toBeNull();
+    // Written NULL by the export, the relation is kept; the snapshot is as it was.
+    expect(byTx.get(byStranger).deleted_by_kind).toBe("delegate");
+    expect(byTx.get(byOwner).deleted_by_kind).toBe("self");
+    expect(byTx.get(byStranger).snapshot).toEqual({ id: byStranger });
+    expect(new Date(byTx.get(future).deleted_at).getTime()).toBeLessThanOrEqual(
+      Date.now(),
+    );
+    expect(restored.find((r: any) => r.transaction_id === gone)).toMatchObject({
+      transaction_id: gone,
+      account_name: "Old account",
+      payee_name: "Corner Shop",
+      deleted_via: "app",
+    });
+    expect(
+      Number(restored.find((r: any) => r.transaction_id === gone).amount),
+    ).toBe(-12.5);
   });
 
   it("keeps a security's bond link where this deployment's catalog has the program and restores it unlinked elsewhere, with the series of its transactions", async () => {
@@ -2161,6 +2414,144 @@ describe("Backup export/restore round-trip (integration)", () => {
   });
 
   /**
+   * Issue #2400: a backup taken before the importer's PENDING IMPORT note was
+   * retired brings the note back in, and one taken before
+   * transactions.amount_is_provisional existed carries the state only in the
+   * text. The restore flags the marked transfer legs of the second, strips the
+   * note from the transfer legs of both, and leaves a non-transfer row's text
+   * and a confirmed leg's flag alone (restore-legacy-normalizations.ts).
+   */
+  describe("the retired PENDING IMPORT note in an older artifact", () => {
+    const NOTE =
+      "\u26a0\ufe0f PENDING IMPORT: Amount may need adjustment when importing the other account.";
+    const AFTER_IMPORTER_WROTE_THE_COLUMN =
+      "20261125150107_transactions_amount_is_provisional_backfill_repeat.sql";
+
+    /** Exports a user whose transfer legs carry the note, unflagged. */
+    async function exportedWithNotes(): Promise<Record<string, unknown>> {
+      const user = await createTestUserDirect(dataSource, {
+        email: `pending-note-${randomUUID()}@example.com`,
+      });
+      const ids = await seedUserData(user.id);
+      const setDescription = (id: string, description: string) =>
+        dataSource.query(
+          `UPDATE transactions SET description = $2 WHERE id = $1`,
+          [id, description],
+        );
+      await setDescription(ids.transferInTxId, `Rent ${NOTE}`);
+      await setDescription(ids.transferOutTxId, NOTE);
+      await setDescription(ids.expenseTxId, NOTE);
+      const { buffer } = await withUserContext(user.id, () =>
+        service.exportToBuffer(user.id),
+      );
+      return JSON.parse(gunzipSync(buffer).toString("utf-8"));
+    }
+
+    /** Restores `doc` into a new user and reads back the three rows. */
+    async function restoredRows(doc: Record<string, unknown>) {
+      const target = await createTestUserDirect(dataSource, {
+        email: `pending-note-target-${randomUUID()}@example.com`,
+      });
+      await withUserContext(target.id, () =>
+        service.restoreData(target.id, {
+          compressedData: gzipSync(Buffer.from(JSON.stringify(doc))),
+          password: PASSWORD,
+        }),
+      );
+      const rows: Array<{
+        transaction_date: string;
+        amount: string;
+        description: string | null;
+        amount_is_provisional: boolean;
+      }> = await dataSource.query(
+        `SELECT TO_CHAR(transaction_date, 'YYYY-MM-DD') AS transaction_date,
+                amount, description, amount_is_provisional
+           FROM transactions
+          WHERE user_id = $1
+            AND transaction_date IN ('2026-01-15', '2026-01-17')`,
+        [target.id],
+      );
+      const pick = (date: string, sign: number) => {
+        const row = rows.find(
+          (r) =>
+            r.transaction_date === date && Math.sign(Number(r.amount)) === sign,
+        );
+        if (!row) throw new Error(`no restored row on ${date}`);
+        return {
+          description: row.description,
+          provisional: row.amount_is_provisional,
+        };
+      };
+      return {
+        transferIn: pick("2026-01-17", 1),
+        transferOut: pick("2026-01-17", -1),
+        expense: pick("2026-01-15", -1),
+      };
+    }
+
+    it("restores a pre-column artifact's marked legs flagged and without the note", async () => {
+      const doc = await exportedWithNotes();
+      const { producedBy: _p, ...markerless } = doc;
+      const preColumn = {
+        ...markerless,
+        transactions: (doc.transactions as Record<string, unknown>[]).map(
+          ({ amount_is_provisional: _f, ...row }) => row,
+        ),
+      };
+
+      const rows = await restoredRows(preColumn);
+
+      expect(rows.transferIn).toEqual({
+        description: "Rent",
+        provisional: true,
+      });
+      expect(rows.transferOut).toEqual({
+        description: null,
+        provisional: true,
+      });
+      // Not a transfer leg: the reader's own text, never the importer's state.
+      expect(rows.expense).toEqual({ description: NOTE, provisional: false });
+    });
+
+    it("strips the note from a later artifact's confirmed legs and leaves them confirmed", async () => {
+      // From this schema on a reader could confirm a leg, which clears the
+      // flag and keeps the note; flagging by the text would undo that.
+      const doc = await exportedWithNotes();
+      const rows = await restoredRows({
+        ...doc,
+        producedBy: { schemaMigration: AFTER_IMPORTER_WROTE_THE_COLUMN },
+      });
+
+      expect(rows.transferIn).toEqual({
+        description: "Rent",
+        provisional: false,
+      });
+      expect(rows.transferOut).toEqual({
+        description: null,
+        provisional: false,
+      });
+      expect(rows.expense).toEqual({ description: NOTE, provisional: false });
+    });
+
+    it("leaves an artifact with the column and no marker as stored", async () => {
+      // No positive evidence that it predates the strip.
+      const doc = await exportedWithNotes();
+      const { producedBy: _p, ...markerless } = doc;
+
+      const rows = await restoredRows(markerless);
+
+      expect(rows.transferIn).toEqual({
+        description: `Rent ${NOTE}`,
+        provisional: false,
+      });
+      expect(rows.transferOut).toEqual({
+        description: NOTE,
+        provisional: false,
+      });
+    });
+  });
+
+  /**
    * A26-S06-04: a migration that changes what a stored value means backfills the
    * rows it finds once; a restore of an older artifact brings the old meaning
    * back in. `skip_price_updates` used to be overridden by a provider and is now
@@ -2368,6 +2759,136 @@ describe("Backup export/restore round-trip (integration)", () => {
       });
       const { doc } = await exportedDocument(user.id);
       expect(doc.producedBy).toEqual({ schemaMigration: null });
+    });
+  });
+
+  describe("delegations across a replace restore", () => {
+    // synchronize:true builds these tables without the account foreign key that
+    // database/schema.sql declares (ON DELETE CASCADE), and the cascade is what
+    // the replace restore's wipe trips over. Declare it as the schema does.
+    beforeAll(async () => {
+      for (const table of [
+        "account_delegate_grants",
+        "delegate_account_favourites",
+        "delegate_net_worth_exclusions",
+      ]) {
+        await dataSource.query(
+          `ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${table}_account_cascade`,
+        );
+        await dataSource.query(
+          `ALTER TABLE ${table} ADD CONSTRAINT ${table}_account_cascade
+             FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE`,
+        );
+      }
+    });
+
+    it("keeps a delegate's grant, favourite and exclusion on the restored account", async () => {
+      const owner = await createTestUserDirect(dataSource, {
+        email: "deleg-owner@example.com",
+      });
+      const delegate = await createTestUserDirect(dataSource, {
+        email: "deleg-delegate@example.com",
+      });
+      const seeded = await seedUserData(owner.id);
+      const [{ id: delegationId }] = await dataSource.query(
+        `INSERT INTO account_delegates (owner_user_id, delegate_user_id, status)
+         VALUES ($1, $2, 'active') RETURNING id`,
+        [owner.id, delegate.id],
+      );
+      await dataSource.query(
+        `INSERT INTO account_delegate_grants (delegation_id, account_id, can_read, is_joint)
+         VALUES ($1, $2, true, true)`,
+        [delegationId, seeded.accountId],
+      );
+      await dataSource.query(
+        `INSERT INTO delegate_account_favourites (delegate_user_id, account_id, sort_order)
+         VALUES ($1, $2, 4)`,
+        [delegate.id, seeded.accountId],
+      );
+      await dataSource.query(
+        `INSERT INTO delegate_net_worth_exclusions (delegate_user_id, account_id)
+         VALUES ($1, $2)`,
+        [delegate.id, seeded.accountId],
+      );
+
+      const { buffer } = await withUserContext(owner.id, () =>
+        service.exportToBuffer(owner.id),
+      );
+      const result = await withUserContext(owner.id, () =>
+        service.restoreData(owner.id, {
+          compressedData: buffer,
+          password: PASSWORD,
+        }),
+      );
+
+      // The restore mints fresh account ids; the rows follow the account.
+      const [{ id: newAccountId }] = await dataSource.query(
+        `SELECT id FROM accounts WHERE user_id = $1 AND name = 'Checking'`,
+        [owner.id],
+      );
+      expect(newAccountId).not.toBe(seeded.accountId);
+      const grants = await dataSource.query(
+        `SELECT is_joint FROM account_delegate_grants
+          WHERE delegation_id = $1 AND account_id = $2`,
+        [delegationId, newAccountId],
+      );
+      expect(grants).toEqual([{ is_joint: true }]);
+      const favourites = await dataSource.query(
+        `SELECT sort_order FROM delegate_account_favourites
+          WHERE delegate_user_id = $1 AND account_id = $2`,
+        [delegate.id, newAccountId],
+      );
+      expect(favourites).toEqual([{ sort_order: 4 }]);
+      const exclusions = await dataSource.query(
+        `SELECT 1 FROM delegate_net_worth_exclusions
+          WHERE delegate_user_id = $1 AND account_id = $2`,
+        [delegate.id, newAccountId],
+      );
+      expect(exclusions).toHaveLength(1);
+      expect(result.delegationRows).toEqual({ kept: 3, notRestored: 0 });
+    });
+
+    it("reports the delegation rows of an account the file does not contain", async () => {
+      const owner = await createTestUserDirect(dataSource, {
+        email: "deleg-owner2@example.com",
+      });
+      const delegate = await createTestUserDirect(dataSource, {
+        email: "deleg-delegate2@example.com",
+      });
+      await seedUserData(owner.id);
+      const { buffer } = await withUserContext(owner.id, () =>
+        service.exportToBuffer(owner.id),
+      );
+      // An account created after the backup was taken, shared with the delegate.
+      const lateId = randomUUID();
+      await dataSource.query(
+        `INSERT INTO accounts (id, user_id, account_type, name, currency_code,
+                               current_balance, opening_balance)
+         VALUES ($1, $2, 'SAVINGS', 'Late', 'USD', 0, 0)`,
+        [lateId, owner.id],
+      );
+      const [{ id: delegationId }] = await dataSource.query(
+        `INSERT INTO account_delegates (owner_user_id, delegate_user_id, status)
+         VALUES ($1, $2, 'active') RETURNING id`,
+        [owner.id, delegate.id],
+      );
+      await dataSource.query(
+        `INSERT INTO account_delegate_grants (delegation_id, account_id)
+         VALUES ($1, $2)`,
+        [delegationId, lateId],
+      );
+
+      const result = await withUserContext(owner.id, () =>
+        service.restoreData(owner.id, {
+          compressedData: buffer,
+          password: PASSWORD,
+        }),
+      );
+
+      expect(result.delegationRows).toEqual({ kept: 0, notRestored: 1 });
+      expect(
+        await dataSource.query(`SELECT 1 FROM account_delegate_grants`),
+      ).toHaveLength(0);
     });
   });
 });

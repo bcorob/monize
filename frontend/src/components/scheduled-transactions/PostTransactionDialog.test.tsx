@@ -84,6 +84,19 @@ vi.mock('@/lib/forecast', () => ({
 }));
 
 vi.mock('@/lib/categoryUtils', () => ({
+  // The holder-aware builders, as the real ones shape them: "Parent: Child"
+  // labels, Transfer categories only where a transfer holds the category.
+  buildCategoryPickerOptions: (cats: any[], holder: string, toOption: (c: any, label: string) => unknown) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => {
+        const p = (cats || []).find((x: any) => x.id === c.parentId);
+        return toOption(c, p ? `${p.name}: ${c.name}` : c.name);
+      }),
+  getCategorySelectOptionsFor: (cats: any[], holder: string) =>
+    (cats || [])
+      .filter((c: any) => holder === 'transfer' || c.categoryType !== 'transfer')
+      .map((c: any) => ({ value: c.id, label: c.name })),
   buildCategoryTree: (cats: any[]) => (cats || []).map((c: any) => ({ category: c })),
 }));
 
@@ -396,7 +409,8 @@ describe('PostTransactionDialog', () => {
         fireEvent.click(screen.getByTestId('combobox-category-create'));
       });
 
-      expect(onCreateCategory).toHaveBeenCalledWith('vet bills');
+      // A category typed on an ordinary row or a category line is an Income or Expense one.
+    expect(onCreateCategory).toHaveBeenCalledWith('vet bills', 'category');
       expect(screen.getByTestId('combobox-category')).toHaveValue('c-new');
     });
 
@@ -759,6 +773,43 @@ describe('PostTransactionDialog', () => {
       const payload = mockPostApi.mock.calls[0][1];
       expect(payload.referenceNumber).toBe('');
     });
+  });
+
+  // Issue #2647: the schedule's payment website is a link in the dialog.
+  it('links to the payment website stored on the schedule', () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{
+          ...defaultProps.scheduledTransaction,
+          paymentWebsite: 'https://www.hydro.example.com/account/pay',
+        }}
+      />,
+    );
+    const link = screen.getByRole('link', { name: 'hydro.example.com' });
+    expect(link).toHaveAttribute('href', 'https://www.hydro.example.com/account/pay');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link.closest('p')).toHaveTextContent('Payment website: hydro.example.com');
+  });
+
+  it('shows no payment link when the schedule has none', () => {
+    render(<PostTransactionDialog {...defaultProps} />);
+    expect(screen.queryByText(/Payment website:/)).not.toBeInTheDocument();
+  });
+
+  it('never links a stored address that is not http(s)', () => {
+    render(
+      <PostTransactionDialog
+        {...defaultProps}
+        scheduledTransaction={{
+          ...defaultProps.scheduledTransaction,
+          paymentWebsite: 'javascript:alert(1)',
+        }}
+      />,
+    );
+    expect(screen.queryByText(/Payment website:/)).not.toBeInTheDocument();
+    expect(document.querySelector('a[href^="javascript"]')).toBeNull();
   });
 
   it('prefills the reference number stored on the schedule (issue #1979)', () => {
@@ -2761,6 +2812,127 @@ describe('PostTransactionDialog: an estimated schedule (issue #2096)', () => {
       expect(mockPostApi).toHaveBeenCalledWith(
         's1',
         expect.objectContaining({ amount: -250 }),
+      );
+    });
+  });
+});
+
+// Issue #2458: an estimated bill entered in another currency opens at its
+// month's estimate in the biller's currency, converted at the posting date's
+// rate, never at the stored biller amount.
+describe('PostTransactionDialog: an estimated foreign-currency bill (issue #2458)', () => {
+  const foreignEstimated = {
+    id: 's-fx', name: 'Streaming', amount: -140, currencyCode: 'CAD',
+    originalAmount: -100, originalCurrencyCode: 'USD', exchangeRate: 1.4,
+    accountId: 'a1', categoryId: 'c1', description: '',
+    nextDueDate: '2026-03-01T00:00:00Z', isTransfer: false, isSplit: false,
+    account: { name: 'Checking' },
+    amountIsEstimated: true,
+    amountEstimate: {
+      status: 'estimated',
+      currencyCode: 'CAD',
+      originalCurrencyCode: 'USD',
+      exchangeRate: 1.4,
+      months: { '2026-03': { amount: -154, basis: 'recent', originalAmount: -110 } },
+      paymentCount: 3,
+      latestPaymentDate: '2026-02-01',
+      growthRate: null,
+      historyMonths: 24,
+      missingPair: null,
+    },
+  } as any;
+  const props = {
+    isOpen: true,
+    scheduledTransaction: foreignEstimated,
+    categories: [{ id: 'c1', name: 'Entertainment', parentId: null }] as any[],
+    accounts: [{ id: 'a1', name: 'Checking', currentBalance: 5000, fxFeePercent: null }] as any[],
+    scheduledTransactions: [] as any[],
+    futureTransactions: [] as any[],
+    onClose: vi.fn(),
+    onPosted: vi.fn(),
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetRateForDate.mockResolvedValue(1.5);
+  });
+
+  it("opens at the month's biller-currency estimate and sends it", async () => {
+    await act(async () => {
+      render(<PostTransactionDialog {...props} />);
+    });
+    await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalledWith('USD', 'CAD', '2026-03-01'));
+
+    const amount = screen.getByLabelText('Amount in USD') as HTMLInputElement;
+    expect(amount.value).toContain('110');
+    expect(screen.getByText(/This amount is an estimate/)).toBeInTheDocument();
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's-fx',
+        expect.objectContaining({ originalAmount: -110 }),
+      );
+    });
+    expect(mockPostApi.mock.calls[0][1]).not.toHaveProperty('amount');
+  });
+
+  it('opens an unknown estimate at zero and refuses to post it unchanged', async () => {
+    await act(async () => {
+      render(
+        <PostTransactionDialog
+          {...props}
+          scheduledTransaction={{
+            ...foreignEstimated,
+            amountEstimate: { ...foreignEstimated.amountEstimate, status: 'no-history', months: {} },
+          }}
+        />,
+      );
+    });
+    await waitFor(() => expect(mockGetRateForDate).toHaveBeenCalled());
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        "This occurrence's estimated amount is unknown. Enter the amount to post it.",
+      );
+    });
+    expect(mockPostApi).not.toHaveBeenCalled();
+  });
+
+  it('posts a typed foreign amount for an unknown estimate while the rate preview has not answered', async () => {
+    mockGetRateForDate.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      render(
+        <PostTransactionDialog
+          {...props}
+          scheduledTransaction={{
+            ...foreignEstimated,
+            amountEstimate: { ...foreignEstimated.amountEstimate, status: 'no-history', months: {} },
+          }}
+        />,
+      );
+    });
+    const amountInput = screen.getByLabelText('Amount in USD');
+    await act(async () => {
+      fireEvent.change(amountInput, { target: { value: '-120' } });
+      fireEvent.blur(amountInput);
+    });
+
+    const buttons = screen.getAllByText('Post Transaction');
+    await act(async () => {
+      fireEvent.click(buttons[buttons.length - 1]);
+    });
+    await waitFor(() => {
+      expect(mockPostApi).toHaveBeenCalledWith(
+        's-fx',
+        expect.objectContaining({ originalAmount: -120 }),
       );
     });
   });

@@ -19,6 +19,10 @@ const WITH_CONTEXT_ALLOWLIST = [
   "src/accounts/mortgage-reminder.service.ts",
   "src/action-history/action-history.service.ts",
   "src/admin/admin.service.ts",
+  // Only `withRequestSource("assistant", ...)` around `confirm`, so every caller
+  // (the route, the AI review approval) records the deleted-transactions source;
+  // no identity or bypass is seeded (docs/specs/deleted-transactions-audit.md).
+  "src/ai/actions/ai-actions.service.ts",
   "src/ai/ai-usage.service.ts",
   "src/ai/insights/ai-insights.service.ts",
   // The daily dashboard trivia: a system-context fan-out over the active users,
@@ -132,6 +136,11 @@ const WITH_CONTEXT_ALLOWLIST = [
   "src/categories/joint-categories.service.ts",
   "src/currencies/currencies.service.ts",
   "src/currencies/exchange-rate.service.ts",
+  // The one-time FX history pass after an upgrade (issue #2640): a boot hook and
+  // its daily retry with no request behind them, so a system-context lease and
+  // enumeration of the users owning accounts, then each user's fill under
+  // withUserContext.
+  "src/currencies/rate-history-upgrade-sweep.service.ts",
   "src/database/demo-reset.service.ts",
   "src/database/demo-seed.service.ts",
   "src/database/seed.service.ts",
@@ -210,6 +219,13 @@ const WITH_CONTEXT_ALLOWLIST = [
   // caller's own identity -- the table is RLS-exempt, so a request transaction
   // sees it without a bypass.
   "src/updates/updates.service.ts",
+  // Self-service account deletion: eraseSharedUser and its ownership pre-flight
+  // read and delete other members' shared rows, which the departing user's own
+  // identity cannot see under RLS -- system context for that one delete, as
+  // AdminService.deleteUser does; the id is the JWT subject. Only deleteAccount
+  // and purgeForDowngrade use system context here, for the shared-expense
+  // erasure; any other use in this file needs its own review.
+  "src/users/users.service.ts",
   // Two genuinely cross-user pieces of work, and only those: generating the
   // deployment's one VAPID key pair on the bootstrap hook (no request behind
   // it), and counting the devices that key pair serves across every account.
@@ -329,7 +345,9 @@ const OAUTH_PAYLOAD_ALLOWLIST = [
   "src/oauth/oauth.module.ts",
   // The `oidc-provider` Adapter implementation -- the reason the exception
   // exists. Every method is keyed by an opaque provider id, except the daily
-  // expiry sweep (#2177), keyed by `expires_at` alone.
+  // expiry sweep (#2177), keyed by `expires_at` alone, and the Connected apps
+  // list and revoke (`findGrantsForAccount`, `revokeGrantForAccount`), keyed by
+  // the session's own subject and never by a request value.
   "src/oauth/postgres.adapter.ts",
   // `revokeAllForUser`, the second access path, and the one the exemption's
   // original rationale claimed did not exist ("never queried per end-user").

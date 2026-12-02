@@ -27,6 +27,12 @@ import {
   rateIndexOf,
 } from "../test-helpers/report-rate-testing";
 
+/** The window `yearsToCompare` years ending this year, as the controller resolves it. */
+const lastYears = (years: number) => {
+  const endYear = new Date().getFullYear();
+  return { startYear: endYear - years + 1, endYear };
+};
+
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
 );
@@ -53,7 +59,7 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -69,7 +75,7 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#33FF57",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-02"),
@@ -85,7 +91,7 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#5733FF",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-03"),
@@ -101,7 +107,7 @@ describe("BuiltInReportsService", () => {
     description: null,
     icon: null,
     color: "#FF0000",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-04"),
@@ -324,7 +330,7 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
         createdAt: new Date(),
@@ -493,7 +499,7 @@ describe("BuiltInReportsService", () => {
       expect(result.data[0].total).toBe(25);
     });
 
-    it("sorts by total descending and limits to top 20", async () => {
+    it("sorts all payees by total descending", async () => {
       const rawResults = Array.from({ length: 25 }, (_, i) => ({
         payee_id: `payee-${i}`,
         payee_name: `Payee ${i}`,
@@ -515,7 +521,8 @@ describe("BuiltInReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data).toHaveLength(20);
+      expect(result.data).toHaveLength(25);
+      expect(result.totalSpending).toBe(3250);
       expect(result.data[0].total).toBeGreaterThanOrEqual(result.data[1].total);
     });
 
@@ -619,7 +626,7 @@ describe("BuiltInReportsService", () => {
       expect(result.data[0].total).toBe(1270);
     });
 
-    it("limits results to top 15 sources", async () => {
+    it("returns every source and totals all of them", async () => {
       const rawResults = Array.from({ length: 20 }, (_, i) => ({
         category_id: `cat-inc-${i}`,
         currency_code: "USD",
@@ -636,7 +643,7 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: true,
+        categoryType: "income",
         autoSign: null,
         isSystem: false,
         createdAt: new Date(),
@@ -650,7 +657,8 @@ describe("BuiltInReportsService", () => {
         "2025-12-31",
       );
 
-      expect(result.data).toHaveLength(15);
+      expect(result.data).toHaveLength(20);
+      expect(result.totalIncome).toBe(21000);
     });
   });
 
@@ -822,7 +830,7 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
         createdAt: new Date(),
@@ -885,7 +893,7 @@ describe("BuiltInReportsService", () => {
     it("returns data for the requested number of years with zero-filled months", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       expect(result.data).toHaveLength(3);
       result.data.forEach((yearData) => {
@@ -927,7 +935,7 @@ describe("BuiltInReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       expect(result.data).toHaveLength(1);
       const yearData = result.data[0];
@@ -968,7 +976,7 @@ describe("BuiltInReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
       const march = result.data[0].months[2];
       // USD: 1000 income, 500 expenses
@@ -991,16 +999,16 @@ describe("BuiltInReportsService", () => {
         },
       ]);
 
-      const result = await service.getYearOverYear(mockUserId, 1);
+      const result = await service.getYearOverYear(mockUserId, lastYears(1));
 
-      expect(yearData(result, currentYear).totals.income).toBe(100.333);
-      expect(yearData(result, currentYear).totals.expenses).toBe(50.666);
+      expect(yearData(result, currentYear).totals.income).toBe(100.33);
+      expect(yearData(result, currentYear).totals.expenses).toBe(50.67);
     });
 
     it("sorts year data in ascending order", async () => {
       scopedManager.query.mockResolvedValue([]);
 
-      const result = await service.getYearOverYear(mockUserId, 3);
+      const result = await service.getYearOverYear(mockUserId, lastYears(3));
 
       for (let i = 1; i < result.data.length; i++) {
         expect(result.data[i].year).toBeGreaterThan(result.data[i - 1].year);
@@ -1011,7 +1019,7 @@ describe("BuiltInReportsService", () => {
       scopedManager.query.mockResolvedValue([]);
       const currentYear = new Date().getFullYear();
 
-      await service.getYearOverYear(mockUserId, 3);
+      await service.getYearOverYear(mockUserId, lastYears(3));
 
       const queryCall = scopedManager.query.mock.calls[0];
       expect(queryCall[1]).toEqual([
@@ -1130,7 +1138,7 @@ describe("BuiltInReportsService", () => {
         description: null,
         icon: null,
         color: null,
-        isIncome: false,
+        categoryType: "expense",
         autoSign: null,
         isSystem: false,
         createdAt: new Date(),
@@ -1636,8 +1644,8 @@ describe("BuiltInReportsService", () => {
       // USD: 100 + EUR: 50 * 1.1 = 155
       expect(result.data[0].totalAmount).toBe(155);
       expect(result.data[0].occurrences).toBe(6);
-      // Average: 155 / 6 = 25.8333 (4dp storage precision)
-      expect(result.data[0].averageAmount).toBe(25.8333);
+      // Average: 155 / 6 = 25.8333..., rounded once at USD's two places
+      expect(result.data[0].averageAmount).toBe(25.83);
     });
 
     it("calculates summary correctly", async () => {
@@ -2199,6 +2207,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-1",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Checking",
@@ -2207,6 +2216,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-2",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Credit Card",
@@ -2215,6 +2225,7 @@ describe("BuiltInReportsService", () => {
           id: "tx-3",
           transaction_date: "2025-06-15",
           amount: "-100.00",
+          currency_code: "USD",
           payee_name: "Store",
           description: null,
           account_name: "Other",

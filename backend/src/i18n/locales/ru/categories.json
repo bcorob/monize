@@ -367,6 +367,16 @@
         "tips": "Чаевые",
         "vacationPay": "Отпускные"
       }
+    },
+    "transfers": {
+      "name": "Переводы",
+      "sub": {
+        "betweenOwnAccounts": "Между своими счетами",
+        "cashWithdrawals": "Снятие наличных",
+        "creditCardPayments": "Платежи по кредитной карте",
+        "investmentContributions": "Инвестиционные взносы",
+        "savingsContributions": "Сберегательные взносы"
+      }
     }
   }
 }

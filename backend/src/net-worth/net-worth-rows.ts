@@ -21,6 +21,17 @@ export interface MonthlySnapshotRow {
   account_type: string;
   account_sub_type: string | null;
   currency_code: string;
+  /**
+   * An ASSET's acquisition date (`YYYY-MM-DD`): its snapshot is zeroed for the
+   * months before it. Selected by the net worth series only.
+   */
+  date_acquired?: string | null;
+  /**
+   * Whether the account is closed: a closed account's month at zero holds no
+   * provisional leg the figure depends on (`accountCarriesBalance`). Selected
+   * by the net worth series only.
+   */
+  is_closed?: boolean | null;
 }
 
 /** An account's first snapshot month. */

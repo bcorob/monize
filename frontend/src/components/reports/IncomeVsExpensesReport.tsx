@@ -1,5 +1,6 @@
 "use client";
 
+import { buildReportRegisterHref } from '@/lib/transactions-href';
 import { useState, useMemo, useRef } from "react";
 import { Skeleton } from '@/components/ui/LoadingSkeleton';
 import { useRouter } from "next/navigation";
@@ -23,7 +24,8 @@ import { usePersistedAccountFilter } from "@/hooks/usePersistedAccountFilter";
 import { transferScopeFor, transferScopeKey } from '@/lib/transfer-scope';
 import { ReportAccountMultiSelect } from "@/components/reports/ReportAccountMultiSelect";
 import { useNumberFormat } from "@/hooks/useNumberFormat";
-import { useDateRange } from "@/hooks/useDateRange";
+import { useReportPeriod } from "@/hooks/useReportPeriod";
+import { REPORT_RANGES_TREND } from "@/lib/report-period";
 import { useReportData } from "@/hooks/useReportData";
 import { useSortableTable, compareValues } from "@/hooks/useSortableTable";
 import { DateRangeSelector } from "@/components/ui/DateRangeSelector";
@@ -55,6 +57,7 @@ import {
 } from "@/components/reports/IncomeVsExpensesTable";
 import { EmptyState } from '@/components/ui/EmptyState';
 import { CHART_GRID_PROPS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const ACCOUNTS_STORAGE_KEY = 'monize-reports-income-vs-expenses-accounts';
 const INCLUDE_TRANSFERS_STORAGE_KEY = 'monize-reports-income-vs-expenses-stack-tagged';
@@ -137,7 +140,8 @@ export function IncomeVsExpensesReport() {
     setEndDate,
     resolvedRange,
     isValid,
-  } = useDateRange({ defaultRange: "1y", alignment: "month" });
+    periodNav,
+  } = useReportPeriod({ defaultRange: "1y", alignment: 'month' });
   const { sortField, sortDirection, handleSort } = useSortableTable<IncomeVsExpensesSortField>(
     'reports.income-vs-expenses.table.sort',
     { field: 'name', direction: 'asc' },
@@ -219,7 +223,12 @@ export function IncomeVsExpensesReport() {
   const chartData = useMemo<ChartDataItem[]>(
     () =>
       (response?.data ?? []).map((item: IncomeExpensePeriodItem) => {
-        const savings = item.income - item.expenses;
+        // Savings is the server's net, its one rounding of the period's
+        // exact difference; the difference of the two rounded sides can sit
+        // a unit off it (docs/specs/report-rounding-and-aggregation.md
+        // rule 4). Every figure stays as it arrives: the table, the tooltip
+        // and the CSV read these rows beside the chart.
+        const savings = item.net;
         const savingsRate =
           item.income > 0 ? Math.round((savings / item.income) * 100) : 0;
         // Flows ride beside the bars and never enter income, expenses or the
@@ -229,15 +238,15 @@ export function IncomeVsExpensesReport() {
         return {
           name: item.period,
           fullName: formatChartDate(parseISO(item.periodStart), "MMM yyyy"),
-          Income: Math.round(item.income),
-          Expenses: Math.round(item.expenses),
-          Savings: Math.round(savings),
+          Income: item.income,
+          Expenses: item.expenses,
+          Savings: savings,
           SavingsRate: savingsRate,
           ...(balanceView ? periodBalanceFields(item, flows) : {}),
           ...(flowBucket
             ? {
-                TaggedInflows: Math.round(flows ? flows.taggedInflows : 0),
-                TaggedOutflows: Math.round(flows ? flows.taggedOutflows : 0),
+                TaggedInflows: flows ? flows.taggedInflows : 0,
+                TaggedOutflows: flows ? flows.taggedOutflows : 0,
               }
             : {}),
           // The dates the bar covers come from the server, which decided the
@@ -255,12 +264,13 @@ export function IncomeVsExpensesReport() {
    * The server withholds each total when a row could not be converted and sends
    * the part that did convert beside it, so what is shown is the subtotal and
    * the marker says so. Sharing one `ConvertedTotal` across all four keeps them
-   * from disagreeing about their own completeness.
+   * from disagreeing about their own completeness. Savings is the server's net
+   * of the known sides, not the difference of their two readings.
    */
   const totals = useMemo(() => {
     const totalIncome = response?.totals.knownIncome ?? 0;
     const totalExpenses = response?.totals.knownExpenses ?? 0;
-    const totalSavings = totalIncome - totalExpenses;
+    const totalSavings = response?.totals.knownNet ?? 0;
     const savingsRate = totalIncome > 0 ? (totalSavings / totalIncome) * 100 : 0;
     return { totalIncome, totalExpenses, totalSavings, savingsRate };
   }, [response]);
@@ -347,7 +357,7 @@ export function IncomeVsExpensesReport() {
   // The row's primary action, named once so the pointer and the keyboard cannot
   // come to run two slightly different pushes.
   const openMonth = (row: ChartDataItem) =>
-    router.push(`/transactions?startDate=${row.monthStart}&endDate=${row.monthEnd}`);
+    router.push(buildReportRegisterHref(selectedAccountIds, { startDate: row.monthStart, endDate: row.monthEnd }));
 
   const handleExportPdf = async () => {
     const { exportToPdf } = await import("@/lib/pdf-export");
@@ -416,14 +426,18 @@ export function IncomeVsExpensesReport() {
 
   const barClickedRef = useRef(false);
 
-  const handleBarClick = (categoryType: 'income' | 'expense') => (data: { payload?: { monthStart?: string; monthEnd?: string } }) => {
+  const handleBarClick = (reportSide: 'income' | 'expense') => (data: { payload?: { monthStart?: string; monthEnd?: string } }) => {
     barClickedRef.current = true;
     const monthStart = data.payload?.monthStart;
     const monthEnd = data.payload?.monthEnd;
-    if (monthStart && monthEnd) {
-      router.push(
-        `/transactions?startDate=${monthStart}&endDate=${monthEnd}&categoryType=${categoryType}`,
-      );
+    if (!monthStart || !monthEnd) return;
+    // The API labels a partial month with its full calendar boundaries.
+    const from = rangeStart > monthStart ? rangeStart : monthStart;
+    const to = rangeEnd && rangeEnd < monthEnd ? rangeEnd : monthEnd;
+    if (from <= to) {
+      router.push(buildReportRegisterHref(selectedAccountIds, {
+        reportSide, startDate: from, endDate: to,
+      }));
     }
   };
 
@@ -436,16 +450,14 @@ export function IncomeVsExpensesReport() {
     if (!label) return;
     const item = chartData.find((d) => d.name === label);
     if (item?.monthStart && item?.monthEnd) {
-      router.push(
-        `/transactions?startDate=${item.monthStart}&endDate=${item.monthEnd}`,
-      );
+      openMonth(item);
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Controls -- always rendered so focus inside DateInput survives reloads */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-4 items-center justify-between">
           <ReportAccountMultiSelect
             accounts={offeredAccounts}
@@ -454,9 +466,10 @@ export function IncomeVsExpensesReport() {
             filter={nonInvestmentAccounts}
           />
           <DateRangeSelector
-            ranges={["6m", "1y", "2y"]}
+            ranges={REPORT_RANGES_TREND}
             value={dateRange}
             onChange={setDateRange}
+            periodNav={periodNav}
             showCustom
             customStartDate={startDate}
             onCustomStartDateChange={setStartDate}
@@ -483,7 +496,7 @@ export function IncomeVsExpensesReport() {
       </div>
 
       {/* Chart */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         {isLoading ? (
           <div className="space-y-4">
             <Skeleton className="h-8 w-1/3" />

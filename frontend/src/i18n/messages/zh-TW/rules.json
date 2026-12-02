@@ -4,7 +4,8 @@
     "subtitle": "在交易建立或匯入時，自動填入標籤、分類與收款對象",
     "createButton": "建立規則",
     "loading": "正在載入規則...",
-    "totalCount": "{count, plural, other {# 條規則}}"
+    "totalCount": "{count, plural, other {# 條規則}}",
+    "eyebrow": "自動化"
   },
   "empty": {
     "title": "尚無規則",
@@ -232,6 +233,7 @@
       "directionFrom": "收入:資金來自另一個帳戶",
       "clearCategory": "清除分類",
       "clearCategoryHelp": "轉帳沒有分類。關閉此項可保留交易已有的分類。",
+      "convertCategory": "轉帳類別（選填）",
       "splitPayee": "交易的收款對象(選填)",
       "splitHint": "每個部分的金額取自上方模式中的擷取值,或取剩餘部分。各部分的總和必須等於交易金額,否則規則不會變更該交易。",
       "splitNoCaptures": "尚未定義任何擷取值。請在上方的模式中用大括號寫一個名稱,例如 PRINCIPAL: {example},即可在此用作金額。",
@@ -277,7 +279,8 @@
         "interestCategory": "利息分類（可選）",
         "interestCategoryPlaceholder": "該貸款自己的利息分類",
         "autoPostTitle": "該貸款的排程付款會自動過帳",
-        "autoPostBody": "該貸款的排程付款已開啟自動過帳，這樣它與此規則結算的銀行扣款會同時償還同一期。請關閉該排程付款的自動過帳。"
+        "autoPostBody": "該貸款的排程付款已開啟自動過帳，這樣它與此規則結算的銀行扣款會同時償還同一期。請關閉該排程付款的自動過帳。",
+        "autoPostBodyOccurrence": "該貸款排程付款即將到來的某一期已設為自動過帳，這樣它與此規則結算的銀行扣款可能都會償還這一期。請在「編輯付款」中關閉該期的自動過帳。"
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "已對帳並被鎖定",
-      "transfer_leg_category": "是轉帳，轉帳沒有分類",
+      "transfer_category_on_category_row": "它不是轉帳，轉帳類別只能用於轉帳",
       "split_category": "已拆分，因此分類屬於各拆分項",
       "cross_owner_transfer_payee": "是轉給其他擁有者的轉帳，此規則不能變更其收款對象",
       "empty_render": "某個動作的文字對它而言為空",

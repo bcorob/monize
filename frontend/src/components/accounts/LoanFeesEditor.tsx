@@ -12,6 +12,7 @@ import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { Category } from '@/types/category';
 import { LOAN_FEE_BASES, LOAN_FEE_CALCULATIONS, MAX_LOAN_FEES } from '@/types/loan-fee';
 import { buildCategoryLabelMap, buildCategoryTree } from '@/lib/categoryUtils';
+import { categoriesForHolder } from '@/lib/category-type';
 import { getCurrencySymbol, getDecimalPlacesForCurrency } from '@/lib/format';
 import {
   LOAN_FEE_CALCULATION_KEYS,
@@ -19,6 +20,7 @@ import {
   LoanFeeDraftErrors,
   newLoanFeeDraft,
 } from '@/lib/loan-fees';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
 
 interface LoanFeesEditorProps {
   fees: LoanFeeDraft[];
@@ -60,9 +62,11 @@ export function LoanFeesEditor({
   const t = useTranslations('accounts');
   const categoryOptions = useMemo(() => {
     const labels = buildCategoryLabelMap(categories);
-    return buildCategoryTree(categories).map(({ category }) => ({
+    // A fee goes on the payment's category line: Income or Expense only.
+    return buildCategoryTree(categoriesForHolder(categories, 'category')).map(({ category }) => ({
       value: category.id,
       label: labels.get(category.id) ?? category.name,
+      icon: categoryPickerIcon(category),
     }));
   }, [categories]);
   const labels = useMemo(() => buildCategoryLabelMap(categories), [categories]);

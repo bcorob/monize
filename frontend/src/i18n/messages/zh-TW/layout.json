@@ -127,8 +127,12 @@
       "deletedTransaction": "已刪除交易 {payee} {amount}",
       "convertedToTransfer": "已將交易 {payee} {amount} 轉換為轉帳",
       "convertedToTransaction": "已將轉帳 {payee} {amount} 轉換為交易",
+      "confirmedTransactionAmount": "已確認 {payee} {amount} 的估算金額",
       "bulkUpdatedTransactions": "已批次更新 {count, plural, one {# 筆交易} other {# 筆交易}}",
       "createdTransfer": "已建立轉帳 {amount} 從 {from} 至 {to}",
+      "editedTransfer": "已編輯轉帳",
+      "changedTransferStatus": "已變更轉帳狀態",
+      "deletedTransfer": "已刪除轉帳",
       "createdInvestmentTransaction": "已建立 {action} 交易",
       "updatedInvestmentTransaction": "已更新 {action} 交易",
       "deletedInvestmentTransaction": "已刪除 {action} 交易",
@@ -137,11 +141,13 @@
       "ranTransactionRule": "已在 {count, plural, other {# 筆交易}}上執行規則「{name}」"
     },
     "undonePrefix": "已復原：{description}",
-    "redonePrefix": "已重做：{description}"
+    "redonePrefix": "已重做：{description}",
+    "deletedTransactionsLink": "已刪除的交易"
   },
   "pageHeader": {
     "helpAriaLabel": "此頁面的說明",
-    "helpTooltip": "此頁面的說明"
+    "helpTooltip": "此頁面的說明",
+    "collapsedTitleWithContext": "{title} – {context}"
   },
   "bootSplash": {
     "loading": "正在載入 Monize",

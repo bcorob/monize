@@ -35,12 +35,6 @@
   "more": "Daha Fazla",
   "loggedOut": "Başarıyla çıkış yapıldı",
   "logoutNotConfirmed": "Yalnızca bu cihazda oturum kapatıldı — sunucu onaylamadı. Oturum açma ekranındaki uyarıya bakın.",
-  "search": {
-    "placeholder": "İşlem ara...",
-    "label": "İşlem ara",
-    "open": "Aramayı aç",
-    "submit": "Ara"
-  },
   "backups": "Yedekler",
   "sharedExpenses": "Paylaşılan Giderler",
   "commandPalette": {
@@ -79,6 +73,16 @@
     "transactionsFor": "{name} için tüm işlemler",
     "searchTransactions": "\"{query}\" için işlemleri ara",
     "searchHelp": "Yardımda ara",
-    "keyboardShortcuts": "Klavye kısayolları"
-  }
+    "keyboardShortcuts": "Klavye kısayolları",
+    "quickAdd": {
+      "amount": "Hızlı Ekle: {amount}",
+      "payee": "Hızlı Ekle: {amount} {payee}",
+      "category": "Hızlı Ekle: {amount} {category}",
+      "payeeCategory": "Hızlı Ekle: {amount} {payee}, {category}",
+      "transfer": "Hızlı Ekle: {amount} {from} hesabından {to} hesabına"
+    },
+    "trigger": "Ara veya git"
+  },
+  "quickAdd": "Hızlı Ekle",
+  "accountButton": "{name}, ayarlar"
 }

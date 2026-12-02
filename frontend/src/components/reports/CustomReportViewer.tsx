@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import { ReportChart } from './ReportChart';
@@ -9,10 +9,9 @@ import { Button } from '@/components/ui/Button';
 import { DateInput } from '@/components/ui/DateInput';
 import { Select } from '@/components/ui/Select';
 import { customReportsApi } from '@/lib/custom-reports';
-import { CHART_COLOURS } from '@/lib/chart-colours';
+import { reportRowValueText } from './custom-report-value';
+import { colourReportRows } from './custom-report-colours';
 import {
-  CustomReport,
-  ReportResult,
   ReportViewType,
   TimeframeType,
   GroupByType,
@@ -21,17 +20,18 @@ import {
 } from '@/types/custom-report';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
-import { createLogger } from '@/lib/logger';
+import { useReportData } from '@/hooks/useReportData';
+import { ReportError } from './ReportError';
 import { getErrorMessage } from '@/lib/errors';
 import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { PartialTotal } from '@/components/ui/PartialTotal';
-import { PartialDataNotice } from '@/components/reports/PartialDataNotice';
+import { PartialDataNotice, partialDataNoticeText } from '@/components/reports/PartialDataNotice';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import { isComplete, reportTotal, type ConvertedTotal } from '@/lib/currency-total';
-import { customReportMeasure, isSignedTransactionList } from '@/lib/custom-report-measure';
+import { customReportMeasure } from '@/lib/custom-report-measure';
 import { customReportDrillDownHref } from '@/lib/custom-report-links';
-
-const logger = createLogger('CustomReportViewer');
+import { CARD_CLASS } from '@/components/ui/Card';
 
 interface CustomReportViewerProps {
   reportId: string;
@@ -43,109 +43,49 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
   const router = useRouter();
   const { formatCurrency, formatNumber, defaultCurrency } = useNumberFormat();
   const { formatDate } = useDateFormat();
-  const [report, setReport] = useState<CustomReport | null>(null);
-  const [result, setResult] = useState<ReportResult | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isExecuting, setIsExecuting] = useState(false);
+  const definition = useReportData(() => customReportsApi.getById(reportId), [reportId], {
+    requestKey: reportId,
+  });
+  const report = definition.dataKey === reportId ? definition.data : null;
+  const isLoading = definition.isLoading;
   const [overrideTimeframe, setOverrideTimeframe] = useState<TimeframeType | ''>('');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
-  const loadReport = useCallback(async () => {
-    try {
-      const reportData = await customReportsApi.getById(reportId);
-      setReport(reportData);
-    } catch (error) {
-      toast.error(getErrorMessage(error, t('customReportViewer.toasts.loadFailed')));
-      logger.error(error);
-    }
-  }, [reportId, t]);
-
-  // Whether the auto-execute effect below will run the report for the current
-  // inputs: never before the report has loaded, nor for a custom range whose
-  // dates are incomplete.
-  const willExecute =
-    !!report &&
-    !(overrideTimeframe === TimeframeType.CUSTOM && (!customStartDate || !customEndDate));
-
-  // The inputs the report last ran for. When they change, the "becomes
-  // executing" transition happens here, during render, rather than from inside
-  // the effect that sends the request.
-  const [executeInputs, setExecuteInputs] = useState({
-    reportId,
-    report,
-    overrideTimeframe,
-    customStartDate,
-    customEndDate,
-  });
-  if (
-    executeInputs.reportId !== reportId ||
-    executeInputs.report !== report ||
-    executeInputs.overrideTimeframe !== overrideTimeframe ||
-    executeInputs.customStartDate !== customStartDate ||
-    executeInputs.customEndDate !== customEndDate
-  ) {
-    setExecuteInputs({ reportId, report, overrideTimeframe, customStartDate, customEndDate });
-    if (willExecute) setIsExecuting(true);
-  }
-
-  const executeReport = useCallback(() => {
-    if (!report) return Promise.resolve();
-
-    // The state writes live in this inner function so they run once the
-    // request settles, never synchronously inside the effect that calls this.
-    const run = async () => {
-      try {
-        let params: { timeframeType?: TimeframeType; startDate?: string; endDate?: string } = {};
-
-        // Use override timeframe if selected
-        if (overrideTimeframe) {
-          params.timeframeType = overrideTimeframe;
-
-          // Include custom dates if custom timeframe is selected
-          if (overrideTimeframe === TimeframeType.CUSTOM && customStartDate && customEndDate) {
-            params.startDate = customStartDate;
-            params.endDate = customEndDate;
-          }
-        }
-
-        const resultData = await customReportsApi.execute(reportId, params);
-        setResult(resultData);
-      } catch (error) {
-        toast.error(getErrorMessage(error, t('customReportViewer.toasts.executeFailed')));
-        logger.error(error);
-      } finally {
-        setIsExecuting(false);
-      }
-    };
-    return run();
-  }, [reportId, report, overrideTimeframe, customStartDate, customEndDate, t]);
-
   useEffect(() => {
-    const init = async () => {
-      setIsLoading(true);
-      await loadReport();
-      setIsLoading(false);
-    };
-    init();
-  }, [loadReport]);
-
-  useEffect(() => {
-    if (!report) return;
-
-    // Don't auto-execute if custom range is selected but dates are incomplete
-    if (overrideTimeframe === TimeframeType.CUSTOM && (!customStartDate || !customEndDate)) {
-      return;
+    if (definition.error) {
+      toast.error(getErrorMessage(definition.error, t('customReportViewer.toasts.loadFailed')));
     }
+  }, [definition.error, t]);
 
-    executeReport();
-  }, [report, executeReport, overrideTimeframe, customStartDate, customEndDate]);
+  const request = useMemo(() => {
+    if (!report) return null;
+    if (overrideTimeframe === TimeframeType.CUSTOM) {
+      if (!customStartDate || !customEndDate) return null;
+      return { timeframeType: overrideTimeframe, startDate: customStartDate, endDate: customEndDate };
+    }
+    return overrideTimeframe ? { timeframeType: overrideTimeframe } : {};
+  }, [report, overrideTimeframe, customStartDate, customEndDate]);
+
+  const execution = useReportData(async () => {
+    if (!request) return null;
+    return { request, result: await customReportsApi.execute(reportId, request) };
+  }, [reportId, request]);
+
+  // Returning to a previously selected period starts a fresh execution too.
+  const current = execution.data?.request === request ? execution.data : null;
+  const isExecuting = !!request && (execution.isLoading || (!current && !execution.error));
+  const result = !isExecuting && !execution.error ? current?.result : null;
 
   // Into the register over the report's own filters and dates, narrowed to
   // what was clicked; a listed transaction is flashed on its page.
   const handleDataPointClick = (id: string) => {
     if (!result) return;
-    router.push(customReportDrillDownHref(report?.filters, result, id));
+    router.push(
+      customReportDrillDownHref(report?.filters, result, id, {
+        transferMeasure: !!report?.config.transferMeasure,
+      }),
+    );
   };
 
   const timeframeOptions = [
@@ -153,25 +93,35 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
     ...Object.keys(TIMEFRAME_LABELS).map((value) => ({ value, label: t(`customReportLabels.timeframe.${value}`) })),
   ];
 
-  // Mirror ReportChart's colour assignment so legend swatches match chart slices/bars.
-  const legendData = useMemo(() => {
-    if (!result) return [];
-    let colourIndex = 0;
-    return result.data.map((item) => ({
-      ...item,
-      color: item.color || CHART_COLOURS[colourIndex++ % CHART_COLOURS.length],
-    }));
-  }, [result]);
-
   // The headline, per metric: a count is a number, every other metric money. A
   // withheld total (a missing rate, or the row limit) is the known part, marked.
   const metric = report?.config.metric;
   const formatValue = (value: number) =>
-    metric === MetricType.COUNT ? formatNumber(value, 0) : formatCurrency(value);
+    metric === MetricType.COUNT ? formatNumber(value, 0) : formatCurrency(value, result?.currency);
   // A plain "Total" does not say whether a both-direction figure is a signed
   // net or a sum of unsigned category amounts, so the headline names it.
-  const measure = report ? customReportMeasure(report) : null;
-  const measureLabel = measure ? t(`customReportViewer.measure.${measure}`) : null;
+  const measure = report ? customReportMeasure(report, result?.signedTotal) : null;
+  const useSummaryCount = result?.signedTotal || metric === MetricType.AVERAGE;
+  // Transfer lists and budget variances can carry signs independently of the headline measure.
+  const isPie = result?.viewType === ReportViewType.PIE_CHART;
+  const hasNegativeSlice = isPie && result.data.some(({ value }) => value !== null && value < 0);
+  const mixedPie = hasNegativeSlice && result.data.some(({ value }) => value !== null && value > 0);
+  // With no budget the server returns the original amounts and their shares.
+  // After subtracting a plan those shares still describe the original actuals.
+  const showsBudgetVariances = isPie && metric === MetricType.BUDGET_VARIANCE &&
+    result.data.some(row => row.actual !== undefined || row.budgeted !== undefined);
+  const signed =
+    measure === 'netAmount' || measure === 'netCashMovement' || measure === 'average' || measure === 'transfersNet' ||
+    mixedPie || showsBudgetVariances;
+  const signedPie = isPie && (signed || hasNegativeSlice);
+  const legendRows = useMemo(() => {
+    if (!result) return [];
+    const rows = colourReportRows(result.data, signedPie);
+    return isPie ? rows : rows.filter(item => item.value !== null).slice(0, 15);
+  }, [result, signedPie, isPie]);
+  const measureLabel = measure === 'average'
+    ? t('customReportLabels.metric.AVERAGE')
+    : measure ? t(`customReportViewer.measure.${measure}`) : null;
   const summaryTotal: ConvertedTotal | null = result
     ? (() => {
         const withheld = result.summary.total === null;
@@ -187,8 +137,19 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
           : total;
       })()
     : null;
+  // One source for the headline mark and the note, so the two cannot disagree.
+  const provisionalCount = result ? (result.summary.provisionalCount ?? result.provisionalCount) : undefined;
   const truncatedOnly =
     !!result?.truncated && result.summary.total === null && !!summaryTotal && isComplete(summaryTotal);
+  const notice = {
+    missingCurrencies: result?.missingCurrencies ?? [],
+    excludedCount: result?.excludedCount ?? 0,
+    displayCurrency: result?.currency ?? defaultCurrency,
+    intermediateRatePairs: result?.budgetIncomeMissingRatePairs,
+  };
+  const partialExplanation = truncatedOnly
+    ? t('customReportViewer.truncatedNotice')
+    : notice.intermediateRatePairs?.length ? partialDataNoticeText(t, notice) ?? undefined : undefined;
   // A truncated total is partial too: the Total row (table and PDF) carries the marker.
   const partialTotal = !summaryTotal
     ? null
@@ -237,7 +198,7 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
       />
 
       {/* Timeframe Override */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+      <div className={`${CARD_CLASS} p-6`}>
         <div className="flex flex-wrap items-end gap-4">
             <div className="w-64">
               <Select
@@ -274,14 +235,19 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
 
       {/* Results */}
       {isExecuting ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-12">
+        <div className={`${CARD_CLASS} p-12`}>
           <div className="flex flex-col items-center justify-center">
             <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-4"></div>
             <p className="text-gray-500 dark:text-gray-400">{t('customReportViewer.generating')}</p>
           </div>
         </div>
+      ) : request && execution.error ? (
+        <ReportError
+          message={getErrorMessage(execution.error, t('customReportViewer.toasts.executeFailed'))}
+          onRetry={execution.reload}
+        />
       ) : result ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           {/* Summary */}
           <div className="flex items-center justify-between mb-6">
             <div>
@@ -314,7 +280,8 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
                       : (summaryTotal ?? reportTotal(0, null))
                   }
                   displayCurrency={result.currency ?? defaultCurrency}
-                  explanation={truncatedOnly ? t('customReportViewer.truncatedNotice') : undefined}
+                  explanation={partialExplanation}
+                  provisionalCount={provisionalCount}
                 >
                   {formatValue(summaryTotal?.value ?? 0)}
                 </PartialTotal>
@@ -330,11 +297,8 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
             </p>
           )}
           <div className="mb-4">
-            <PartialDataNotice
-              missingCurrencies={result.missingCurrencies ?? []}
-              excludedCount={result.excludedCount ?? 0}
-              displayCurrency={result.currency ?? defaultCurrency}
-            />
+            <PartialDataNotice {...notice} />
+            <ProvisionalDataNotice count={provisionalCount} />
           </div>
 
           {/* Chart */}
@@ -345,11 +309,15 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
               groupBy={result.groupBy as GroupByType}
               onDataPointClick={handleDataPointClick}
               tableColumns={result.tableColumns}
+              currency={result.currency}
               metric={metric}
               totalRowValue={summaryTotal?.value}
+              totalRowCount={useSummaryCount ? result.summary.count : undefined}
               partialTotal={partialTotal}
               totalLabel={measureLabel ?? undefined}
-              signed={isSignedTransactionList(report)}
+              signed={signed}
+              useSignColours={signedPie}
+              pieMagnitudeNote={mixedPie ? t('customReportViewer.pieMagnitudeNote') : undefined}
               reportTitle={report.name}
               exportFilename={report.name.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase()}
             />
@@ -361,10 +329,10 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
 
           {/* Legend for pie/bar charts */}
           {(result.viewType === ReportViewType.PIE_CHART || result.viewType === ReportViewType.BAR_CHART) &&
-            legendData.length > 0 && (
+            legendRows.length > 0 && (
               <div className="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700">
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
-                  {legendData.slice(0, 15).map((item, index) => (
+                  {legendRows.map((item, index) => (
                     <button
                       key={index}
                       onClick={() => item.id && handleDataPointClick(item.id)}
@@ -374,9 +342,14 @@ export function CustomReportViewer({ reportId }: CustomReportViewerProps) {
                         className="w-3 h-3 rounded-full flex-shrink-0"
                         style={{ backgroundColor: item.color }}
                       />
-                      <span className="text-gray-600 dark:text-gray-400 truncate">
+                      <span className={`text-gray-600 dark:text-gray-400 ${isPie ? 'min-w-0 break-words' : 'truncate'}`}>
                         {item.label}
-                      </span>
+                      </span>{' '}
+                      {isPie && (
+                        <span className="tabular-nums">
+                          {reportRowValueText(t, item, formatValue, tc('unknownAmount.srLabel'))}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>

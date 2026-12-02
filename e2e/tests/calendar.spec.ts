@@ -9,6 +9,7 @@ import {
   createTransaction,
 } from '../helpers/factories';
 import { uniqueId } from '../helpers/api';
+import { chooseIconSelectOption } from '../helpers/select';
 
 /**
  * The calendar view on the Transactions and Investments pages.
@@ -121,6 +122,28 @@ async function showNextMonth(page: Page, aDayInIt: string) {
   await expect(dayCell(page, aDayInIt)).toBeVisible();
 }
 
+/** The month heading, which is also the button that opens the month picker. */
+function monthHeading(page: Page) {
+  return page.getByRole('button', { name: /^\d{2}\/\d{4}$/ });
+}
+
+/** How the month heading reads for the month `ymd` is in. */
+function monthHeadingText(ymd: string): string {
+  return `${ymd.slice(5, 7)}/${ymd.slice(0, 4)}`;
+}
+
+/**
+ * Turn the open Transactions calendar to today's month, once it has opened on
+ * the month of the earliest row on the register's page, `earliestRow`. The
+ * heading is waited for first: until the register's rows arrive the calendar
+ * shows today's month, and a turn made before then would be overtaken.
+ */
+async function showTodaysMonthFrom(page: Page, earliestRow: string) {
+  await expect(monthHeading(page)).toHaveText(monthHeadingText(earliestRow));
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(monthHeading(page)).toHaveText(monthHeadingText(todayYmd()));
+}
+
 /**
  * The 15th of the month `ymd` is in: a day no adjacent month's grid can show as
  * a leading or trailing day, so waiting for it proves the month has changed.
@@ -140,10 +163,15 @@ test.describe('Transactions calendar', () => {
     const spendDay = shiftDays(today, -3);
     const billDay = shiftDays(today, 3);
     // Three days ahead crosses into the next month at a month's end (it did,
-    // on the 30th and 31st), and the grid opens on today's month. A day of its
-    // own month is always in that month's grid, so the spec steps forward for
-    // the bill and back for the rows (see `dayOfCurrentMonth`).
+    // on the 30th and 31st). The grid opens on the month of the earliest row
+    // on the register's page (payday's) and the spec turns it to today's. A
+    // day of its own month is always in that month's grid, so the spec steps
+    // forward for the bill (see `dayOfCurrentMonth`).
     const billNextMonth = billDay.slice(0, 7) !== today.slice(0, 7);
+    // Three days back crosses into the previous month at a month's start (it
+    // did, on the 1st: the 28th of the month before is off December's grid),
+    // so the spec steps back for the spend the same way.
+    const spendPreviousMonth = spendDay.slice(0, 7) !== today.slice(0, 7);
     const payee = `Cal Payee ${uniqueId()}`;
     const schedule = `Cal Rent ${uniqueId()}`;
 
@@ -168,10 +196,14 @@ test.describe('Transactions calendar', () => {
 
     await page.goto('/transactions');
     await switchToCalendar(page);
+    // The calendar opens on the earliest month the register's page shows.
+    await showTodaysMonthFrom(page, payday);
 
     // A row lands on the day it is dated, with its payee and its own amount.
+    if (spendPreviousMonth) await showPreviousMonth(page, midMonthOf(spendDay));
     await expect(dayCell(page, spendDay)).toContainText(payee);
     await expect(dayCell(page, spendDay)).toContainText('-$42.50');
+    if (spendPreviousMonth) await showNextMonth(page, midMonthOf(today));
     // An occurrence lands on its due date and links to where it is edited.
     if (billNextMonth) await showNextMonth(page, midMonthOf(billDay));
     await expect(dayCell(page, billDay)).toContainText(schedule);
@@ -183,9 +215,11 @@ test.describe('Transactions calendar', () => {
     await page.getByRole('button', { name: 'Balances', exact: true }).click();
 
     // Actual through today: 500.00 in, 42.50 out.
+    if (spendPreviousMonth) await showPreviousMonth(page, midMonthOf(spendDay));
     await expect(dayCell(page, spendDay).getByTestId('calendar-balance-actual')).toHaveText(
       '$457.50',
     );
+    if (spendPreviousMonth) await showNextMonth(page, midMonthOf(today));
     // ...and projected after it, from the same balance and the bill due that day.
     if (billNextMonth) await showNextMonth(page, midMonthOf(billDay));
     const projected = dayCell(page, billDay).getByTestId('calendar-balance-projected');
@@ -201,6 +235,8 @@ test.describe('Transactions calendar', () => {
     // calendar after a reload -- and so are its figures.
     await page.reload();
     await expect(page.getByRole('grid')).toBeVisible();
+    await showTodaysMonthFrom(page, payday);
+    if (spendPreviousMonth) await showPreviousMonth(page, midMonthOf(spendDay));
     await expect(dayCell(page, spendDay).getByTestId('calendar-balance-actual')).toHaveText(
       '$457.50',
     );
@@ -214,7 +250,9 @@ test.describe('Transactions calendar', () => {
     api,
   }) => {
     const account = await createAccount(api, { name: `Cal Edit ${uniqueId()}` });
-    const day = shiftDays(todayYmd(), -2);
+    // A day of the month on screen, never in the future: `today - 2` is in the
+    // previous month on the 1st and 2nd. See `dayOfCurrentMonth`.
+    const day = dayOfCurrentMonth(1);
     const payee = `Cal Edit Me ${uniqueId()}`;
     await createTransaction(api, {
       accountId: account.id,
@@ -265,7 +303,7 @@ test.describe('Transactions calendar', () => {
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel(/^account$/i).selectOption({ value: account.id });
+    await chooseIconSelectOption(dialog.getByLabel(/^account$/i), { value: account.id });
     await dialog.getByLabel(/amount/i).first().fill('12.34');
     await dialog.getByRole('button', { name: /create transaction/i }).click();
 
@@ -274,6 +312,67 @@ test.describe('Transactions calendar', () => {
     await expect(dayCell(page, day)).toContainText('$12.34');
     await page.reload();
     await expect(dayCell(page, day)).toContainText('$12.34');
+  });
+});
+
+test.describe('Transactions calendar and register pages', () => {
+  /** `YYYY-MM` of the month `n` months before today's. */
+  function monthsAgo(n: number): string {
+    const [year, month] = todayYmd().split('-').map(Number);
+    const index = year * 12 + (month - 1) - n;
+    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+  }
+
+  test('opens on the earliest month of the page and turns the register to the page a month begins on', async ({
+    authedPage: page,
+    api,
+  }) => {
+    const account = await createAccount(api, { name: `Cal Pages ${uniqueId()}` });
+    // 30 rows a month ago, 30 two months ago, 10 three months ago: newest
+    // first at 50 a page, page 1 runs from last month back into the month
+    // before, and page 2 holds the rest of that month and all of the oldest.
+    const recent = monthsAgo(1);
+    const middle = monthsAgo(2);
+    const oldest = monthsAgo(3);
+    const firstOfOldest = `Cal First ${uniqueId()}`;
+    const seed: Array<{ date: string; payee: string }> = [];
+    for (let i = 0; i < 30; i += 1) {
+      seed.push({ date: `${recent}-${String((i % 28) + 1).padStart(2, '0')}`, payee: `Cal Recent ${i}` });
+      seed.push({ date: `${middle}-${String((i % 28) + 1).padStart(2, '0')}`, payee: `Cal Middle ${i}` });
+    }
+    for (let i = 0; i < 10; i += 1) {
+      seed.push({
+        date: `${oldest}-${String(i + 1).padStart(2, '0')}`,
+        payee: i === 0 ? firstOfOldest : `Cal Oldest ${i}`,
+      });
+    }
+    for (const row of seed) {
+      await createTransaction(api, {
+        accountId: account.id,
+        amount: -1,
+        payeeName: row.payee,
+        transactionDate: row.date,
+      });
+    }
+
+    await page.goto('/transactions');
+    await expect(page.locator('tr', { hasText: 'Cal Recent 0' }).first()).toBeVisible();
+    await switchToCalendar(page);
+
+    // Table to calendar: the earliest month the register's page shows.
+    await expect(monthHeading(page)).toHaveText(monthHeadingText(`${middle}-01`));
+
+    // Calendar to table: the page holding the turned-to month's first row,
+    // with no date filter written.
+    await showPreviousMonth(page, `${oldest}-15`);
+    await page.getByRole('button', { name: 'Table', exact: true }).click();
+    await expect(page.locator('tr', { hasText: firstOfOldest })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]page=2(&|$)/);
+    expect(page.url()).not.toContain('startDate');
+
+    // And back: the calendar opens on that month again.
+    await switchToCalendar(page);
+    await expect(monthHeading(page)).toHaveText(monthHeadingText(`${oldest}-01`));
   });
 });
 
@@ -349,7 +448,9 @@ test.describe('Calendar day notes', () => {
       name: `Cal Notes Brokerage ${uniqueId()}`,
       openingBalance: 1000,
     });
-    const day = shiftDays(todayYmd(), -2);
+    // A day of the month on screen, never in the future: `today - 2` is in the
+    // previous month on the 1st and 2nd. See `dayOfCurrentMonth`.
+    const day = dayOfCurrentMonth(1);
     const body = `Quarterly review ${uniqueId()}`;
 
     await page.goto('/transactions');

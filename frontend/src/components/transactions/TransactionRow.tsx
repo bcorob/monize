@@ -2,6 +2,8 @@
 
 import { memo, useState, useRef, useEffect, useCallback, type JSX } from 'react';
 import { useTranslations } from 'next-intl';
+import { figuresUnknown, unknownPairs } from '@/components/budgets/utils/line-completeness';
+import { useBudgetPartialReason } from '@/hooks/useBudgetPartialReason';
 import { useClickOutside } from '@/hooks/useClickOutside';
 import { createPortal } from 'react-dom';
 import { getIconComponent } from '@/components/ui/IconPicker';
@@ -20,7 +22,7 @@ import { Transaction, TransactionSplit, TransactionStatus } from '@/types/transa
 import { StatusCellButton } from '@/components/transactions/StatusCellButton';
 import { CategoryBudgetStatus } from '@/types/budget';
 import { DensityLevel } from '@/hooks/useTableDensity';
-import { HIGHLIGHT_FLASH, HIGHLIGHT_FLASH_CELL } from '@/hooks/useHighlightTarget';
+import { HIGHLIGHT_FLASH, HIGHLIGHT_FLASH_CELL, useScrollIntoViewWhen } from '@/hooks/useHighlightTarget';
 import { getDecimalPlacesForCurrency } from '@/lib/format';
 import { foreignTransactionFee } from '@/lib/fx-fees';
 import { transferDirection } from '@/lib/transfer-label';
@@ -29,13 +31,20 @@ import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useLocalizedAmount } from '@/hooks/useLocalizedAmount';
 import { LinkifiedText } from '@/components/ui/LinkifiedText';
 import { WarrantyBadge, rowHasWarranties } from '@/components/transactions/WarrantyBadge';
-import { CalendarIcon, ChevronDownIcon, DocumentDuplicateIcon, PaperClipIcon } from '@heroicons/react/24/outline';
+import { AttachmentBadge } from '@/components/transactions/AttachmentBadge';
+import { CalendarIcon, CheckCircleIcon, ChevronDownIcon, DocumentDuplicateIcon } from '@heroicons/react/24/outline';
+import { ProvisionalAmountBadge } from '@/components/transactions/ProvisionalAmountBadge';
+import { isProvisionalAmount } from '@/lib/provisional-amount';
 import { Badge } from '@/components/ui/Badge';
+import type { UiStyle } from '@/lib/ui-styles';
 
 /**
  * The default for `hidden`: nothing hidden. A module constant so a caller
  * that omits the prop hands the memoised row the same reference every render.
  */
+/** Folio's category is plain text with the room to name the whole "Parent: Child". */
+const LEDGER_CATEGORY_MAX_WIDTH = 'max-w-[24rem]';
+
 const NO_HIDDEN_COLUMNS: ReadonlySet<string> = new Set();
 
 const INVESTMENT_ACTION_LABELS: Record<string, string> = {
@@ -59,27 +68,6 @@ function describeInvestmentSplit(split: TransactionSplit, uncategorizedLabel: st
   const action = INVESTMENT_ACTION_LABELS[inv.action] || inv.action;
   const symbol = inv.security?.symbol;
   return symbol ? `${action}: ${symbol}` : action;
-}
-
-/**
- * The paperclip and count a row with attachments shows. One rendering for
- * the tier table's Attachments column and the phone card, so the two cannot
- * drift; the caller decides whether a row has anything to show (the tier cell
- * prints a dash for none, the card prints nothing at all).
- */
-function AttachmentBadge({ count }: { count: number }) {
-  const t = useTranslations('transactions');
-  return (
-    <span
-      data-testid="attachment-badge"
-      className="inline-flex items-center gap-1 text-gray-600 dark:text-gray-300"
-      role="img"
-      aria-label={t('list.attachmentsCount', { count })}
-    >
-      <PaperClipIcon className="w-3.5 h-3.5" aria-hidden="true" />
-      {count}
-    </span>
-  );
 }
 
 /** Keep the portalled share action from opening the row's editor or action sheet. */
@@ -235,6 +223,12 @@ export interface TransactionRowProps {
   onDuplicate?: (transaction: Transaction) => void;
   onScheduleRecurring?: (transaction: Transaction) => void;
   onShareExpense?: (transaction: Transaction) => void;
+  /**
+   * Confirm a provisional amount as it stands. The button shows only on a
+   * provisional row, and only when the list passes this (a row the reader
+   * may confirm); the phone card offers it from the action sheet instead.
+   */
+  onConfirmAmount?: (transaction: Transaction) => void;
   onDeleteClick: (transaction: Transaction) => void;
   isSelected?: boolean;
   selectionMode?: boolean;
@@ -242,6 +236,12 @@ export interface TransactionRowProps {
   categoryColorMap?: Map<string, string | null>;
   /** Inherited-aware icon per category id; see buildCategoryIconMap. */
   categoryIconMap?: Map<string, string | null>;
+  /**
+   * "Parent: Child" per category id (`buildCategoryLabelMap`): the joined row
+   * carries only the category's own name. Folio's ledger form names the full
+   * path, as the Pebble register does; the filled pill keeps the short name.
+   */
+  categoryLabelMap?: Map<string, string>;
   budgetStatusMap?: Record<string, CategoryBudgetStatus>;
   isFuture?: boolean;
   /** Flash and scroll to this row (e.g. when arriving from a deep link). */
@@ -258,6 +258,22 @@ export interface TransactionRowProps {
    * fits. Omitted means nothing hidden.
    */
   hidden?: ReadonlySet<string>;
+  /**
+   * The reader has hidden Description. Folio always leaves the column out of
+   * `hidden` (the memo is printed inline after the payee), so the set alone
+   * cannot say the reader asked for the text gone too.
+   */
+  hideMemo?: boolean;
+  /**
+   * The active UI style. Only 'folio' changes this row: Payment and Deposit
+   * columns in place of Amount, the memo inline after the payee, a status
+   * mark, and a rule under the balance. Anything else draws the standard row.
+   */
+  uiStyle?: UiStyle;
+  /** The list draws this row's date as a group row above it, so the Date cell is omitted. */
+  groupedByDate?: boolean;
+  /** Folio: the balance as a share (0-100) of the page's largest, the width of its rule. */
+  balanceRulePct?: number;
 }
 
 export const TransactionRow = memo(function TransactionRow({
@@ -292,18 +308,27 @@ export const TransactionRow = memo(function TransactionRow({
   onDuplicate,
   onScheduleRecurring,
   onShareExpense,
+  onConfirmAmount,
   onDeleteClick,
   isSelected,
   selectionMode,
   onToggleSelection,
   categoryColorMap,
   categoryIconMap,
+  categoryLabelMap,
   budgetStatusMap,
   isFuture,
   isHighlighted,
   showFxColumns = false,
   hidden = NO_HIDDEN_COLUMNS,
+  hideMemo = false,
+  uiStyle = 'standard',
+  groupedByDate = false,
+  balanceRulePct,
 }: TransactionRowProps) {
+  // Folio splits Amount into Payment / Deposit; the foreign-currency fee
+  // surface keeps its own columns, so it keeps one Amount.
+  const splitAmount = uiStyle === 'folio' && !showFxColumns;
   const compactPadding = registerDateColumnPadding(compactDates);
   // True for every column not hidden, structural ones included; the register
   // column guard reads the `isVisible('<id>') &&` gates out of this file.
@@ -311,6 +336,7 @@ export const TransactionRow = memo(function TransactionRow({
   const payeeLayout = registerPayeeLayout(density);
   const t = useTranslations('transactions');
   const tc = useTranslations('common');
+  const partialReasonOf = useBudgetPartialReason();
   const { formatCurrency, formatPercent } = useNumberFormat();
   // Read-only amounts, grouped in the user's number locale (en-US unchanged).
   const formatAmountLocal = useLocalizedAmount();
@@ -318,13 +344,9 @@ export const TransactionRow = memo(function TransactionRow({
   const hasWarranties = rowHasWarranties(transaction);
 
   // When this row is the deep-link target, scroll it into view once it mounts
-  // so the user lands on it rather than hunting through the page.
-  const rowRef = useRef<HTMLTableRowElement>(null);
-  useEffect(() => {
-    if (isHighlighted) {
-      rowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [isHighlighted]);
+  // and keep it there while the page above it settles, so the user lands on
+  // it rather than hunting through the page.
+  const rowRef = useScrollIntoViewWhen<HTMLTableRowElement>(!!isHighlighted);
   // Prefer the denormalized payeeName, then the linked payee's name (a
   // transaction with only payeeId set still shows its payee), then -- for a
   // transfer leg with no payee at all -- the label resolved from the linked
@@ -343,6 +365,13 @@ export const TransactionRow = memo(function TransactionRow({
   const categoryIcon = transaction.category
     ? (categoryIconMap?.get(transaction.category.id) ?? transaction.category.icon)
     : null;
+  // Folio's ledger text has the room for the whole path; the capsule does not.
+  const categoryPillName = transaction.category
+    ? splitAmount
+      ? (categoryLabelMap?.get(transaction.category.id) ?? transaction.category.name)
+      : transaction.category.name
+    : '';
+  const ledgerMaxWidth = splitAmount ? LEDGER_CATEGORY_MAX_WIDTH : undefined;
 
   // Phone + Normal density: one wrapped card per row instead of the tier
   // table's cells (see the `wrapped` prop). It is a LAYOUT mode, not a
@@ -366,11 +395,12 @@ export const TransactionRow = memo(function TransactionRow({
         onTouchMove={onTouchMove}
         onTouchEnd={onLongPressEnd}
         onTouchCancel={onLongPressEnd}
-        className={`group ${HOVER_ROW_ON_PAGE} select-none touch-manipulation bg-white dark:bg-gray-900 ${isVoid ? 'opacity-50' : ''} ${isFuture && !isVoid ? 'opacity-60' : ''} ${onEdit ? 'cursor-pointer' : ''} ${isSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+        data-band={index % 2}
+        className={`ui-register-row group ${HOVER_ROW_ON_PAGE} select-none touch-manipulation bg-white dark:bg-gray-900 ${isVoid ? 'opacity-50' : ''} ${isFuture && !isVoid ? 'opacity-60' : ''} ${onEdit ? 'cursor-pointer' : ''} ${isSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
       >
         <td className="p-0">
-          <div className="px-4 py-3 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 items-start">
-            <div className="flex items-center gap-2">
+          <div className={`px-4 py-3 grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 items-start ${groupedByDate ? 'ui-register-card-grouped' : ''}`}>
+            <div className="ui-register-card-lead flex items-center gap-2">
               {selectionMode && (
                 <span onClick={(e) => e.stopPropagation()}>
                   <input
@@ -381,6 +411,7 @@ export const TransactionRow = memo(function TransactionRow({
                   />
                 </span>
               )}
+              {!groupedByDate && (
               <span
                 className={`flex items-center gap-1.5 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${isVoid ? 'line-through' : ''}`}
               >
@@ -392,6 +423,7 @@ export const TransactionRow = memo(function TransactionRow({
                   formatDate(transaction.transactionDate)
                 )}
               </span>
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
@@ -446,6 +478,7 @@ export const TransactionRow = memo(function TransactionRow({
                     )}
                   </div>
                 )}
+              <ProvisionalAmountBadge transaction={transaction} />
             </div>
             <div className="col-span-3 flex flex-wrap items-center gap-1.5">
               {/* Structural, not responsive, exactly as in the tier row: a
@@ -478,14 +511,15 @@ export const TransactionRow = memo(function TransactionRow({
                 <>
                   {transaction.category && (
                     <CategoryPill
-                      name={transaction.category.name}
+                      ledger={splitAmount}
+                      name={categoryPillName}
                       color={categoryColor}
                       icon={categoryIcon}
                       density={density}
-                      maxWidthClass="max-w-[160px]"
+                      maxWidthClass={ledgerMaxWidth ?? 'max-w-[160px]'}
                       title={
                         onCategoryClick
-                          ? t('list.row.filterByCategory', { name: transaction.category.name })
+                          ? t('list.row.filterByCategory', { name: categoryPillName })
                           : undefined
                       }
                       onClick={
@@ -529,13 +563,15 @@ export const TransactionRow = memo(function TransactionRow({
                 </span>
               ) : transaction.category ? (
                 <CategoryPill
-                  name={transaction.category.name}
+                  ledger={splitAmount}
+                  name={categoryPillName}
                   color={categoryColor}
                   icon={categoryIcon}
                   density={density}
+                  maxWidthClass={ledgerMaxWidth}
                   title={
                     onCategoryClick
-                      ? t('list.row.filterByCategory', { name: transaction.category.name })
+                      ? t('list.row.filterByCategory', { name: categoryPillName })
                       : undefined
                   }
                   onClick={
@@ -631,7 +667,8 @@ export const TransactionRow = memo(function TransactionRow({
       onTouchMove={onTouchMove}
       onTouchEnd={onLongPressEnd}
       onTouchCancel={onLongPressEnd}
-      className={`group ${HOVER_ROW_ON_PAGE} select-none touch-manipulation ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${isVoid ? 'opacity-50' : ''} ${isFuture && !isVoid ? 'opacity-60' : ''} ${onEdit ? 'cursor-pointer' : ''} ${isSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
+      data-band={index % 2}
+      className={`ui-register-row group ${HOVER_ROW_ON_PAGE} select-none touch-manipulation ${density !== 'normal' && index % 2 === 1 ? 'bg-gray-50 dark:bg-table-stripe-dark' : 'bg-white dark:bg-gray-900'} ${isVoid ? 'opacity-50' : ''} ${isFuture && !isVoid ? 'opacity-60' : ''} ${onEdit ? 'cursor-pointer' : ''} ${isSelected ? 'bg-blue-50 dark:bg-blue-900/20' : ''} ${isHighlighted ? HIGHLIGHT_FLASH : ''}`}
     >
       {selectionMode && (
         <td className={`${cellPadding} whitespace-nowrap w-10`} onClick={e => e.stopPropagation()}>
@@ -643,6 +680,7 @@ export const TransactionRow = memo(function TransactionRow({
           />
         </td>
       )}
+      {!groupedByDate && (
       <td className={`${cellPadding} ${compactPadding.date} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${isVoid ? 'line-through' : ''}`}>
         <span className={`flex items-center gap-1.5 ${isVoid ? 'line-through' : ''}`}>
           {compactDates && formatCompactDate ? (
@@ -656,6 +694,7 @@ export const TransactionRow = memo(function TransactionRow({
           )}
         </span>
       </td>
+      )}
       {/* Structural, not responsive: a single-account page omits the Account
           column entirely (see register-columns.ts). */}
       {!isSingleAccountView && (
@@ -672,7 +711,7 @@ export const TransactionRow = memo(function TransactionRow({
           a claim on the whole table settled against this column's content, so
           without a floor a filtered register hands Description the width the
           payee was using (see register-columns.ts). */}
-      <td className={`${cellPadding} ${compactPadding.payee} ${compactDates ? 'max-w-[160px]' : 'max-w-[100px]'} sm:max-w-none ${REGISTER_PAYEE_CELL_FLOOR} overflow-hidden`}>
+      <td className={`${cellPadding} ${compactPadding.payee} ${compactDates ? 'max-w-[160px]' : 'max-w-[100px]'} sm:max-w-none ${REGISTER_PAYEE_CELL_FLOOR} overflow-hidden ${splitAmount ? 'ui-register-payee' : ''}`}>
         {/* Normal wraps a long payee, Compact and Dense ellipsize it; neither
             lets it push Amount off screen (registerPayeeLayout). */}
         <div className={payeeLayout.container}>
@@ -692,18 +731,23 @@ export const TransactionRow = memo(function TransactionRow({
           {transaction.payeeId && onPayeeClick ? (
             <button
               onClick={(e) => { e.stopPropagation(); onPayeeClick(transaction.payeeId!); }}
-              className={`text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline block ${payeeLayout.name} ${REGISTER_PAYEE_NAME_CAP} text-left ${isVoid ? 'line-through' : ''}`}
+              className={`ui-register-payee-name text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline block ${payeeLayout.name} ${REGISTER_PAYEE_NAME_CAP} text-left ${isVoid ? 'line-through' : ''}`}
               title={t('list.row.viewPayeeTitle', { name: payeeLabel ?? '' })}
             >
               {payeeLabel || '-'}
             </button>
           ) : (
             <div
-              className={`text-sm font-medium text-gray-900 dark:text-gray-100 ${payeeLayout.name} ${REGISTER_PAYEE_NAME_CAP} ${isVoid ? 'line-through' : ''}`}
+              className={`ui-register-payee-name text-sm font-medium text-gray-900 dark:text-gray-100 ${payeeLayout.name} ${REGISTER_PAYEE_NAME_CAP} ${isVoid ? 'line-through' : ''}`}
               title={payeeLabel || undefined}
             >
               {payeeLabel || '-'}
             </div>
+          )}
+          {splitAmount && !hideMemo && transaction.description && (
+            <span className="ui-register-memo truncate text-sm" title={transaction.description}>
+              {'\u00B7 '}<LinkifiedText text={transaction.description} />
+            </span>
           )}
         </div>
       </td>
@@ -719,14 +763,15 @@ export const TransactionRow = memo(function TransactionRow({
           <span className="inline-flex items-center gap-1 flex-wrap">
             {transaction.category && (
               <CategoryPill
-                name={transaction.category.name}
+                ledger={splitAmount}
+                name={categoryPillName}
                 color={categoryColor}
                 icon={categoryIcon}
                 density={density}
-                maxWidthClass="max-w-[140px]"
+                maxWidthClass={ledgerMaxWidth ?? 'max-w-[140px]'}
                 title={
                   onCategoryClick
-                    ? t('list.row.filterByCategory', { name: transaction.category.name })
+                    ? t('list.row.filterByCategory', { name: categoryPillName })
                     : undefined
                 }
                 onClick={
@@ -800,7 +845,14 @@ export const TransactionRow = memo(function TransactionRow({
         ) : transaction.category ? (
           (() => {
             const budgetStatus = budgetStatusMap?.[transaction.category!.id];
-            const budgetIndicator = budgetStatus && budgetStatus.budgeted > 0 ? (
+            // A partial figure (a row with no exchange rate) must not light an
+            // over-budget or approaching-limit dot: a neutral dot says why.
+            const budgetIndicator = budgetStatus && figuresUnknown(budgetStatus) && budgetStatus.budgeted > 0 ? (
+              <span
+                className="inline-block w-1.5 h-1.5 rounded-full ml-1 flex-shrink-0 bg-gray-400"
+                title={partialReasonOf(unknownPairs(budgetStatus))}
+              />
+            ) : budgetStatus && budgetStatus.budgeted > 0 ? (
               <span
                 className={`inline-block w-1.5 h-1.5 rounded-full ml-1 flex-shrink-0 ${
                   budgetStatus.percentUsed > 100
@@ -822,13 +874,15 @@ export const TransactionRow = memo(function TransactionRow({
             return (
               <span className="inline-flex items-center">
                 <CategoryPill
-                  name={transaction.category!.name}
+                  ledger={splitAmount}
+                  name={categoryPillName}
                   color={categoryColor}
                   icon={categoryIcon}
                   density={density}
+                  maxWidthClass={ledgerMaxWidth}
                   title={
                     onCategoryClick
-                      ? t('list.row.filterByCategory', { name: transaction.category!.name })
+                      ? t('list.row.filterByCategory', { name: categoryPillName })
                       : undefined
                   }
                   onClick={
@@ -934,6 +988,35 @@ export const TransactionRow = memo(function TransactionRow({
           )}
         </td>
       )}
+      {splitAmount ? (
+        <>
+          {[false, true].map((isDeposit) => {
+            const signed = displayAmount ?? Number(transaction.amount);
+            const here = isDeposit ? signed >= 0 : signed < 0;
+            return (
+              <td
+                key={isDeposit ? 'deposit' : 'payment'}
+                className={`${cellPadding} ui-register-money ${isDeposit ? 'ui-register-deposit' : 'ui-register-payment'} whitespace-nowrap text-sm text-right ${isVoid ? 'line-through' : ''}`}
+              >
+                {here && (
+                  <>
+                    {formatCurrency(Math.abs(signed), transaction.currencyCode)}
+                    {displayAmount !== undefined && (
+                      <span
+                        className="ml-0.5 text-xs font-normal"
+                        title={t('list.row.filteredAmountTitle', { amount: formatAmountLocal(Math.abs(transaction.amount), getDecimalPlacesForCurrency(transaction.currencyCode)) })}
+                      >
+                        *
+                      </span>
+                    )}
+                    <ProvisionalAmountBadge transaction={transaction} />
+                  </>
+                )}
+              </td>
+            );
+          })}
+        </>
+      ) : (
       <td className={`${cellPadding} whitespace-nowrap text-sm font-medium text-right ${isVoid ? 'line-through' : ''}`}>
         {displayAmount !== undefined ? (
           <span className="inline-flex flex-col items-end">
@@ -960,7 +1043,9 @@ export const TransactionRow = memo(function TransactionRow({
               )}
             </div>
           )}
+        <ProvisionalAmountBadge transaction={transaction} />
       </td>
+      )}
       {showFxColumns && (
         <>
           <td className={`${cellPadding} whitespace-nowrap text-sm text-gray-900 dark:text-gray-100 ${isVoid ? 'line-through' : ''}`}>
@@ -986,7 +1071,10 @@ export const TransactionRow = memo(function TransactionRow({
         </>
       )}
       {showRunningBalance && (
-        <td className={`${cellPadding} whitespace-nowrap text-sm font-medium text-right`}>
+        <td
+          className={`${cellPadding} whitespace-nowrap text-sm font-medium text-right ${splitAmount ? 'ui-register-balance' : ''}`}
+          style={splitAmount && runningBalance !== undefined && balanceRulePct !== undefined ? { backgroundSize: `${balanceRulePct}% 2px` } : undefined}
+        >
           {runningBalance !== undefined
             ? formatBalance(runningBalance, transaction.currencyCode)
             : '-'}
@@ -996,7 +1084,7 @@ export const TransactionRow = memo(function TransactionRow({
         <td className={`${cellPadding} whitespace-nowrap text-center ${registerColumnClass('status')}`}>
           <StatusCellButton
             status={transaction.status}
-            dense={density === 'dense'}
+            dense={density === 'dense' || splitAmount}
             onCycle={() => onCycleStatus(transaction)}
           />
         </td>
@@ -1014,6 +1102,18 @@ export const TransactionRow = memo(function TransactionRow({
             {transaction.linkedInvestmentTransactionId
               ? (density === 'dense' ? '\uD83D\uDCC8' : t('list.row.viewButton'))
               : (density === 'dense' ? '\u270E' : tc('edit'))}
+          </button>
+        )}
+        {onConfirmAmount && isProvisionalAmount(transaction) && (
+          <button
+            onClick={(e) => { e.stopPropagation(); onConfirmAmount(transaction); }}
+            className="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
+            title={t('provisional.confirmActionTitle')}
+            aria-label={density === 'dense' ? t('provisional.confirmAction') : undefined}
+          >
+            {density === 'dense' ? (
+              <CheckCircleIcon className="w-3.5 h-3.5 inline" aria-hidden="true" />
+            ) : t('provisional.confirmAction')}
           </button>
         )}
         {!transaction.linkedInvestmentTransactionId && (onDuplicate || onScheduleRecurring || onShareExpense) && (

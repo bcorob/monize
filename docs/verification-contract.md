@@ -85,6 +85,7 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-BALANCE-001 balance equals ledger | supporting | -- | required | **required** | optional | required | -- | required |
 | INV-HOLDING-001 holding replay | supporting | -- | required | **required** | optional | required | -- | optional |
 | INV-HOLDING-002 one reducer | required | **required** | supporting | -- | -- | -- | -- | required |
+| INV-HOLDING-003 deactivated security frozen | required | **required** | supporting | required (not yet met) | -- | -- | -- | -- |
 | INV-TRANSFER-001 both legs | required | -- | required | optional | -- | -- | -- | required |
 | INV-ACCOUNTDELETE-001 a delete takes nothing it was not asked to | supporting | -- | **required** | required | -- | -- | -- | -- |
 | INV-SPLITFX-001 a split line credits what arrived | **required** | -- | required | -- | -- | -- | -- | optional |
@@ -99,6 +100,12 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-FX-003 one stored orientation per pair | **required** | **required** | required (owed by the contract release) | -- | -- | -- | -- | -- |
 | INV-FX-004 a user's rate never rewrites the global history | **required** | supporting | optional | -- | -- | -- | -- | -- |
 | INV-FX-005 a stored rate names its provider; outage is not an empty answer | **required** | **required** | -- | -- | -- | -- | optional | -- |
+| INV-FX-006 a provisional amount is the column, never the description | required | **required** | **required** | -- | -- | -- | -- | optional |
+| INV-FX-007 a request never sets or edits the provisional flag | required | **required** | **required** | -- | -- | -- | -- | -- |
+| INV-FX-008 a provisional leg is a transfer leg | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-FX-009 a figure with an estimate says so | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-FX-010 confirming replaces the estimate | required | -- | **required** | -- | -- | -- | -- | optional |
+| INV-FX-011 undo restores the provisional flag | required | -- | **required** | -- | -- | -- | -- | -- |
 | INV-CRYPTO-001 an account's type and its currency's kind agree | **required** | -- | required | **required** | -- | -- | -- | -- |
 | INV-CRYPTO-002 a coin is priced only through its pair | **required** | -- | -- | -- | -- | -- | -- | -- |
 | INV-MONEY-001 precision is the currency's | **required** | **required** | **required** (`backend/test/integration/money-precision.integration.spec.ts`) | -- | -- | -- | -- | -- |
@@ -113,6 +120,8 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-REPORT-002 chart reduction | **required** | **required** | -- | -- | -- | -- | -- | -- |
 | INV-REPORT-003 a transfer leg is a named flow | **required** | -- | required | -- | -- | -- | -- | optional |
 | INV-REPORT-004 a category's cost is its signed sum | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-REPORT-005 a report figure is rounded once | **required** | required | -- | -- | -- | -- | -- | -- |
+| INV-REPORT-006 a split line reads as its whole row | supporting | -- | **required** | -- | -- | -- | -- | -- |
 | INV-SANKEY-001 the Sankey closes | **required** | -- | required | -- | -- | -- | -- | -- |
 | INV-SANKEY-002 a leg counts once, by scope and class | required | -- | **required** | -- | -- | -- | -- | -- |
 | INV-SANKEY-003 linkage and VOID out of every branch | supporting | **required** | required | -- | -- | -- | -- | -- |
@@ -218,6 +227,16 @@ INV-LOAN-002's entry names the missing source scan while its row said `--`.
 | INV-HA-003 a single-use artifact is spent once | supporting | -- | required | **required** | optional | required | -- | optional |
 | INV-HA-004 one OIDC signing key set | supporting | -- | required | optional | **required** | -- | -- | optional |
 | INV-HA-005 one claimant, one answer | supporting | -- | required | **required** | **required** | -- | -- | optional |
+| INV-CATEGORY-001 a Transfer category only on a transfer row | required | **required** | **required** | required | -- | -- | -- | optional |
+| INV-CATEGORY-002 one category per transfer | supporting | supporting | **required** | supporting | -- | -- | -- | optional |
+| INV-CATEGORY-003 a category's type is its parent's | required | -- | **required** | -- | -- | -- | -- | -- |
+| INV-CATEGORY-004 an expense is a category of type expense | required | **required** | -- | -- | -- | -- | -- | -- |
+| INV-CHARGE-001 commission is the sum of the charge lines | required | required | **required** | -- | -- | -- | -- | -- |
+| INV-CHARGE-002 a distribution deposits gross less charges | **required** | -- | required | -- | -- | -- | -- | optional |
+| INV-CHARGE-003 lines and income category per action, on every entry point | required | required (not yet met) | **required (not yet met)** | -- | -- | -- | -- | optional |
+| INV-CHARGE-004 a line holds an expense category, a distribution an income one | required | required | **required** | required | -- | -- | -- | -- |
+| INV-CHARGE-005 investment categories count once, through one query | supporting | required (not yet met) | **required (not yet met)** | -- | -- | -- | -- | optional |
+| INV-CHARGE-006 a trading charge is in its category and inside the gain | supporting | -- | **required (not yet met)** | -- | -- | -- | -- | optional |
 | INV-RULE-001 a rule moves only a structural action's counterpart | **required** | -- | **required** | -- | -- | -- | -- | -- |
 | INV-RULE-003 a rule run commits only the plan that was previewed | **required** | -- | **required** | -- | -- | -- | -- | -- |
 | INV-RULE-004 a rule runs only inside its active window | **required** | -- | **required** | -- | -- | -- | -- | -- |

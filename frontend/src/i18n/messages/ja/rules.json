@@ -4,7 +4,8 @@
     "subtitle": "取引の作成時やインポート時に、タグ、カテゴリ、支払先を自動で入力します",
     "createButton": "ルールを作成",
     "loading": "ルールを読み込み中...",
-    "totalCount": "{count, plural, other {# 件のルール}}"
+    "totalCount": "{count, plural, other {# 件のルール}}",
+    "eyebrow": "自動化"
   },
   "empty": {
     "title": "ルールはまだありません",
@@ -232,6 +233,7 @@
       "directionFrom": "収入: お金が別の口座から入ります",
       "clearCategory": "カテゴリを消去",
       "clearCategoryHelp": "振替にはカテゴリがありません。取引がすでに持っているカテゴリを残す場合はオフにします。",
+      "convertCategory": "振替のカテゴリ（任意）",
       "splitPayee": "取引の支払先(任意)",
       "splitHint": "各パーツの金額は、上のパターンのキャプチャから取るか、残りになります。パーツの合計が取引の金額と一致しない場合、ルールはその取引を変更しません。",
       "splitNoCaptures": "キャプチャがまだ定義されていません。上のパターンで名前を波括弧で囲む(例: PRINCIPAL: {example})と、ここで金額として使えます。",
@@ -277,7 +279,8 @@
         "interestCategory": "利息カテゴリ（任意）",
         "interestCategoryPlaceholder": "ローン自体の利息カテゴリ",
         "autoPostTitle": "ローンの予定支払いが自動で記帳されます",
-        "autoPostBody": "このローンの予定支払いは自動記帳が有効なため、それとこのルールが処理する銀行の引き落としの両方が同じ返済に当てられてしまいます。予定支払いの自動記帳をオフにしてください。"
+        "autoPostBody": "このローンの予定支払いは自動記帳が有効なため、それとこのルールが処理する銀行の引き落としの両方が同じ返済に当てられてしまいます。予定支払いの自動記帳をオフにしてください。",
+        "autoPostBodyOccurrence": "このローンの予定支払いの今後の回が自動記帳に設定されているため、その回とこのルールが処理する銀行の引き落としの両方が支払いに当てられる可能性があります。「発生を編集」でその回の自動記帳をオフにしてください。"
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "照合済みでロックされています",
-      "transfer_leg_category": "振替であり、カテゴリがありません",
+      "transfer_category_on_category_row": "振替ではなく、振替カテゴリは振替にのみ使用できます",
       "split_category": "分割されているため、カテゴリは分割行に属します",
       "cross_owner_transfer_payee": "他の所有者への振替で、その支払先はこのルールでは変更できません",
       "empty_render": "アクションのテキストが空になったため",

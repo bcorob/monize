@@ -1,3 +1,4 @@
+import { IncomeExpenseSide } from "../common/income-expense-posting";
 import {
   applyDecorators,
   Controller,
@@ -14,6 +15,7 @@ import {
   Query,
   ParseUUIDPipe,
   ParseBoolPipe,
+  ParseEnumPipe,
   BadRequestException,
   HttpStatus,
   Res,
@@ -53,6 +55,7 @@ import { CreateTransferDto } from "./dto/create-transfer.dto";
 import { UpdateTransferDto } from "./dto/update-transfer.dto";
 import { TransferActor } from "./transaction-transfer.service";
 import { GetRecentTransactionsDto } from "./dto/get-recent-transactions.dto";
+import { FxFeeTotalsQueryDto } from "./dto/fx-fee-totals-query.dto";
 import { BulkReconcileDto } from "./dto/bulk-reconcile.dto";
 import { BulkUpdateDto, BulkDeleteDto } from "./dto/bulk-update.dto";
 import { BulkCreateTransactionsDto } from "./dto/bulk-create.dto";
@@ -77,12 +80,7 @@ import {
   MAX_SEARCH_TERMS,
   SEARCH_ENUM_VALUES,
 } from "./transaction-search-query.util";
-import {
-  TagKeyFilter,
-  TagKeyFilterOp,
-  TAG_KEY_FILTER_OPS,
-  tagKeyOpNeedsValue,
-} from "./tag-key-filter.util";
+import { TagKeyFilter, parseTagKeyFilter } from "./tag-key-filter.util";
 import {
   parseTransactionSort,
   TransactionSortSelection,
@@ -120,55 +118,6 @@ function searchParam(search: unknown): string | undefined {
   return value ? value.slice(0, MAX_SEARCH_LENGTH) : undefined;
 }
 
-/**
- * Build a KEY:VALUE tag filter from the `tagKey` / `tagKeyOp` / `tagKeyValue`
- * query params. Returns undefined when no key is given. Validates the operator
- * and that contains/notContains carry a term.
- */
-function parseTagKeyFilter(
-  tagKey?: string,
-  tagKeyOp?: string,
-  tagKeyValue?: string,
-): TagKeyFilter | undefined {
-  const key = (tagKey ?? "").trim();
-  if (key === "") return undefined;
-  if (key.length > 100) {
-    throw new BadRequestException(
-      tr(
-        "errors.params.maxLength",
-        'The value of "tagKey" must not exceed 100 characters',
-        { param: "tagKey", max: "100" },
-      ),
-    );
-  }
-
-  const op = (tagKeyOp ?? "hasValue").trim() as TagKeyFilterOp;
-  if (!TAG_KEY_FILTER_OPS.includes(op)) {
-    throw new BadRequestException(
-      tr("errors.transactions.invalidTagKeyOp", `Invalid tagKeyOp: ${op}`, {
-        op,
-      }),
-    );
-  }
-
-  let value: string | undefined;
-  if (tagKeyOpNeedsValue(op)) {
-    value = (tagKeyValue ?? "").trim();
-    if (value === "") {
-      throw new BadRequestException(
-        tr(
-          "errors.params.isRequired",
-          'A value for "tagKeyValue" is required',
-          { param: "tagKeyValue" },
-        ),
-      );
-    }
-    value = value.slice(0, 200);
-  }
-
-  return { key, op, value };
-}
-
 function parseTransactionStatuses(
   value?: string,
 ): TransactionStatus[] | undefined {
@@ -193,6 +142,7 @@ function parseTransactionStatuses(
 
 /** The register's filter query parameters, as they arrive. */
 interface RawRegisterFilters {
+  reportSide?: IncomeExpenseSide;
   accountId?: string;
   accountIds?: string;
   startDate?: string;
@@ -219,6 +169,7 @@ interface RawRegisterFilters {
 
 /** The register's filters parsed, with the scope the query runs in. */
 interface RegisterListing {
+  reportSide?: IncomeExpenseSide;
   userId: string;
   accountIds?: string[];
   startDate?: string;
@@ -343,6 +294,12 @@ function RegisterFilterApiQueries() {
       name: "sortDirection",
       required: false,
       description: "Sort direction: asc or desc (default: desc)",
+    }),
+    ApiQuery({
+      name: "reportSide",
+      required: false,
+      enum: IncomeExpenseSide,
+      description: "Contributing postings from the Income vs Expenses bar",
     }),
     ApiQuery({
       name: "externalId",
@@ -536,6 +493,11 @@ export class TransactionsController {
     @Query("sortBy") sortBy?: string,
     @Query("sortDirection") sortDirection?: string,
     @Query("externalId") externalId?: string,
+    @Query(
+      "reportSide",
+      new ParseEnumPipe(IncomeExpenseSide, { optional: true }),
+    )
+    reportSide?: IncomeExpenseSide,
   ) {
     // Validate pagination parameters
     if (page !== undefined) {
@@ -600,6 +562,7 @@ export class TransactionsController {
       sortBy,
       sortDirection,
       externalId,
+      reportSide,
     });
     if (listing === null) {
       const safeLimit = limit ? parseInt(limit, 10) : 50;
@@ -664,6 +627,11 @@ export class TransactionsController {
     @Query("sortBy") sortBy?: string,
     @Query("sortDirection") sortDirection?: string,
     @Query("externalId") externalId?: string,
+    @Query(
+      "reportSide",
+      new ParseEnumPipe(IncomeExpenseSide, { optional: true }),
+    )
+    reportSide?: IncomeExpenseSide,
   ): Promise<{ data: TransactionExportRow[] }> {
     const listing = await this.resolveRegisterListing(req, {
       accountId,
@@ -688,12 +656,16 @@ export class TransactionsController {
       sortBy,
       sortDirection,
       externalId,
+      reportSide,
     });
     if (listing === null) return { data: [] };
 
     const data = await collectRegisterExportRows({
-      fetchPage: (pageNum, pageSize) =>
-        this.findRegisterPage(listing, pageNum, pageSize),
+      fetchRows: () =>
+        this.transactionsService.findRegisterExportRows(
+          listing.userId,
+          listing,
+        ),
       readableAccountIds: () =>
         this.crossOwnerAccess.readableAccountIdSetFor(
           req.user.realUserId ?? req.user.id,
@@ -784,8 +756,8 @@ export class TransactionsController {
           ? effectiveAccountIds.filter((id) => readableSet.has(id))
           : readable;
       if (effectiveAccountIds.length === 0) return null;
-    } else {
-      // Own context: joint accounts read natively (joint-accounts spec).
+    } else if (!raw.reportSide) {
+      // The report reads the owner ledger. The ordinary register also includes joint accounts.
       const scope = await this.resolveOwnContextJointScope(
         req,
         effectiveAccountIds,
@@ -814,6 +786,7 @@ export class TransactionsController {
       hasAttachments: raw.hasAttachments,
       jointAccountIds,
       externalId: externalIdFilter,
+      reportSide: raw.reportSide,
     };
   }
 
@@ -846,6 +819,7 @@ export class TransactionsController {
       listing.hasAttachments,
       listing.jointAccountIds,
       listing.externalId,
+      listing.reportSide,
     );
   }
 
@@ -1382,6 +1356,7 @@ export class TransactionsController {
     description: "Monthly totals retrieved successfully",
   })
   @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiQuery({ name: "reportSide", required: false, enum: IncomeExpenseSide })
   @AllowDelegate()
   async getMonthlyTotals(
     @Request() req,
@@ -1394,6 +1369,11 @@ export class TransactionsController {
     @Query("amountFrom") amountFrom?: string,
     @Query("amountTo") amountTo?: string,
     @Query("tagIds") tagIdsParam?: string,
+    @Query(
+      "reportSide",
+      new ParseEnumPipe(IncomeExpenseSide, { optional: true }),
+    )
+    reportSide?: IncomeExpenseSide,
   ) {
     validateDateParam(startDate, "startDate");
     validateDateParam(endDate, "endDate");
@@ -1435,7 +1415,7 @@ export class TransactionsController {
           ? effectiveAccountIds.filter((id) => readableSet.has(id))
           : readable;
       if (effectiveAccountIds.length === 0) return [];
-    } else {
+    } else if (!reportSide) {
       // Own context: a jointly shared account's cash flow reads the same rows
       // its register does.
       const scope = await this.resolveOwnContextJointScope(
@@ -1458,6 +1438,7 @@ export class TransactionsController {
       parsedAmountTo,
       parseUuids(tagIdsParam),
       jointAccountIds,
+      reportSide,
     );
   }
 
@@ -1490,6 +1471,33 @@ export class TransactionsController {
       if (!readable.includes(accountId)) return [];
     }
     return this.transactionsService.getFxFeeSummary(req.user.id, accountId);
+  }
+
+  @Get("fx-fee-totals")
+  @ApiOperation({
+    summary:
+      "Get the Foreign Currency Fees report's totals across accounts: each month, quarter and year, the grand total and each period average, read once from the fees' aggregates",
+  })
+  @ApiResponse({
+    status: 200,
+    description: "Foreign-transaction fee totals retrieved successfully",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @AllowDelegate()
+  async getFxFeeTotals(@Request() req, @Query() query: FxFeeTotalsQueryDto) {
+    let accountIds = query.accountIds;
+    if (req.user.isActing) {
+      // A delegate only sees fee analytics for accounts they can READ.
+      const readable = new Set(
+        await this.delegationService.readableAccountIds(req.user.delegationId),
+      );
+      accountIds = accountIds.filter((id) => readable.has(id));
+    }
+    return this.transactionsService.getFxFeeTotals(
+      req.user.id,
+      accountIds,
+      query.currencyCodes,
+    );
   }
 
   @Get("recent")
@@ -1709,6 +1717,28 @@ export class TransactionsController {
     return this.bulkCreateService.createMany(transferActorFrom(req), dto);
   }
 
+  @Post("bulk-update/preview")
+  @NoPat()
+  @ApiOperation({ summary: "Preview a report-scoped bulk update" })
+  previewBulkUpdate(@Request() req, @Body() dto: BulkUpdateDto) {
+    return this.transactionsService.previewReportBulk(
+      req.user.id,
+      "update",
+      dto,
+    );
+  }
+
+  @Post("bulk-delete/preview")
+  @NoPat()
+  @ApiOperation({ summary: "Preview a report-scoped bulk delete" })
+  previewBulkDelete(@Request() req, @Body() dto: BulkDeleteDto) {
+    return this.transactionsService.previewReportBulk(
+      req.user.id,
+      "delete",
+      dto,
+    );
+  }
+
   @Post("bulk-update")
   @NoPat()
   @ApiOperation({ summary: "Bulk update transactions by IDs or filters" })
@@ -1812,9 +1842,22 @@ export class TransactionsController {
   }
 
   @Delete(":id")
-  @ApiOperation({ summary: "Delete a transaction" })
+  @ApiOperation({
+    summary:
+      "Delete a transaction (a transfer leg deletes the whole transfer, both legs)",
+  })
   @ApiParam({ name: "id", description: "Transaction UUID" })
   @ApiResponse({ status: 200, description: "Transaction deleted successfully" })
+  @ApiResponse({
+    status: 400,
+    description:
+      "The transaction is the cash side of an investment transaction",
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      "One side of a transfer, refused because it was converted to a transfer while the request ran; delete the transfer instead",
+  })
   @ApiResponse({ status: 401, description: "Unauthorized" })
   @ApiResponse({
     status: 403,
@@ -1822,7 +1865,7 @@ export class TransactionsController {
   })
   @ApiResponse({ status: 404, description: "Transaction not found" })
   @AllowDelegate()
-  @DelegatedTransactionParam("id")
+  @DelegatedTransferParam("id")
   @DelegateRequires("delete")
   async remove(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
     if (
@@ -1831,7 +1874,13 @@ export class TransactionsController {
     ) {
       return this.jointRegister.remove(req.user.realUserId ?? req.user.id, id);
     }
-    return this.transactionsService.remove(req.user.id, id);
+    // The ids the delete removed are for the in-process callers; the route's
+    // response stays empty.
+    await this.transactionsService.removeAny(
+      req.user.id,
+      id,
+      transferActorFrom(req),
+    );
   }
 
   @Post(":id/clear")
@@ -1891,6 +1940,23 @@ export class TransactionsController {
   @ApiResponse({ status: 404, description: "Transaction not found" })
   unreconcile(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
     return this.transactionsService.unreconcile(req.user.id, id);
+  }
+
+  @Post(":id/confirm-amount")
+  @ApiOperation({
+    summary:
+      "Confirm a provisional (estimated) amount as it stands; changes no amount and no balance",
+  })
+  @ApiParam({ name: "id", description: "Transaction UUID" })
+  @ApiResponse({ status: 200, description: "Amount confirmed" })
+  @ApiResponse({
+    status: 400,
+    description: "The transaction's amount is not provisional",
+  })
+  @ApiResponse({ status: 401, description: "Unauthorized" })
+  @ApiResponse({ status: 404, description: "Transaction not found" })
+  confirmAmount(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
+    return this.transactionsService.confirmAmount(req.user.id, id);
   }
 
   @Patch(":id/status")
@@ -1966,12 +2032,12 @@ export class TransactionsController {
   @ApiResponse({ status: 200, description: "Split removed successfully" })
   @ApiResponse({ status: 401, description: "Unauthorized" })
   @ApiResponse({ status: 404, description: "Transaction or split not found" })
-  removeSplit(
+  async removeSplit(
     @Request() req,
     @Param("id", ParseUUIDPipe) id: string,
     @Param("splitId", ParseUUIDPipe) splitId: string,
   ) {
-    return this.transactionsService.removeSplit(req.user.id, id, splitId);
+    await this.transactionsService.removeSplit(req.user.id, id, splitId);
   }
 
   @Get(":id/linked")
@@ -2005,8 +2071,8 @@ export class TransactionsController {
   @AllowDelegate()
   @DelegatedTransferParam("id")
   @DelegateRequires("delete")
-  removeTransfer(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
-    return this.transactionsService.removeTransfer(
+  async removeTransfer(@Request() req, @Param("id", ParseUUIDPipe) id: string) {
+    await this.transactionsService.removeTransfer(
       req.user.id,
       id,
       transferActorFrom(req),

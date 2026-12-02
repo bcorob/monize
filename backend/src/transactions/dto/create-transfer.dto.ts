@@ -16,6 +16,7 @@ import { SanitizeHtml } from "../../common/decorators/sanitize-html.decorator";
 import { IsCurrencyCode } from "../../common/validators/is-currency-code.validator";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
 import { EXTERNAL_ID_MAX_LENGTH } from "../transaction-external-id";
+import { TRANSACTION_PAYEE_NAME_MAX_LENGTH } from "./create-transaction.dto";
 import { IsFxRate } from "../../common/validators/is-fx-rate.validator";
 import { IsMoneyAmount } from "../../common/validators/is-money-amount.validator";
 
@@ -92,13 +93,13 @@ export class CreateTransferDto {
   })
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
   @SanitizeHtml()
   payeeName?: string;
 
   @ApiPropertyOptional({
     description:
-      "Optional spending category for the transfer. The transfer still does not count as income/expense or affect net worth; it only lets the amount surface under this category in the monthly category breakdown (e.g. tracking monthly investment contributions).",
+      "Optional category for the transfer, of any type: a Transfer category, or an Income or Expense one. Stored on both legs. The transfer still does not count as income/expense or affect net worth; a Transfer category lists it under that category in the monthly category breakdown (e.g. tracking monthly investment contributions).",
   })
   @IsOptional()
   @IsUUID()

@@ -1,6 +1,7 @@
 import { SharedReviewService } from "../../shared-expenses/shared-review.service";
 import { sharedReviewMock } from "../../shared-expenses/__fixtures__/shared-review";
 import { McpRecentTransactionsResource } from "./recent-transactions.resource";
+import { requestContextStorage } from "../../common/request-context";
 import { mcpTestCtx, McpTestContext } from "../testing/mcp-test-context";
 
 describe("McpRecentTransactionsResource", () => {
@@ -65,6 +66,31 @@ describe("McpRecentTransactionsResource", () => {
     ctx.setUser({ userId: "u1", scopes: "write" });
     const result = await handler("monize://recent-transactions", ctx);
     expect(result.contents[0].text).toContain("Insufficient scope");
+  });
+
+  it("ends the window at the user's today and starts 30 days before it (#2365)", async () => {
+    // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+    jest.useFakeTimers({ now: new Date("2026-11-27T12:00:00Z") });
+    try {
+      ctx.setUser({ userId: "u1", scopes: "read" });
+      transactionsService.findAll.mockResolvedValue({
+        data: [],
+        pagination: { total: 0, hasMore: false },
+      });
+      analyticsService.getSummary.mockResolvedValue({});
+      analyticsService.getLlmFlowTotals.mockResolvedValue({});
+
+      await requestContextStorage.run(
+        { userId: "u1", timezone: "Pacific/Kiritimati" },
+        () => handler("monize://recent-transactions", ctx),
+      );
+
+      const args = transactionsService.findAll.mock.calls[0];
+      expect(args[2]).toBe("2026-10-29");
+      expect(args[3]).toBe("2026-11-28");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("should return recent transactions with summary", async () => {
@@ -151,6 +177,61 @@ describe("McpRecentTransactionsResource", () => {
     );
     expect(plain.categoryName).toBe("Dining");
     expect(plain.isSplit).toBeUndefined();
+  });
+
+  // docs/specs/transfer-categories.md section 9: a transfer holding a
+  // Transfer category is labelled a transfer, not read as spending.
+  it("labels a transfer leg and a split's transfer line with the category's type", async () => {
+    ctx.setUser({ userId: "u1", scopes: "read" });
+    transactionsService.findAll.mockResolvedValue({
+      data: [
+        {
+          transactionDate: "2026-03-10",
+          payeeName: "Transfer to HISA",
+          category: { name: "Savings contributions", categoryType: "transfer" },
+          amount: -500,
+          account: { name: "Checking" },
+          isTransfer: true,
+          isSplit: false,
+        },
+        {
+          transactionDate: "2026-03-11",
+          payeeName: "Bank",
+          category: null,
+          amount: -60,
+          account: { name: "Checking" },
+          isSplit: true,
+          splits: [
+            {
+              id: "s1",
+              amount: -50,
+              transferAccountId: "acc-hisa",
+              category: {
+                name: "Savings contributions",
+                categoryType: "transfer",
+              },
+            },
+            {
+              id: "s2",
+              amount: -10,
+              category: { name: "Fees", categoryType: "expense" },
+            },
+          ],
+        },
+      ],
+      pagination: { total: 2, hasMore: false },
+    });
+    analyticsService.getSummary.mockResolvedValue({});
+
+    const result = await handler("monize://recent-transactions", ctx);
+    const rows = JSON.parse(result.contents[0].text).recentTransactions;
+    expect(
+      rows.map((r: any) => [r.amount, r.categoryType, r.isTransfer]),
+    ).toEqual([
+      [-500, "transfer", true],
+      [-50, "transfer", true],
+      [-10, "expense", undefined],
+    ]);
   });
 
   it("excludes investment-linked cash transactions from the MCP summary", async () => {

@@ -20,6 +20,7 @@
     "englishOnly": "以下のリリースノートは英語のみです。ガイドツアーを含む Monize 本体は言語設定に従います。"
   },
   "transferPayee": "{direction, select, to {{name}への振替} other {{name}からの振替}}",
+  "transferBadge": "振替",
   "save": "保存",
   "cancel": "キャンセル",
   "delete": "削除",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "カスタム",
     "startDate": "開始日",
-    "endDate": "終了日"
+    "endDate": "終了日",
+    "previousPeriod": "前の期間",
+    "nextPeriod": "次の期間",
+    "choosePeriod": "期間: {period}。別の期間を選択",
+    "periods": "期間",
+    "startYear": "開始年",
+    "endYear": "終了年"
   },
   "colorPicker": {
     "custom": "カスタム:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "\"{value}\" を作成",
     "deleteOption": "「{value}」を削除"
+  },
+  "iconSelect": {
+    "filter": "検索...",
+    "noMatches": "一致する項目がありません"
   },
   "passwordInput": {
     "show": "入力を表示",
@@ -258,6 +269,10 @@
     "explanation": "部分的な合計: {count, plural, other {# 件の金額}}を含めることができなかったため、表示されている金額はこれらを除外しています。{currencies} の {displayCurrency} への為替レートがありません。",
     "explanationExcluded": "部分的な合計: {count, plural, other {# 件の金額}}を算出できなかったため、表示されている金額はこれらを除外しています。"
   },
+  "provisionalTotal": {
+    "srSuffix": "(推定金額を含む)",
+    "explanation": "推定金額を含みます: この数値のうち {count, plural, other {# 件の金額}}は、外貨間の振替の相手側について Monize が過去の為替レートで推定したものです。その口座自身のファイルがインポートされるか金額が確定されるまで、推定のままです。一覧するには取引で is:provisional を検索してください。"
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "金額を取得できません",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "期限超過のスケジュール済み取引 {count, plural, one {# 件} other {# 件}}を含む"
+  },
+  "recordInUse": {
+    "intro": "次の項目が使用している間は削除できません。項目を開いて確認してください:",
+    "kinds": {
+      "transactions": "{count, plural, other {#件の取引}}",
+      "scheduledTransactions": "{count, plural, other {#件の予定取引}}",
+      "warranties": "{count, plural, other {#件の保証}}",
+      "emailReceiptParsers": "{count, plural, other {#件のメールレシートプロファイル}}",
+      "loanOverpaymentPayee": "{count, plural, other {#件のローン口座（追加返済の支払先）}}",
+      "sharedPeople": "{count, plural, other {#人の共有費用メンバー}}",
+      "sharedPostings": "{count, plural, other {#件の共有費用の記帳}}",
+      "rules": "{count, plural, other {#件のルール}}",
+      "subcategories": "{count, plural, other {#件のサブカテゴリ}}",
+      "budgetLines": "{count, plural, other {#件の予算明細行}}",
+      "budgetPeriods": "{count, plural, other {#件の予算期間}}",
+      "payrollDeductionRules": "{count, plural, other {#件の給与天引きルール}}",
+      "loanFees": "{count, plural, other {#件のローン手数料}}",
+      "loanAccounts": "{count, plural, other {#件のローン口座}}",
+      "customReports": "{count, plural, other {#件のカスタムレポート}}",
+      "monteCarloScenarios": "{count, plural, other {#件のモンテカルロシナリオ}}",
+      "investmentReports": "{count, plural, other {#件の投資レポート}}",
+      "holdings": "{count, plural, other {#件の保有銘柄}}",
+      "investmentTransactions": "{count, plural, other {#件の投資取引}}",
+      "gemStrategies": "{count, plural, other {#件のGEM戦略}}",
+      "securityDocuments": "{count, plural, other {#件の有価証券の書類}}",
+      "bankSyncLinks": "{count, plural, other {#件の銀行連携リンク}}",
+      "sharedIntegrations": "{count, plural, other {#件の共有費用の連携}}",
+      "linkedAccounts": "{count, plural, other {#件の連携口座}}",
+      "securities": "{count, plural, other {#件の有価証券}}"
+    },
+    "title": "「{name}」は削除できません",
+    "close": "閉じる"
   }
 }

@@ -16,7 +16,8 @@
     "switchCategory": "Naar een andere categorie gaan",
     "switchPlaceholder": "Categorieën filteren...",
     "switchNoMatches": "Geen categorieën gevonden",
-    "since": "Categorie sinds {date}"
+    "since": "Categorie sinds {date}",
+    "transferPill": "Overboeking"
   },
   "summary": {
     "spentThisYear": "Dit jaar uitgegeven",
@@ -29,7 +30,10 @@
     "sinceYear": "Sinds {year}",
     "lastTransaction": "Laatste transactie",
     "convertedNote": "Omgerekend naar {currency}",
-    "partialRatesNote": "Voor sommige maanden ontbreekt een wisselkoers"
+    "partialRatesNote": "Voor sommige maanden ontbreekt een wisselkoers",
+    "outgoingThisYear": "Uitgaand dit jaar",
+    "incomingThisYear": "Inkomend dit jaar",
+    "netThisYear": "Netto dit jaar"
   },
   "topPayees": {
     "title": "Topbegunstigden",
@@ -56,6 +60,8 @@
     "title": "Aankomend gepland",
     "subtitle": "Rekeningen en stortingen in deze categorie",
     "empty": "Niets gepland in deze categorie",
+    "loadFailed": "De geplande rekeningen konden niet worden geladen.",
+    "categoriesLoadFailed": "De categorielijst kon niet worden geladen, dus de geplande rekeningen van de subcategorieën zijn niet te vinden.",
     "noPayee": "Geen begunstigde"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} op {date}",
     "defaultFor": "Standaardcategorie voor",
     "defaultForMore": "+{count} meer",
-    "description": "Beschrijving"
+    "description": "Beschrijving",
+    "transfer": "Overboeking"
   },
   "tabs": {
     "ariaLabel": "Onderdelen van de categorie",
@@ -93,6 +100,7 @@
     "openInRegister": "Openen in het overzicht"
   },
   "subcategoriesTab": {
+    "loadFailed": "De categorielijst kon niet worden geladen, dus de subcategorieën kunnen niet worden getoond.",
     "empty": "Deze categorie heeft geen subcategorieën",
     "name": "Naam",
     "total": "Totaal",

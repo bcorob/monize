@@ -40,13 +40,18 @@ const BALANCE_WRITING_ROUTES = [
   /['`]\/payees\/category-suggestions\/apply['`]/,
   // A stored close values every holding, so it moves every portfolio total.
   /['`]\/securities\/\$\{[^}]+\}\/prices/,
+  // A quote refresh stores closes too, manual or automatic (every 15 minutes
+  // while a market is open and the site is).
+  /['`]\/securities\/prices\/refresh/,
 ];
 
 /**
  * Sub-routes that hang off a balance-affecting path but write no money. A
- * receipt attached to a transaction changes nothing any balance sums.
+ * receipt attached to a transaction changes nothing any balance sums. Quick
+ * Add's interpret call is a POST only to keep the typed line out of URLs; it
+ * reads and writes nothing, and its save goes through the policed create calls.
  */
-const NO_MONEY_ROUTES = [/\/attachments/];
+const NO_MONEY_ROUTES = [/\/attachments/, /\/quick-add\/interpret/];
 
 /**
  * Writes on a balance-affecting route that move no money, so they are allowed
@@ -59,6 +64,9 @@ const NO_MONEY_ROUTES = [/\/attachments/];
 const NO_MONEY_MOVED = ['markCleared', 'reconcile', 'unreconcile'];
 
 const INVALIDATES = /invalidateBalanceCaches\(\)|clearAllCache\(\)/;
+// Reviewing a bulk selection posts its filters without changing a transaction.
+// Remove only that call so a second write in the same method stays covered.
+const REPORT_PREVIEW_POST = /apiClient\.post(?:<[^>]+>)?\(\s*`\/transactions\/bulk-\$\{action\}\/preview`/g;
 const MUTATION = /apiClient\.(post|put|patch|delete)/;
 
 /**
@@ -97,7 +105,7 @@ describe('a write that moves money drops the cached balances', () => {
       if (/\.test\.ts$/.test(path)) continue;
       for (const { name, body } of methodsOf(source)) {
         if (NO_MONEY_MOVED.includes(name)) continue;
-        if (!MUTATION.test(body)) continue;
+        if (!MUTATION.test(body.replace(REPORT_PREVIEW_POST, ''))) continue;
         if (NO_MONEY_ROUTES.some((route) => route.test(body))) continue;
         if (!BALANCE_WRITING_ROUTES.some((route) => route.test(body))) continue;
         if (INVALIDATES.test(body)) continue;
@@ -122,6 +130,8 @@ describe('a write that moves money drops the cached balances', () => {
       .map(({ name }) => name);
 
     expect(covered).toContain('post'); // scheduledTransactionsApi.post
+    expect(covered).toContain('bulkUpdate');
+    expect(covered).toContain('bulkDelete');
     expect(covered).toContain('updateSplits');
     expect(covered).toContain('createTransfer');
     expect(covered).toContain('importCsv');
@@ -131,5 +141,7 @@ describe('a write that moves money drops the cached balances', () => {
     expect(covered).toContain('reassignTransactions'); // categoriesApi
     expect(covered).toContain('applyCategorySuggestions'); // payeesApi
     expect(covered).toContain('createSecurityPrice'); // investmentsApi
+    expect(covered).toContain('refreshSelectedPrices'); // investmentsApi
+    expect(covered).toContain('refreshPrices'); // investmentsApi
   });
 });

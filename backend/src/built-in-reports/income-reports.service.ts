@@ -1,4 +1,11 @@
+import { assetValueChangeExclusionSql } from "../common/asset-value-change-filter.util";
+import {
+  IncomeExpenseSide,
+  matchesIncomeExpenseSide,
+  incomeExpensePostingScope,
+} from "../common/income-expense-posting";
 import { Injectable } from "@nestjs/common";
+import { categoryTypeIs } from "../categories/category-type.util";
 import { DataSource } from "typeorm";
 import { withScopedDb } from "../common/db/scoped-db";
 import { Category } from "../categories/entities/category.entity";
@@ -16,11 +23,11 @@ import {
 import { ownTransferLegs } from "./transfer-rate-sql";
 import {
   MONEY_SCALE,
-  roundMoney,
+  roundToDecimals,
   sumMoney,
   toMoneyNumber,
 } from "../common/round.util";
-import { FxAggregate } from "../common/fx-aggregate";
+import { FxAggregate, shareOf } from "../common/fx-aggregate";
 import {
   IncomeBySourceResponse,
   IncomeSourceItem,
@@ -63,6 +70,12 @@ const INVESTMENT_EXCLUSION_NO_SPLITS = investmentExclusionSql({
   transactionAlias: "t",
 });
 
+/** One period's converted income and expenses, each before it is rounded. */
+export interface IncomeExpensePeriodAggregates {
+  income: FxAggregate;
+  expenses: FxAggregate;
+}
+
 interface RawTagValuePeriodAggregate extends RawRateBasis {
   period_start: string;
   currency_code: string;
@@ -77,6 +90,11 @@ interface RawTagFlowAggregate extends RawRateBasis {
   currency_code: string;
   inflow: string;
   outflow: string;
+  /**
+   * The group's provisional legs (`amount_is_provisional`); whole transfer
+   * rows only, as a split's transfer line is never provisional.
+   */
+  provisional_count?: string;
 }
 
 @Injectable()
@@ -99,6 +117,9 @@ export class IncomeReportsService {
     const { accountIds } = options;
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
+    // Every figure leaves rounded once at the reporting currency's places
+    // (docs/specs/report-rounding-and-aggregation.md section 6).
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     let query = `
       SELECT
@@ -112,18 +133,13 @@ export class IncomeReportsService {
       INNER JOIN categories c ON c.id = COALESCE(ts.category_id, t.category_id)
       WHERE t.user_id = $1
         AND t.transaction_date <= $2
-        AND c.is_income = true
+        AND ${categoryTypeIs("c", "income")}
         AND t.is_transfer = false
         AND (t.status IS NULL OR t.status != 'VOID')
         AND t.parent_transaction_id IS NULL
         AND ${INVESTMENT_EXCLUSION}
         AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-        )
+        AND ${assetValueChangeExclusionSql("t", "ts")}
     `;
 
     const params: (string | string[] | undefined)[] = [
@@ -214,20 +230,30 @@ export class IncomeReportsService {
       }
     }
 
-    const data: IncomeSourceItem[] = Array.from(categoryTotals.entries())
+    // Classification was selected in SQL. A reversal stays with its source.
+    const earned = Array.from(categoryTotals.entries());
+    // Every source, not a top-N: the caller decides how many to draw. Cutting
+    // here made `totalIncome` the sum of the largest fifteen. The sources fold
+    // as aggregates, so the total is rounded once (rule 2).
+    const income = new FxAggregate();
+    for (const [, { agg }] of earned) income.merge(agg);
+    const knownIncome = income.knownSubtotalAt(places);
+
+    // Each source's share of the income, divided from the two unrounded
+    // aggregates before either is rounded (rule 8): two equal sources of
+    // 1.2474 read 1.25 each over 2.49, and 1.25 / 2.49 is 50.2% where each is
+    // half. Over the income that converted, the figure the page shows.
+    const hasShares =
+      income.sign > 0 && earned.every(([, { agg }]) => agg.sign >= 0);
+    const data: IncomeSourceItem[] = earned
       .map(([id, { agg, category }]) => ({
         categoryId: id,
         categoryName: category.name,
         color: category.color || null,
-        total: roundMoney(agg.knownSubtotal),
+        total: agg.knownSubtotalAt(places),
+        percentage: hasShares ? shareOf(agg, income) : null,
       }))
-      // Signed net within the category (INV-REPORT-004): a correction lowers
-      // the source, and a source whose debits meet its credits earned nothing.
-      .filter((item) => item.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 15);
-
-    const knownIncome = roundMoney(sumMoney(data.map((item) => item.total)));
+      .sort((a, b) => b.total - a.total);
 
     return {
       data,
@@ -283,8 +309,73 @@ export class IncomeReportsService {
       tagKey,
       transferScopeAccountIds,
     } = options;
+    const { response, periods } = await this.incomeVsExpensesWindow(
+      userId,
+      startDate,
+      endDate,
+      { accountIds, bucket, weekStartsOn },
+    );
+
+    const trimmedTagKey = tagKey?.trim();
+    if (!trimmedTagKey) {
+      // I1: no tagKey -> exactly today's response, nothing added.
+      return response;
+    }
+
+    const buckets = await this.getTagKeyBuckets(
+      userId,
+      startDate,
+      endDate,
+      { accountIds, bucket, weekStartsOn, transferScopeAccountIds },
+      trimmedTagKey,
+      response.currency,
+      periods,
+    );
+
+    return { ...response, tagKey: trimmedTagKey, buckets };
+  }
+
+  /**
+   * The monthly Income vs Expenses response beside each month's income and
+   * expenses as aggregates, keyed by period, for a caller that works out a
+   * figure from two months (the Monthly Comparison's changes): the difference
+   * of the two months' aggregates is rounded once, where the difference of
+   * their readings can sit a unit off
+   * (`docs/specs/report-rounding-and-aggregation.md` rule 4). The response is
+   * the one `getIncomeVsExpenses` answers without options.
+   */
+  async getIncomeVsExpensesWithAggregates(
+    userId: string,
+    startDate: string | undefined,
+    endDate: string,
+  ): Promise<{
+    response: IncomeVsExpensesResponse;
+    periods: ReadonlyMap<string, IncomeExpensePeriodAggregates>;
+  }> {
+    return this.incomeVsExpensesWindow(userId, startDate, endDate, {
+      bucket: "month",
+      weekStartsOn: 1,
+    });
+  }
+
+  /** The All bucket of `getIncomeVsExpenses`, with its periods' aggregates. */
+  private async incomeVsExpensesWindow(
+    userId: string,
+    startDate: string | undefined,
+    endDate: string,
+    options: {
+      accountIds?: string[];
+      bucket: IncomeExpenseBucket;
+      weekStartsOn: WeekStartsOn;
+    },
+  ): Promise<{
+    response: IncomeVsExpensesResponse;
+    periods: ReadonlyMap<string, IncomeExpensePeriodAggregates>;
+  }> {
+    const { accountIds, bucket, weekStartsOn } = options;
     const defaultCurrency =
       await this.currencyService.getDefaultCurrency(userId);
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
 
     // The week-start offset is a parameter so the grouping expression stays a
     // constant string: see `weekTruncOffsetDays` for what it shifts. It is bound
@@ -310,35 +401,16 @@ export class IncomeReportsService {
         ${bucketStart} as period_start,
         t.currency_code,
         ${rateBasisColumnsSql(currencyParam)},
-        SUM(CASE
-          WHEN c.is_income = true THEN COALESCE(ts.amount, t.amount)
-          WHEN c.is_income = false THEN 0
-          WHEN COALESCE(ts.amount, t.amount) > 0 THEN COALESCE(ts.amount, t.amount)
-          ELSE 0
-        END) as income,
-        SUM(CASE
-          WHEN c.is_income = false THEN -1 * COALESCE(ts.amount, t.amount)
-          WHEN c.is_income = true THEN 0
-          WHEN COALESCE(ts.amount, t.amount) < 0 THEN ABS(COALESCE(ts.amount, t.amount))
-          ELSE 0
-        END) as expenses
+        SUM(CASE WHEN ${matchesIncomeExpenseSide("c", "COALESCE(ts.amount, t.amount)", IncomeExpenseSide.Income)} THEN COALESCE(ts.amount, t.amount) ELSE 0 END) as income,
+        SUM(CASE WHEN ${matchesIncomeExpenseSide("c", "COALESCE(ts.amount, t.amount)", IncomeExpenseSide.Expense)} THEN -COALESCE(ts.amount, t.amount) ELSE 0 END) as expenses
       FROM transactions t
       LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id
       LEFT JOIN categories c ON c.id = COALESCE(ts.category_id, t.category_id)
       LEFT JOIN accounts a ON a.id = t.account_id
       WHERE t.user_id = $1
         AND t.transaction_date <= $2
-        AND t.is_transfer = false
-        AND (t.status IS NULL OR t.status != 'VOID')
-        AND t.parent_transaction_id IS NULL
         AND ${INVESTMENT_EXCLUSION}
-        AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
-        AND NOT EXISTS (
-          SELECT 1 FROM accounts ax
-          WHERE ax.user_id = t.user_id
-            AND ax.asset_category_id IS NOT NULL
-            AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-        )
+        AND ${incomeExpensePostingScope("t", "ts")}
     `;
 
     if (startDate) {
@@ -371,7 +443,7 @@ export class IncomeReportsService {
         toMoneyNumber(row.expenses, MONEY_SCALE),
       ],
     );
-    const { data, totals, missingCurrencies, excludedCount } =
+    const { data, totals, missingCurrencies, excludedCount, periods } =
       this.summarizePeriodRows(
         rawResults,
         bucket,
@@ -379,6 +451,7 @@ export class IncomeReportsService {
         endDate,
         weekStartsOn,
         convert,
+        places,
       );
 
     const response: IncomeVsExpensesResponse = {
@@ -388,23 +461,7 @@ export class IncomeReportsService {
       missingCurrencies,
       excludedCount,
     };
-
-    const trimmedTagKey = tagKey?.trim();
-    if (!trimmedTagKey) {
-      // I1: no tagKey -> exactly today's response, nothing added.
-      return response;
-    }
-
-    const buckets = await this.getTagKeyBuckets(
-      userId,
-      startDate,
-      endDate,
-      { accountIds, bucket, weekStartsOn, transferScopeAccountIds },
-      trimmedTagKey,
-      defaultCurrency,
-    );
-
-    return { ...response, tagKey: trimmedTagKey, buckets };
+    return { response, periods };
   }
 
   /**
@@ -426,6 +483,7 @@ export class IncomeReportsService {
     endDate: string,
     weekStartsOn: WeekStartsOn,
     convert: ReportConverter,
+    places: number,
     extraPeriodStarts: string[] = [],
   ): {
     data: IncomeExpensePeriodItem[];
@@ -439,8 +497,9 @@ export class IncomeReportsService {
     };
     missingCurrencies: string[];
     excludedCount: number;
+    periods: ReadonlyMap<string, IncomeExpensePeriodAggregates>;
   } {
-    const byPeriod = new Map<string, { income: number; expenses: number }>();
+    const byPeriod = new Map<string, IncomeExpensePeriodAggregates>();
     /**
      * Currencies with no rate into the reporting currency, and how many
      * aggregate rows that cost.
@@ -464,13 +523,13 @@ export class IncomeReportsService {
         continue;
       }
       const key = periodKeyForStart(row.period_start, bucket);
-      const existing = byPeriod.get(key);
-      if (existing) {
-        existing.income += income;
-        existing.expenses += expenses;
-      } else {
-        byPeriod.set(key, { income, expenses });
-      }
+      const period = byPeriod.get(key) ?? {
+        income: new FxAggregate(),
+        expenses: new FxAggregate(),
+      };
+      period.income.addConverted(income);
+      period.expenses.addConverted(expenses);
+      byPeriod.set(key, period);
     }
 
     // Every bucket in the window, including the empty ones: a week nothing
@@ -489,25 +548,52 @@ export class IncomeReportsService {
           .sort()
           .map((period) => ({
             period,
-            periodStart: bucket === "month" ? `${period}-01` : period,
-            periodEnd: bucket === "month" ? `${period}-01` : period,
+            periodStart:
+              bucket === "month"
+                ? `${period}-01`
+                : bucket === "year"
+                  ? `${period}-01-01`
+                  : period,
+            periodEnd:
+              bucket === "month"
+                ? `${period}-01`
+                : bucket === "year"
+                  ? `${period}-12-31`
+                  : period,
           }));
 
+    // Each figure, a period's or the window's, is the single rounding of its
+    // own rows at `places`: the window folds the periods' aggregates rather
+    // than adding their readings (docs/specs/report-rounding-and-aggregation.md
+    // rules 2 and 4), and a net is income less expenses before either is
+    // rounded.
+    const windowIncome = new FxAggregate();
+    const windowExpenses = new FxAggregate();
     const data: IncomeExpensePeriodItem[] = periods.map((period) => {
-      const found = byPeriod.get(period.period) ?? { income: 0, expenses: 0 };
+      const found = byPeriod.get(period.period);
+      if (found) {
+        windowIncome.merge(found.income);
+        windowExpenses.merge(found.expenses);
+      }
       return {
         ...period,
-        income: roundMoney(found.income),
-        expenses: roundMoney(found.expenses),
-        net: roundMoney(found.income - found.expenses),
+        income: found?.income.knownSubtotalAt(places) ?? 0,
+        expenses: found?.expenses.knownSubtotalAt(places) ?? 0,
+        net: found
+          ? FxAggregate.difference(
+              found.income,
+              found.expenses,
+            ).knownSubtotalAt(places)
+          : 0,
       };
     });
 
-    const knownIncome = roundMoney(sumMoney(data.map((item) => item.income)));
-    const knownExpenses = roundMoney(
-      sumMoney(data.map((item) => item.expenses)),
-    );
-    const knownNet = roundMoney(sumMoney(data.map((item) => item.net)));
+    const knownIncome = windowIncome.knownSubtotalAt(places);
+    const knownExpenses = windowExpenses.knownSubtotalAt(places);
+    const knownNet = FxAggregate.difference(
+      windowIncome,
+      windowExpenses,
+    ).knownSubtotalAt(places);
     const complete = gaps.isComplete;
 
     return {
@@ -522,6 +608,7 @@ export class IncomeReportsService {
       },
       missingCurrencies: gaps.missingCurrencies,
       excludedCount: gaps.excludedCount,
+      periods: byPeriod,
     };
   }
 
@@ -556,9 +643,11 @@ export class IncomeReportsService {
     },
     tagKey: string,
     defaultCurrency: string,
+    allPeriods: ReadonlyMap<string, IncomeExpensePeriodAggregates>,
   ): Promise<IncomeExpenseTagBucket[]> {
     const { accountIds, bucket, weekStartsOn, transferScopeAccountIds } =
       windowOptions;
+    const places = await this.currencyService.getReportPlaces(defaultCurrency);
     // The accounts a tagged transfer is judged against (spec 10.8 and 10.8.1):
     // the account filter when there is one; otherwise the boundary the client
     // names for "All Accounts" (the accounts its picker offers), so the default
@@ -591,18 +680,8 @@ export class IncomeReportsService {
           ${valueBucketStart} as period_start,
           t.currency_code,
           ${rateBasisColumnsSql(valueCurrencyParam)},
-          CASE
-            WHEN c.is_income = true THEN COALESCE(ts.amount, t.amount)
-            WHEN c.is_income = false THEN 0
-            WHEN COALESCE(ts.amount, t.amount) > 0 THEN COALESCE(ts.amount, t.amount)
-            ELSE 0
-          END as income,
-          CASE
-            WHEN c.is_income = false THEN -1 * COALESCE(ts.amount, t.amount)
-            WHEN c.is_income = true THEN 0
-            WHEN COALESCE(ts.amount, t.amount) < 0 THEN ABS(COALESCE(ts.amount, t.amount))
-            ELSE 0
-          END as expenses,
+          CASE WHEN ${matchesIncomeExpenseSide("c", "COALESCE(ts.amount, t.amount)", IncomeExpenseSide.Income)} THEN COALESCE(ts.amount, t.amount) ELSE 0 END as income,
+          CASE WHEN ${matchesIncomeExpenseSide("c", "COALESCE(ts.amount, t.amount)", IncomeExpenseSide.Expense)} THEN -COALESCE(ts.amount, t.amount) ELSE 0 END as expenses,
           ${tagValuesArrayExpr("t", "ts", valueKeyParam)} as tag_values
         FROM transactions t
         LEFT JOIN transaction_splits ts ON ts.transaction_id = t.id
@@ -610,17 +689,8 @@ export class IncomeReportsService {
         LEFT JOIN accounts a ON a.id = t.account_id
         WHERE t.user_id = $1
           AND t.transaction_date <= $2
-          AND t.is_transfer = false
-          AND (t.status IS NULL OR t.status != 'VOID')
-          AND t.parent_transaction_id IS NULL
           AND ${INVESTMENT_EXCLUSION}
-          AND (ts.transfer_account_id IS NULL OR ts.id IS NULL)
-          AND NOT EXISTS (
-            SELECT 1 FROM accounts ax
-            WHERE ax.user_id = t.user_id
-              AND ax.asset_category_id IS NOT NULL
-              AND ax.asset_category_id = COALESCE(ts.category_id, t.category_id)
-          )
+        AND ${incomeExpensePostingScope("t", "ts")}
     `;
 
     if (startDate) {
@@ -657,8 +727,8 @@ export class IncomeReportsService {
     // Two separate queries, not one `is_transfer = true OR transfer_account_id
     // IS NOT NULL` predicate over a single splits-joined query: a whole
     // (non-split) transfer and a split transfer leg are never the same row
-    // (`transaction-analytics.service.ts`'s `getTransfersByAccount` reads only
-    // the first population; splits carry their own transfer flag instead of
+    // (`transaction-analytics.service.ts`'s `getTransfersByAccount` reads both,
+    // in two queries; splits carry their own transfer flag instead of
     // the parent's), and a query that joins `transaction_splits` is never
     // exempt from the split-aware investment exclusion by merely mentioning
     // `is_transfer = true` (`investment-filter.guard.spec.ts`'s "never exempts
@@ -698,6 +768,7 @@ export class IncomeReportsService {
           t.currency_code,
           ${rateBasisColumnsSql(wholeFlowCurrencyParam, "t", ownTransferLegs(userId, "$1"))},
           t.amount as leg_amount,
+          t.amount_is_provisional as leg_is_provisional,
           ${transactionTagValuesArrayExpr("t", wholeFlowKeyParam)} as tag_values
         FROM transactions t
         LEFT JOIN accounts a ON a.id = t.account_id
@@ -735,7 +806,8 @@ export class IncomeReportsService {
         tr.tx_date,
         tr.own_rate,
         SUM(CASE WHEN tr.leg_amount > 0 THEN tr.leg_amount ELSE 0 END) as inflow,
-        SUM(CASE WHEN tr.leg_amount < 0 THEN ABS(tr.leg_amount) ELSE 0 END) as outflow
+        SUM(CASE WHEN tr.leg_amount < 0 THEN ABS(tr.leg_amount) ELSE 0 END) as outflow,
+        COUNT(*) FILTER (WHERE tr.leg_is_provisional = true) as provisional_count
       FROM transfer_rows tr
       CROSS JOIN UNNEST(tr.tag_values) AS tv(value)
       GROUP BY tr.period_start, tv.value, tr.currency_code, tr.tx_date, tr.own_rate
@@ -873,6 +945,8 @@ export class IncomeReportsService {
         endDate,
         weekStartsOn,
         convert,
+        places,
+        allPeriods,
       ),
     );
   }
@@ -887,6 +961,8 @@ export class IncomeReportsService {
     endDate: string,
     weekStartsOn: WeekStartsOn,
     convert: ReportConverter,
+    places: number,
+    allPeriods: ReadonlyMap<string, IncomeExpensePeriodAggregates>,
   ): IncomeExpenseTagBucket {
     const { data, totals, missingCurrencies, excludedCount } =
       this.summarizePeriodRows(
@@ -896,16 +972,20 @@ export class IncomeReportsService {
         endDate,
         weekStartsOn,
         convert,
+        places,
         flowRows.map((row) => row.period_start),
       );
 
     const missing = new Set(missingCurrencies);
     let flowExcludedCount = 0;
+    // The provisional legs inside the flows that converted (design section
+    // 8); a leg lies in one flow row of this value, so the rows' counts add.
+    let provisionalCount = 0;
     // A flow aggregate split by day counts once (see `ConversionGaps.record`).
     const flowGapGroups = new Set<string>();
     const flowsByPeriod = new Map<
       string,
-      { inflows: number[]; outflows: number[] }
+      { inflows: FxAggregate; outflows: FxAggregate }
     >();
 
     for (const row of flowRows) {
@@ -920,25 +1000,52 @@ export class IncomeReportsService {
         }
         continue;
       }
+      provisionalCount += Number(row.provisional_count) || 0;
       const key = periodKeyForStart(row.period_start, bucket);
-      const entry = flowsByPeriod.get(key);
-      if (entry) {
-        entry.inflows.push(inflow);
-        entry.outflows.push(outflow);
-      } else {
-        flowsByPeriod.set(key, { inflows: [inflow], outflows: [outflow] });
-      }
+      const entry = flowsByPeriod.get(key) ?? {
+        inflows: new FxAggregate(),
+        outflows: new FxAggregate(),
+      };
+      entry.inflows.addConverted(inflow);
+      entry.outflows.addConverted(outflow);
+      flowsByPeriod.set(key, entry);
     }
 
-    // Every period carries its own flows (zero when nothing happened), and the
-    // window figures below are the sum of exactly these, so a bar can never
-    // disagree with the total.
+    // Every period carries its own flows (zero when nothing happened), each
+    // the single rounding of its converted rows, and the window figures below
+    // are the sum of exactly these, so a bar can never disagree with the total
+    // (I8 of docs/specs/report-tag-key-breakdown.md, a definition this report
+    // keeps over rule 4 of docs/specs/report-rounding-and-aggregation.md).
     const periodData: IncomeExpenseTagPeriodItem[] = data.map((item) => {
       const flows = flowsByPeriod.get(item.period);
+      const all = allPeriods.get(item.period);
+      // The period's Balance with this bucket's flows (spec section 10.9 of
+      // docs/specs/report-tag-key-breakdown.md): the All income plus the
+      // tagged inflows, less the All expenses and the tagged outflows, the four
+      // aggregates folded before it is read, and its percentage over what came
+      // in divided from the unrounded figures. Built on the page from the four
+      // readings, it could sit a unit off (issue #2413).
+      const received = FxAggregate.sum([
+        all?.income ?? new FxAggregate(),
+        flows?.inflows ?? new FxAggregate(),
+      ]);
+      const paid = FxAggregate.sum([
+        all?.expenses ?? new FxAggregate(),
+        flows?.outflows ?? new FxAggregate(),
+      ]);
+      const balance = FxAggregate.difference(received, paid);
       return {
         ...item,
-        taggedInflows: roundMoney(sumMoney(flows?.inflows ?? [])),
-        taggedOutflows: roundMoney(sumMoney(flows?.outflows ?? [])),
+        taggedInflows: flows?.inflows.knownSubtotalAt(places) ?? 0,
+        taggedOutflows: flows?.outflows.knownSubtotalAt(places) ?? 0,
+        balance: balance.knownSubtotalAt(places),
+        balancePercent:
+          received.knownSubtotalAt(places) > 0
+            ? roundToDecimals(
+                (balance.unroundedSubtotal / received.unroundedSubtotal) * 100,
+                2,
+              )
+            : null,
       };
     });
 
@@ -956,14 +1063,18 @@ export class IncomeReportsService {
       isUntagged: value === UNTAGGED_TAG_BUCKET_ID,
       data: periodData,
       totals: bucketTotals,
-      taggedInflows: roundMoney(
-        sumMoney(periodData.map((item) => item.taggedInflows)),
+      // Exact at `places`: each period's flow is already a figure there.
+      taggedInflows: sumMoney(
+        periodData.map((item) => item.taggedInflows),
+        places,
       ),
-      taggedOutflows: roundMoney(
-        sumMoney(periodData.map((item) => item.taggedOutflows)),
+      taggedOutflows: sumMoney(
+        periodData.map((item) => item.taggedOutflows),
+        places,
       ),
       missingCurrencies: [...missing].sort(),
       excludedCount: excludedCountTotal,
+      provisionalCount,
     };
   }
 }

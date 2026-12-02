@@ -4,6 +4,7 @@ import {
   ConflictException,
   Logger,
 } from "@nestjs/common";
+import { assertCategoryTakesCategoryRow } from "../categories/category-fit";
 import { DataSource, EntityManager, In, QueryFailedError } from "typeorm";
 import { tr } from "../i18n/translate";
 import { Payee } from "./entities/payee.entity";
@@ -13,6 +14,7 @@ import { Transaction } from "../transactions/entities/transaction.entity";
 import { ScheduledTransaction } from "../scheduled-transactions/entities/scheduled-transaction.entity";
 import { PayeesService } from "./payees.service";
 import { matchesAliasPattern } from "./alias-match.util";
+import { aliasesConflict } from "./alias-overlap.util";
 import { insertPayeeAliasIgnoringDuplicate } from "./insert-payee-alias.util";
 import { reassignPayeeReferences } from "./payee-references";
 import { COMMON_WORD_SEED } from "./payee-common-words";
@@ -780,6 +782,11 @@ export class PayeeAutoMergeService {
       // Optionally set the chosen default category on the canonical. Ownership
       // was validated up front in applyAutoMerge.
       if (group.defaultCategoryId) {
+        await assertCategoryTakesCategoryRow(
+          m,
+          userId,
+          group.defaultCategoryId,
+        );
         await m.update(
           Payee,
           { id: canonical.id, userId },
@@ -912,10 +919,7 @@ export class PayeeAutoMergeService {
     // Skip (rather than abort the merge) if the alias overlaps another payee's
     // alias, so the merge itself still succeeds.
     const conflict = allAliases.some(
-      (a) =>
-        a.payeeId !== canonicalId &&
-        (matchesAliasPattern(alias, a.alias) ||
-          matchesAliasPattern(a.alias, alias)),
+      (a) => a.payeeId !== canonicalId && aliasesConflict(alias, a.alias),
     );
     if (conflict) {
       this.logger.warn(

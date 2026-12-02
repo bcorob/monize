@@ -12,7 +12,7 @@ import { useAuthStore } from "@/store/authStore";
 import { accountsApi } from "@/lib/accounts";
 import { categoriesApi } from "@/lib/categories";
 import { payeesApi } from "@/lib/payees";
-import { getCategorySelectOptions } from "@/lib/categoryUtils";
+import { getCategorySelectOptionsFor } from "@/lib/categoryUtils";
 import { sharedCommand, sharedExpensesApi } from "@/lib/shared-expenses";
 import type {
   SharedBankPaymentInput,
@@ -24,6 +24,8 @@ import type {
 import { SharedAmount, SharedError, SharedNotice } from "./SharedPrimitives";
 import { SharedBankPaymentEditor } from "./SharedBankPaymentEditor";
 import { newClientId } from "@/lib/client-id";
+import { withCategoryIcons } from "@/components/categories/CategoryPickerIcon";
+import { payeeOptionIcon } from "@/components/payees/withPayeeIcons";
 
 export function SharedBooking({
   group,
@@ -99,9 +101,14 @@ export function SharedBooking({
         a.accountType,
       ),
   );
-  const categoryOptions = getCategorySelectOptions(
+  const categoryOptions = withCategoryIcons(
+    // Every category a posting writes goes on a category row or line: Income
+    // or Expense only (INV-CATEGORY-001).
+    getCategorySelectOptionsFor(options.data?.categories ?? [], "category", {
+      includeEmpty: true,
+      emptyLabel: t("choose"),
+    }),
     options.data?.categories ?? [],
-    { includeEmpty: true, emptyLabel: t("choose") },
   );
   const change = (patch: Partial<SharedFinanceInput>) => {
     setInput({ ...input, ...patch });
@@ -341,6 +348,7 @@ export function SharedBooking({
               options={(options.data?.payees ?? []).map((p) => ({
                 value: p.id,
                 label: p.name,
+                icon: payeeOptionIcon(p),
               }))}
               value={input.payeeId ?? ""}
               onChange={(payeeId) => change({ payeeId: payeeId || undefined })}

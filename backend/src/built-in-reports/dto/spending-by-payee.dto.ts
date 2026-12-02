@@ -9,11 +9,14 @@ export class PayeeSpendingItem {
 
   @ApiProperty({ example: 500.0 })
   total: number;
+
+  @ApiProperty({ type: Number, nullable: true })
+  percentage?: number | null;
 }
 
 export class SpendingByPayeeResponse {
   /**
-   * The largest payees, in {@link currency}. Rows whose currency had no rate
+   * All qualifying payees, in {@link currency}. Rows whose currency had no rate
    * are left out of every figure, so when `missingCurrencies` is non-empty each
    * payee's `total` is only the part that converted.
    */
@@ -29,8 +32,11 @@ export class SpendingByPayeeResponse {
   totalSpending: number | null;
 
   /**
-   * Sum of `data`. Equals `totalSpending` when nothing was excluded; otherwise
-   * a subtotal, to be labelled as one and never shown under a "Total" caption.
+   * What `data`'s rows add up to, rounded once from their unrounded sums, so
+   * it can sit a ten-thousandth from the sum of the rounded rows
+   * (docs/specs/report-rounding-and-aggregation.md rule 4). Equals
+   * `totalSpending` when nothing was excluded; otherwise a subtotal, to be
+   * labelled as one and never shown under a "Total" caption.
    */
   @ApiProperty({ example: 5000.0 })
   knownSpending: number;

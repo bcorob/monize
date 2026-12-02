@@ -1,8 +1,13 @@
+import { IncomeExpenseSide } from "../common/income-expense-posting";
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import type { Response } from "express";
 import { TransactionsController } from "./transactions.controller";
 import { TransactionsService } from "./transactions.service";
+import {
+  DELEGATE_OPERATION_KEY,
+  DELEGATED_TRANSFER_PARAM_KEY,
+} from "../delegation/decorators/delegate-access.decorator";
 import { DelegateTransferMaskInterceptor } from "../delegation/interceptors/delegate-transfer-mask.interceptor";
 import { DelegationService } from "../delegation/delegation.service";
 import { TransactionBulkCreateService } from "./transaction-bulk-create.service";
@@ -36,6 +41,7 @@ describe("TransactionsController", () => {
       createWithOutcome: jest.fn(),
       createTransferWithOutcome: jest.fn(),
       findAll: jest.fn(),
+      findRegisterExportRows: jest.fn(),
       findOne: jest.fn(),
       findOneForDisplay: jest.fn(),
       update: jest.fn(),
@@ -43,6 +49,7 @@ describe("TransactionsController", () => {
       markCleared: jest.fn(),
       reconcile: jest.fn(),
       unreconcile: jest.fn(),
+      confirmAmount: jest.fn(),
       updateStatus: jest.fn(),
       getReconciliationData: jest.fn(),
       bulkReconcile: jest.fn(),
@@ -52,6 +59,7 @@ describe("TransactionsController", () => {
       removeSplit: jest.fn(),
       getLinkedTransaction: jest.fn(),
       removeTransfer: jest.fn(),
+      removeAny: jest.fn(),
       updateTransfer: jest.fn(),
       getSummary: jest.fn(),
       getGroupedTotals: jest.fn(),
@@ -61,6 +69,7 @@ describe("TransactionsController", () => {
       bulkUpdate: jest.fn(),
       getRecent: jest.fn(),
       getFxFeeSummary: jest.fn(),
+      getFxFeeTotals: jest.fn(),
       getRegisterFilterOptions: jest.fn().mockResolvedValue({
         payees: [],
         categories: [],
@@ -280,7 +289,7 @@ describe("TransactionsController", () => {
 
       await controller.remove(req, "tx-1");
       expect(mockJointRegister.remove).toHaveBeenCalledWith("user-1", "tx-1");
-      expect(mockService.remove).not.toHaveBeenCalled();
+      expect(mockService.removeAny).not.toHaveBeenCalled();
 
       await controller.markCleared(req, "tx-1", { isCleared: true } as never);
       expect(mockJointRegister.markCleared).toHaveBeenCalledWith(
@@ -398,6 +407,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -435,6 +445,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -466,6 +477,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -509,6 +521,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -553,6 +566,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -599,6 +613,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -615,13 +630,13 @@ describe("TransactionsController", () => {
       const calls = mockService.findAll.mock.calls as unknown[][];
       const lastCall = calls[calls.length - 1];
       // hasAttachments sits before the trailing jointAccountIds and
-      // externalId args.
-      expect(lastCall[lastCall.length - 3]).toBe(true);
-      expect(lastCall[lastCall.length - 2]).toEqual([]);
-      expect(lastCall[lastCall.length - 1]).toBeUndefined();
+      // externalId and reportSide args.
+      expect(lastCall[lastCall.length - 4]).toBe(true);
+      expect(lastCall[lastCall.length - 3]).toEqual([]);
+      expect(lastCall[lastCall.length - 2]).toBeUndefined();
     });
 
-    // externalId is the last query param, after sortBy and sortDirection.
+    // externalId follows sortBy and sortDirection.
     const findAllWithExternalId = (externalId: unknown) =>
       (controller.findAll as (...a: unknown[]) => Promise<unknown>)(
         mockReq,
@@ -636,7 +651,34 @@ describe("TransactionsController", () => {
 
       const calls = mockService.findAll.mock.calls as unknown[][];
       const lastCall = calls[calls.length - 1];
-      expect(lastCall[lastCall.length - 1]).toBe(" bank-row-1 ");
+      expect(lastCall[lastCall.length - 2]).toBe(" bank-row-1 ");
+    });
+
+    it("keeps a bar click on the report owner's ledger, including its monthly totals", async () => {
+      const side = IncomeExpenseSide.Income;
+      const args: Parameters<TransactionsController["findAll"]> = [mockReq];
+      args[26] = side;
+      await controller.findAll(...args);
+      expect(mockJointAccounts.jointAccountIdSetFor).not.toHaveBeenCalled();
+      expect(mockService.findAll.mock.calls[0].slice(-1)).toEqual([side]);
+
+      await controller.getMonthlyTotals(
+        mockReq,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        side,
+      );
+      expect(mockJointAccounts.jointAccountIdSetFor).not.toHaveBeenCalled();
+      expect(mockService.getMonthlyTotals.mock.calls[0].slice(-1)).toEqual([
+        side,
+      ]);
     });
 
     it("rejects an empty externalId rather than matching nothing", async () => {
@@ -837,6 +879,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -931,16 +974,6 @@ describe("TransactionsController", () => {
   });
 
   describe("exportRegister()", () => {
-    const page = (
-      data: Record<string, unknown>[],
-      hasMore: boolean,
-    ): {
-      data: Record<string, unknown>[];
-      pagination: { hasMore: boolean };
-    } => ({
-      data,
-      pagination: { hasMore },
-    });
     const row = (id: string, extra: Record<string, unknown> = {}) => ({
       id,
       transactionDate: "2026-01-15",
@@ -960,36 +993,35 @@ describe("TransactionsController", () => {
       ...extra,
     });
 
-    it("walks every page of the register in one request (issue #2198)", async () => {
-      mockService.findAll
-        .mockResolvedValueOnce(page([row("tx-1"), row("tx-2")], true))
-        .mockResolvedValueOnce(page([row("tx-3")], false));
+    it("reads the whole register once instead of walking its pages (issue #2198)", async () => {
+      mockService.findRegisterExportRows.mockResolvedValueOnce([
+        row("tx-1"),
+        row("tx-2"),
+        row("tx-3"),
+      ]);
 
       const result = await controller.exportRegister(mockReq, uuid1);
 
       expect(result.data.map((r) => r.id)).toEqual(["tx-1", "tx-2", "tx-3"]);
-      expect(mockService.findAll).toHaveBeenCalledTimes(2);
-      // Page number and the API's largest page size, in findAll's page and
-      // limit positions; the account filter rides along on every page.
-      expect(mockService.findAll.mock.calls.map((c) => [c[6], c[7]])).toEqual([
-        [1, 200],
-        [2, 200],
-      ]);
-      expect(mockService.findAll.mock.calls[1][1]).toEqual([uuid1]);
-      // No page is ever asked to land on a target row.
-      expect(mockService.findAll.mock.calls[0][10]).toBeUndefined();
+      expect(mockService.findRegisterExportRows).toHaveBeenCalledTimes(1);
+      // The paged register (with its count, running-balance seed and
+      // reporting rates per page) is never asked.
+      expect(mockService.findAll).not.toHaveBeenCalled();
+      expect(mockService.findRegisterExportRows.mock.calls[0][1]).toEqual(
+        expect.objectContaining({ accountIds: [uuid1] }),
+      );
     });
 
     it("answers with only the fields the file is built from", async () => {
-      mockService.findAll.mockResolvedValueOnce(page([row("tx-1")], false));
+      mockService.findRegisterExportRows.mockResolvedValueOnce([row("tx-1")]);
 
       const result = await controller.exportRegister(mockReq);
 
       expect(result.data[0].account).toEqual({ name: "Chequing" });
     });
 
-    it("passes the register's filters and order to every page", async () => {
-      mockService.findAll.mockResolvedValueOnce(page([], false));
+    it("passes the register's filters and order to the read", async () => {
+      mockService.findRegisterExportRows.mockResolvedValueOnce([]);
 
       await controller.exportRegister(
         mockReq,
@@ -1016,28 +1048,33 @@ describe("TransactionsController", () => {
         "asc",
       );
 
-      const args = mockService.findAll.mock.calls[0];
-      expect(args[0]).toBe("user-1");
-      expect(args[1]).toEqual([uuid1, uuid2]);
-      expect(args[2]).toBe("2026-01-01");
-      expect(args[3]).toBe("2026-01-31");
-      expect(args[4]).toEqual([uuid3]);
-      expect(args[8]).toBe(true);
-      expect(args[9]).toBe("coffee");
-      expect(args[11]).toBe(-50);
-      expect(args[12]).toBe(50);
-      expect(args[14]).toEqual(["CLEARED", "VOID"]);
-      expect(args[15]).toBe("amount");
-      expect(args[16]).toBe("ASC");
-      expect(args[18]).toEqual(["USD"]);
-      expect(args[19]).toBe(true);
+      const [userId, listing] =
+        mockService.findRegisterExportRows.mock.calls[0];
+      expect(userId).toBe("user-1");
+      expect(listing).toEqual(
+        expect.objectContaining({
+          accountIds: [uuid1, uuid2],
+          startDate: "2026-01-01",
+          endDate: "2026-01-31",
+          categoryIds: [uuid3],
+          includeInvestmentBrokerage: true,
+          search: "coffee",
+          amountFrom: -50,
+          amountTo: 50,
+          statuses: ["CLEARED", "VOID"],
+          sortBy: "amount",
+          sortDirection: "ASC",
+          originalCurrencyCodes: ["USD"],
+          hasAttachments: true,
+        }),
+      );
     });
 
     it("refuses an invalid filter before reading anything", async () => {
       await expect(
         controller.exportRegister(mockReq, undefined, undefined, "not-a-date"),
       ).rejects.toThrow(BadRequestException);
-      expect(mockService.findAll).not.toHaveBeenCalled();
+      expect(mockService.findRegisterExportRows).not.toHaveBeenCalled();
     });
 
     it("exports nothing for a delegate who can read none of the accounts", async () => {
@@ -1049,7 +1086,7 @@ describe("TransactionsController", () => {
       const result = await controller.exportRegister(actingReq);
 
       expect(result).toEqual({ data: [] });
-      expect(mockService.findAll).not.toHaveBeenCalled();
+      expect(mockService.findRegisterExportRows).not.toHaveBeenCalled();
     });
 
     it("masks a counterpart the delegate cannot read before dropping the fields the mask keys on", async () => {
@@ -1057,23 +1094,18 @@ describe("TransactionsController", () => {
       mockCrossOwnerAccess.readableAccountIdSetFor.mockResolvedValue(
         new Set([uuid1]),
       );
-      mockService.findAll.mockResolvedValueOnce(
-        page(
-          [
-            row("tx-1", {
-              userId: "owner-1",
-              isTransfer: true,
-              payeeName: "Transfer to Secret Savings",
-              linkedTransaction: {
-                userId: "owner-1",
-                accountId: uuid2,
-                account: { id: uuid2, name: "Secret Savings" },
-              },
-            }),
-          ],
-          false,
-        ),
-      );
+      mockService.findRegisterExportRows.mockResolvedValueOnce([
+        row("tx-1", {
+          userId: "owner-1",
+          isTransfer: true,
+          payeeName: "Transfer to Secret Savings",
+          linkedTransaction: {
+            userId: "owner-1",
+            accountId: uuid2,
+            account: { id: uuid2, name: "Secret Savings" },
+          },
+        }),
+      ]);
       const actingReq = {
         user: {
           id: "owner-1",
@@ -1183,14 +1215,36 @@ describe("TransactionsController", () => {
     });
   });
 
+  describe("remove() delegate gate", () => {
+    it("requires the delete grant on both legs of a transfer, like DELETE :id/transfer", () => {
+      expect(
+        Reflect.getMetadata(
+          DELEGATED_TRANSFER_PARAM_KEY,
+          TransactionsController.prototype.remove,
+        ),
+      ).toBe("id");
+      expect(
+        Reflect.getMetadata(
+          DELEGATE_OPERATION_KEY,
+          TransactionsController.prototype.remove,
+        ),
+      ).toBe("delete");
+    });
+  });
+
   describe("remove()", () => {
-    it("delegates to service.remove with userId and id", async () => {
-      mockService.remove.mockResolvedValue(undefined);
+    it("delegates to service.removeAny so a transfer leg deletes both legs", async () => {
+      mockService.removeAny.mockResolvedValue(["tx-1", "tx-2"]);
 
       const result = await controller.remove(mockReq, "tx-1");
 
+      // The removed ids are for in-process callers; the response stays empty.
       expect(result).toBeUndefined();
-      expect(mockService.remove).toHaveBeenCalledWith("user-1", "tx-1");
+      expect(mockService.removeAny).toHaveBeenCalledWith("user-1", "tx-1", {
+        effectiveUserId: "user-1",
+        realUserId: "user-1",
+      });
+      expect(mockService.remove).not.toHaveBeenCalled();
     });
   });
 
@@ -1221,6 +1275,18 @@ describe("TransactionsController", () => {
 
       expect(result).toEqual(expected);
       expect(mockService.reconcile).toHaveBeenCalledWith("user-1", "tx-1");
+    });
+  });
+
+  describe("confirmAmount()", () => {
+    it("delegates to service.confirmAmount with the JWT's user and the id", async () => {
+      const expected = { id: "tx-1", amountIsProvisional: false };
+      mockService.confirmAmount.mockResolvedValue(expected);
+
+      const result = await controller.confirmAmount(mockReq, "tx-1");
+
+      expect(result).toEqual(expected);
+      expect(mockService.confirmAmount).toHaveBeenCalledWith("user-1", "tx-1");
     });
   });
 
@@ -2173,6 +2239,7 @@ describe("TransactionsController", () => {
         undefined,
         [],
         undefined,
+        undefined, // reportSide
       );
     });
 
@@ -2389,6 +2456,7 @@ describe("TransactionsController", () => {
         1000,
         undefined,
         [],
+        undefined, // reportSide
       );
     });
 
@@ -2446,6 +2514,41 @@ describe("TransactionsController", () => {
 
       expect(result).toEqual([]);
       expect(mockService.getFxFeeSummary).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getFxFeeTotals()", () => {
+    it("delegates to the service with the selection", async () => {
+      mockService.getFxFeeTotals.mockResolvedValue({ total: 7.51 });
+
+      const result = await controller.getFxFeeTotals(mockReq, {
+        accountIds: [uuid1, uuid2],
+        currencyCodes: ["EUR"],
+      });
+
+      expect(result).toEqual({ total: 7.51 });
+      expect(mockService.getFxFeeTotals).toHaveBeenCalledWith(
+        "user-1",
+        [uuid1, uuid2],
+        ["EUR"],
+      );
+    });
+
+    it("totals only the accounts a delegate can READ", async () => {
+      mockDelegationService.readableAccountIds.mockResolvedValue([uuid2]);
+      const delegateReq = {
+        user: { id: "user-1", isActing: true, delegationId: "delegation-1" },
+      };
+
+      await controller.getFxFeeTotals(delegateReq, {
+        accountIds: [uuid1, uuid2],
+      });
+
+      expect(mockService.getFxFeeTotals).toHaveBeenCalledWith(
+        "user-1",
+        [uuid2],
+        undefined,
+      );
     });
   });
 

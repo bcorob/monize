@@ -1,5 +1,14 @@
+import { Logger } from "@nestjs/common";
 import { DataSource, EntityManager } from "typeorm";
 import { withScopedDb } from "./db/scoped-db";
+import {
+  isValidIanaTimezone,
+  todayInTimezone,
+  todayInTimezoneOrUtc,
+} from "./date-utils";
+import { getRequestContext } from "./request-context";
+
+const logger = new Logger("UsersByTimezone");
 
 /**
  * Group all users by their effective IANA timezone so cron jobs that operate
@@ -48,15 +57,10 @@ export async function getUsersByEffectiveTimezone(
   return userIdsByTz;
 }
 
-/**
- * The effective IANA timezone of one user, by the rule `getUsersByEffectiveTimezone`
- * applies to everyone: the explicit preference, else the last client timezone
- * seen, else UTC. Runs on the caller's transaction.
- */
-export async function getEffectiveTimezoneOfUser(
+async function queryTimezoneColumns(
   m: EntityManager,
   userId: string,
-): Promise<string> {
+): Promise<[string | null | undefined, string | null | undefined]> {
   const rows: {
     timezone: string | null;
     last_client_timezone: string | null;
@@ -66,21 +70,155 @@ export async function getEffectiveTimezoneOfUser(
       WHERE user_id = $1`,
     [userId],
   );
-  return resolveEffectiveTimezone(
-    rows[0]?.timezone,
-    rows[0]?.last_client_timezone,
-  );
+  if (rows.length === 0) {
+    // No visible row: the user has none, or the caller's identity cannot see
+    // it (a user_preferences row is visible to its own user only). Either way
+    // the zone falls back, which the log should show.
+    logger.debug(
+      `No user_preferences row visible for user ${userId}; falling back`,
+    );
+  }
+  return [rows[0]?.timezone, rows[0]?.last_client_timezone];
+}
+
+/**
+ * The effective IANA timezone of one user, by the rule `getUsersByEffectiveTimezone`
+ * applies to everyone: the explicit preference, else the last client timezone
+ * seen, else UTC. Runs on the caller's transaction.
+ */
+export async function getEffectiveTimezoneOfUser(
+  m: EntityManager,
+  userId: string,
+): Promise<string> {
+  return resolveEffectiveTimezone(...(await queryTimezoneColumns(m, userId)));
+}
+
+/**
+ * The user's own stored or cached timezone, or `undefined` when neither is a
+ * real zone (no UTC default), for a request that must leave the zone unset as
+ * REST does. Runs on the caller's transaction.
+ */
+export async function getStoredTimezoneOfUser(
+  m: EntityManager,
+  userId: string,
+): Promise<string | undefined> {
+  return resolveStoredTimezone(...(await queryTimezoneColumns(m, userId)));
+}
+
+/** The first value that is a valid IANA zone; "browser" and blank are skipped. */
+export function resolveStoredTimezone(
+  timezone: string | null | undefined,
+  lastClientTimezone: string | null | undefined,
+): string | undefined {
+  return [timezone, lastClientTimezone]
+    .map((z) => z?.trim())
+    .find((z): z is string => isValidIanaTimezone(z));
 }
 
 function resolveEffectiveTimezone(
   timezone: string | null | undefined,
   lastClientTimezone: string | null | undefined,
 ): string {
-  const explicit = timezone?.trim();
-  const cached = lastClientTimezone?.trim();
-  return explicit && explicit !== "browser"
-    ? explicit
-    : cached && cached !== "browser"
-      ? cached
-      : "UTC";
+  return resolveStoredTimezone(timezone, lastClientTimezone) ?? "UTC";
+}
+
+/**
+ * The user's own "today" (YYYY-MM-DD) in their effective timezone, for a bound
+ * that must not use the server's or database's day. Works in a cron as well as
+ * a request, because it reads the stored preference rather than the request.
+ * The row is visible only to its own user's identity: a caller acting for a
+ * different user than the ambient one reads it inside `withUserContext(userId)`.
+ *
+ * For the ambient user inside a request that seeded a valid timezone it is
+ * the day `todayYMD()` reads, so a balance cut at the request's day and a snapshot or a
+ * holdings replay cut here are one day even when the stored preference and the
+ * client header disagree (right after travel).
+ */
+export async function userTodayYMD(
+  m: EntityManager,
+  userId: string,
+  now: Date = new Date(),
+): Promise<string> {
+  return todayInTimezoneOrUtc(await userDayTimezone(m, userId), now);
+}
+
+/**
+ * The zone `userTodayYMD` dates `userId`'s days in: the request's zone for the
+ * ambient user, else their effective stored zone, else UTC. For dating an
+ * instant other than now (an account's `created_at`, #2649) on the same
+ * calendar as their today, with `todayInTimezoneOrUtc(zone, at)`, so a row
+ * created this evening is never a day after the user's today.
+ */
+export async function userDayTimezone(
+  m: EntityManager,
+  userId: string,
+): Promise<string> {
+  return (
+    requestTimezoneOf(userId) ?? (await getEffectiveTimezoneOfUser(m, userId))
+  );
+}
+
+/**
+ * `TO_CHAR` format rendering a `TIMESTAMP` column (a UTC wall clock) as an ISO
+ * instant, so the instant does not depend on which pg type parser is
+ * registered. Select it as `TO_CHAR(x.created_at, ${UTC_INSTANT_TEXT_FORMAT})`.
+ */
+export const UTC_INSTANT_TEXT_FORMAT = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
+
+/**
+ * The earliest day across rows that each carry their first dated use
+ * (`first_d`, YYYY-MM-DD) or, without one, the instant they were created
+ * (`created_at`, rendered with `UTC_INSTANT_TEXT_FORMAT`). An undated row counts
+ * on the day it was created on `userId`'s calendar (`userDayTimezone`), never
+ * the UTC date: an account opened on a western evening is otherwise a day
+ * after its owner's today (#2649). `null` when no row has either.
+ */
+export async function earliestOwnerDay(
+  m: EntityManager,
+  userId: string,
+  rows: ReadonlyArray<{ first_d: string | null; created_at: string | null }>,
+): Promise<string | null> {
+  const dated = rows.flatMap((r) => (r.first_d ? [r.first_d] : []));
+  const created = rows.flatMap((r) =>
+    !r.first_d && r.created_at ? [new Date(r.created_at)] : [],
+  );
+  const zone =
+    created.length > 0 ? await userDayTimezone(m, userId) : undefined;
+  const days = [
+    ...dated,
+    ...created.map((at) => todayInTimezoneOrUtc(zone as string, at)),
+  ];
+  return days.length > 0 ? [...days].sort()[0] : null;
+}
+
+/**
+ * `userTodayYMD` for a caller that already holds the user's preference row:
+ * the same rule, without a second read.
+ */
+export function userTodayFromPreference(
+  userId: string,
+  pref: { timezone?: string | null; lastClientTimezone?: string | null } | null,
+  now: Date = new Date(),
+): string {
+  return todayInTimezoneOrUtc(
+    requestTimezoneOf(userId) ??
+      resolveEffectiveTimezone(pref?.timezone, pref?.lastClientTimezone),
+    now,
+  );
+}
+
+function requestTimezoneOf(userId: string): string | undefined {
+  const ctx = getRequestContext();
+  // The request's timezone is the authenticated user's: for a delegate acting
+  // as `userId` (`realUserId` differs) it is the delegate's header, not the
+  // owner's day. An invalid zone falls through to the stored resolution.
+  if (
+    ctx?.timezone &&
+    ctx.userId === userId &&
+    (!ctx.realUserId || ctx.realUserId === userId) &&
+    todayInTimezone(ctx.timezone) !== null
+  ) {
+    return ctx.timezone;
+  }
+  return undefined;
 }

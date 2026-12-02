@@ -3,6 +3,7 @@ import { DataSource } from "typeorm";
 import { InsightsAggregatorService } from "./insights-aggregator.service";
 import { Transaction } from "../../transactions/entities/transaction.entity";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
+import { requestContextStorage } from "../../common/request-context";
 import { createScopedDbMocks } from "../../test-helpers/scoped-db-testing";
 
 jest.mock("../../common/db/scoped-db", () =>
@@ -90,6 +91,7 @@ describe("InsightsAggregatorService", () => {
     ) => ({
       categoryId: "cat-1",
       categoryName: "Dining",
+      categoryType: "expense",
       currencyCode: "USD",
       net: "100",
       txnCount: "2",
@@ -133,25 +135,71 @@ describe("InsightsAggregatorService", () => {
       expect(dining.transactionCount).toBe(10);
     });
 
-    it("nets refunds within a category and drops a category that nets to a credit", async () => {
+    it("rounds the average completed month once, from the months' sum (issue #2384)", async () => {
+      // Three completed months of 100, 100 and 100.01 average 100.00333...,
+      // which reads 100.0033; the mean of the rounded months went out as an
+      // unrounded quotient.
+      const now = new Date();
+      const monthsBack = (n: number) => {
+        const d = new Date(now.getFullYear(), now.getMonth() - n, 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      };
+      withRows(
+        [1, 2, 3].map((n) =>
+          row({ month: monthsBack(n), net: n === 3 ? "100.01" : "100" }),
+        ),
+      );
+
+      const result = await service.computeAggregates(userId, "USD");
+
+      expect(result.averageMonthlySpending).toBe(100.0033);
+    });
+
+    it("rounds a category's monthly average once, from its months' sum (issue #2384)", async () => {
+      // 100 + 100 + 100.01 over three months is 100.00333..., which reads
+      // 100.0033.
+      withRows(
+        ["2026-01", "2026-02", "2026-03"].map((month, i) =>
+          row({ month, net: i === 2 ? "100.01" : "100" }),
+        ),
+      );
+
+      const result = await service.computeAggregates(userId, "USD");
+
+      expect(result.categorySpending[0].averageMonthlyTotal).toBe(100.0033);
+    });
+
+    it("keeps a net-credit expense category and excludes salary", async () => {
       withRows([
         row({ month: "2026-01", net: "500" }),
         row({ month: "2026-02", net: "-100" }), // refund month
-        // Income category: negated credits are negative, so it is not spending.
         row({
           month: "2026-01",
-          categoryId: "cat-inc",
-          categoryName: "Salary",
-          net: "-4000",
+          categoryId: "cat-travel",
+          categoryName: "Travel",
+          net: "-50",
         }),
+        // Income category: negated credits are negative, so it is not spending.
+        {
+          ...row({
+            month: "2026-01",
+            categoryId: "cat-inc",
+            categoryName: "Salary",
+            net: "-4000",
+          }),
+          categoryType: "income",
+        },
       ]);
 
       const result = await service.computeAggregates(userId, "USD");
 
-      expect(result.categorySpending).toHaveLength(1);
+      expect(result.categorySpending.map((c) => c.categoryName)).toEqual([
+        "Dining",
+        "Travel",
+      ]);
       expect(result.categorySpending[0].averageMonthlyTotal).toBe(200); // 400 / 2
       const [jan, feb] = result.monthlySpending;
-      expect(jan.total).toBe(500);
+      expect(jan.total).toBe(450);
       expect(feb.total).toBe(-100);
       expect(
         result.monthlySpending.flatMap((m) => m.categoryBreakdown),
@@ -173,6 +221,35 @@ describe("InsightsAggregatorService", () => {
         "cat",
         expect.stringContaining("COALESCE(ts.categoryId, t.categoryId)"),
       );
+    });
+
+    it("loads the rates against the user's own day", async () => {
+      jest.useFakeTimers().setSystemTime(new Date("2026-06-10T11:00:00Z"));
+      try {
+        withRows([
+          row({
+            month: "2026-06",
+            net: "50",
+            currencyCode: "EUR",
+            fx_day: "2026-06-05",
+          }),
+        ]);
+        // The stored zone puts the user on the 11th while UTC is on the 10th.
+        managerQuery.mockImplementation(async (sql: string) =>
+          /user_preferences/.test(sql)
+            ? [{ timezone: "Pacific/Kiritimati" }]
+            : [],
+        );
+
+        await service.computeAggregates(userId, "USD");
+
+        const rateCall = managerQuery.mock.calls.find(([sql]) =>
+          /exchange_rates/.test(sql),
+        )!;
+        expect(rateCall[1]).toContain("2026-06-11");
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it("converts each currency into the reporting currency and names a missing pair", async () => {
@@ -211,6 +288,43 @@ describe("InsightsAggregatorService", () => {
       expect(result.monthlySpending[0].total).toBe(200);
       expect(result.fxComplete).toBe(false);
       expect(result.missingRatePairs).toEqual(["GBP->USD"]);
+    });
+
+    it("rounds a month's total once, from its categories (issue #2384)", async () => {
+      // Two categories of 100.01 EUR at 1.2474 are 124.752474 USD each:
+      // 249.504948 together, which reads 249.5049. Adding the categories'
+      // four-place readings came to 249.5050.
+      withRows(
+        ["cat-1", "cat-2"].map((categoryId) =>
+          row({
+            month: "2026-01",
+            categoryId,
+            categoryName: categoryId,
+            net: "100.01",
+            currencyCode: "EUR",
+            fx_day: "2026-01-25",
+          }),
+        ),
+      );
+      managerQuery.mockImplementation(async (sql: string) =>
+        /exchange_rates/.test(sql)
+          ? [
+              {
+                from_currency: "EUR",
+                to_currency: "USD",
+                rate: "1.2474",
+                rate_date: "2026-01-20",
+              },
+            ]
+          : [],
+      );
+
+      const result = await service.computeAggregates(userId, "USD");
+
+      expect(
+        result.monthlySpending[0].categoryBreakdown.map((c) => c.total),
+      ).toEqual([124.7525, 124.7525]);
+      expect(result.monthlySpending[0].total).toBe(249.5049);
     });
 
     describe("each row at its own rate or on its own date (issue #2130)", () => {
@@ -296,7 +410,7 @@ describe("InsightsAggregatorService", () => {
         userId,
         expect.any(String),
         expect.any(String),
-        { reportingCurrency: "USD" },
+        { reportingCurrency: "USD", excludeAssetValueChanges: true },
       );
       expect(result.recurringCharges).toEqual(charges);
     });
@@ -386,10 +500,30 @@ describe("InsightsAggregatorService", () => {
         userId,
         "2026-04-01",
         "2026-10-21",
-        { reportingCurrency: "PLN" },
+        { reportingCurrency: "PLN", excludeAssetValueChanges: true },
       );
       expect(result.daysElapsedInMonth).toBe(21);
       expect(result.daysInMonth).toBe(31);
+    });
+
+    it("shares the forecast's rule: the request's zone wins over the stored one (#2365)", async () => {
+      // 12:00 UTC on 2026-11-27 is already 2026-11-28 in Kiritimati.
+      jest.useFakeTimers({
+        now: new Date("2026-11-27T12:00:00Z"),
+        doNotFake: [...ALL_BUT_DATE],
+      });
+
+      await requestContextStorage.run(
+        { userId, timezone: "Pacific/Kiritimati" },
+        () => service.computeAggregates(userId, "USD"),
+      );
+
+      expect(mockTransactionAnalytics.getRecurringCharges).toHaveBeenCalledWith(
+        userId,
+        "2026-05-01",
+        "2026-11-28",
+        { reportingCurrency: "USD", excludeAssetValueChanges: true },
+      );
     });
 
     it("enters the new month when the user's zone is already there", async () => {
@@ -431,7 +565,7 @@ describe("InsightsAggregatorService", () => {
         userId,
         "2026-05-01",
         "2026-11-01",
-        { reportingCurrency: "JPY" },
+        { reportingCurrency: "JPY", excludeAssetValueChanges: true },
       );
       expect(result.daysElapsedInMonth).toBe(1);
       expect(result.daysInMonth).toBe(30);
@@ -465,7 +599,7 @@ describe("InsightsAggregatorService", () => {
         userId,
         "2027-09-01",
         "2028-03-15",
-        { reportingCurrency: "USD" },
+        { reportingCurrency: "USD", excludeAssetValueChanges: true },
       );
       expect(result.daysInMonth).toBe(31);
     });

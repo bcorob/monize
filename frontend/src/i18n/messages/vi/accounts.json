@@ -14,6 +14,7 @@
   },
   "page": {
     "title": "Tài khoản",
+    "eyebrow": "Bảng sao kê tài khoản",
     "subtitle": "Quản lý tài khoản ngân hàng, thẻ tín dụng và đầu tư của bạn",
     "newAccount": "+ Tài khoản mới",
     "newAccountModal": "Tài khoản mới",
@@ -694,7 +695,8 @@
       "retry": "Thử lại",
       "autoPost": {
         "title": "Khoản thanh toán định kỳ vẫn tự đăng",
-        "body": "Tự động đăng đang bật cho hóa đơn của khoản vay này, vì vậy một kỳ trả góp mà quy tắc tất toán từ khoản ghi nợ của ngân hàng cũng sẽ bị hóa đơn đăng thêm. Hãy tắt tự động đăng cho hóa đơn trong Hóa đơn & Tiền gửi."
+        "body": "Tự động đăng đang bật cho hóa đơn của khoản vay này, vì vậy một kỳ trả góp mà quy tắc tất toán từ khoản ghi nợ của ngân hàng cũng sẽ bị hóa đơn đăng thêm. Hãy tắt tự động đăng cho hóa đơn trong Hóa đơn & Tiền gửi.",
+        "bodyOccurrence": "Một kỳ trả góp sắp tới của hóa đơn khoản vay này được đặt tự đăng, vì vậy hóa đơn và khoản ghi nợ ngân hàng mà quy tắc tất toán đều có thể trả kỳ đó. Hãy tắt tự động đăng cho kỳ đó trong Chỉnh sửa lần xuất hiện, ở Hóa đơn & Tiền gửi."
       },
       "preconditions": {
         "openingBalance": "Số dư đầu kỳ của khoản vay phải là số nợ tại thời điểm bắt đầu phần lịch sử được xử lý; lãi của mọi kỳ trả góp đều được tính dựa trên số dư này.",
@@ -752,7 +754,9 @@
       "peakBalance": "Số dư cao nhất",
       "utilization": "Mức sử dụng",
       "balanceHistory": "Lịch sử số dư",
-      "noHistory": "Không có lịch sử số dư."
+      "noHistory": "Không có lịch sử số dư.",
+      "historyLoadFailed": "Không thể tải lịch sử số dư.",
+      "peakUnknownDay": "Không thể tính số dư cao nhất: số dư của ít nhất một ngày trong lịch sử không xác định."
     },
     "rateHistory": {
       "scheduledUpdateTitle": "Cập nhật khoản thanh toán đã lên lịch?",

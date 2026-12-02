@@ -16,7 +16,10 @@
     "summaryTotal": "Wszystkie kategorie",
     "summaryIncome": "Kategorie przychodów",
     "summaryExpense": "Kategorie wydatków",
-    "summaryTopLevel": "Najwyzszy poziom"
+    "summaryTopLevel": "Najwyzszy poziom",
+    "eyebrow": "Plan kategorii",
+    "filterTransfers": "Przelewy ({count})",
+    "summaryTransfer": "Kategorie przelewów"
   },
   "empty": {
     "heading": "Brak kategorii",
@@ -69,7 +72,8 @@
     "iconNone": "Brak ikony",
     "descriptionLabel": "Opis (opcjonalnie)",
     "submitCreate": "Utworz kategorie",
-    "submitUpdate": "Zaktualizuj kategorie"
+    "submitUpdate": "Zaktualizuj kategorie",
+    "typeTransfer": "Przelew"
   },
   "list": {
     "emptyHeading": "Nie znaleziono kategorii",
@@ -83,15 +87,17 @@
     "badgeExpense": "Wydatek",
     "systemBadge": "(Systemowa)",
     "inheritedColorTitle": "Dziedziczony z kategorii nadrzednej",
-    "viewTransactionsTitle": "Wyswietl transakcje w tej kategorii"
+    "viewTransactionsTitle": "Wyswietl transakcje w tej kategorii",
+    "badgeTransfer": "Przelew"
   },
   "deleteDialog": {
     "title": "Usuń \"{name}\"",
     "checkingUsage": "Sprawdzanie uzycia...",
-    "usedBy": "Ta kategoria jest używana przez {count, plural, one {# element} few {# elementy} many {# elementów} other {# elementu}} (transakcje i/lub zaplanowane rachunki oraz wpłaty).",
+    "usedBy": "Ta kategoria jest używana w {count, plural, one {# rekordzie} other {# rekordach}}: transakcjach, zaplanowanych rachunkach i wpłatach, budżetach, regułach, raportach i innych.",
     "reassignLabel": "Przypisz ponownie do:",
     "leaveUncategorized": "Pozostaw bez kategorii",
     "safeToDelete": "Ta kategoria nie jest uzywana. Mozna ja bezpiecznie usunąć.",
+    "usageUnknown": "Nie udało się sprawdzić, gdzie ta kategoria jest używana. Jeśli coś jej jeszcze używa, usunięcie zostanie odrzucone i nic się nie zmieni.",
     "cannotUndo": "Tej operacji nie można cofnąć."
   },
   "validation": {

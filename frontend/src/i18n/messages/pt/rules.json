@@ -4,7 +4,8 @@
     "subtitle": "Preencha etiquetas, categorias e beneficiários automaticamente quando uma transação é criada ou importada",
     "createButton": "Criar regra",
     "loading": "A carregar regras...",
-    "totalCount": "{count, plural, one {# regra} other {# regras}}"
+    "totalCount": "{count, plural, one {# regra} other {# regras}}",
+    "eyebrow": "Automatização"
   },
   "empty": {
     "title": "Ainda não há regras",
@@ -232,6 +233,7 @@
       "directionFrom": "Receita: o dinheiro vem de outra conta",
       "clearCategory": "Remover a categoria",
       "clearCategoryHelp": "Uma transferência não tem categoria. Desative para manter a categoria que a transação já tem.",
+      "convertCategory": "Categoria da transferência (opcional)",
       "splitPayee": "Beneficiário da transação (opcional)",
       "splitHint": "Cada parte obtém o seu valor de uma captura dos padrões acima, ou fica com o restante. As partes têm de somar o valor da transação; caso contrário, a regra deixa-a como está.",
       "splitNoCaptures": "Ainda não há nenhuma captura definida. Coloque um nome entre chavetas num padrão acima, por exemplo PRINCIPAL: {example}, para o usar aqui como valor.",
@@ -277,7 +279,8 @@
         "interestCategory": "Categoria de juros (opcional)",
         "interestCategoryPlaceholder": "A categoria de juros do próprio empréstimo",
         "autoPostTitle": "O pagamento agendado do empréstimo lança-se automaticamente",
-        "autoPostBody": "O lançamento automático está ativado para o pagamento agendado deste empréstimo, pelo que ele e o débito bancário que esta regra liquida pagariam ambos a mesma prestação. Desative o lançamento automático do pagamento agendado."
+        "autoPostBody": "O lançamento automático está ativado para o pagamento agendado deste empréstimo, pelo que ele e o débito bancário que esta regra liquida pagariam ambos a mesma prestação. Desative o lançamento automático do pagamento agendado.",
+        "autoPostBodyOccurrence": "Uma prestação próxima do pagamento agendado deste empréstimo está definida para se lançar sozinha, pelo que ela e o débito bancário que esta regra liquida poderiam ambos pagá-la. Desative o lançamento automático dessa prestação em Editar Ocorrência."
       }
     },
     "actionTypes": {
@@ -456,7 +459,7 @@
     },
     "skipReasons": {
       "reconciled_locked": "está reconciliada e bloqueada",
-      "transfer_leg_category": "é uma transferência, que não tem categoria",
+      "transfer_category_on_category_row": "não é uma transferência, e uma categoria de transferência só pode ser usada numa transferência",
       "split_category": "está dividida, pelo que a categoria pertence às divisões",
       "cross_owner_transfer_payee": "é uma transferência para outro proprietário, cujo beneficiário esta regra não pode alterar",
       "empty_render": "o texto de uma ação ficou vazio para ela",

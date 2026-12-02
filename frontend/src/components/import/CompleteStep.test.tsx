@@ -163,6 +163,34 @@ describe('CompleteStep', () => {
     expect(screen.getByText('Row 12: Missing payee')).toBeInTheDocument();
   });
 
+  it('names a multi-account QIF record by its line even when importFiles holds a previous CSV file', () => {
+    const result = {
+      ...defaultProps.importResult!,
+      skipped: 1,
+      skippedRows: [
+        {
+          date: '2026-01-15',
+          amount: 0,
+          currencyCode: 'USD',
+          payee: 'Store',
+          reason: 'unreadableAmountTransfer' as const,
+          rowNumber: 9,
+          rawAmount: 'abc',
+        },
+      ],
+    };
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importFiles={[{ fileType: 'csv', fileName: 'old.csv', parsedData: { accountType: 'CHEQUING' } }] as any[]}
+        isMultiAccountImport
+        importResult={result}
+      />,
+    );
+    expect(screen.getByText(/Line 9, /)).toBeInTheDocument();
+    expect(screen.getByText(/may already exist from the other account's record/)).toBeInTheDocument();
+  });
+
   it('lists the skipped rows of a single import', () => {
     const result = {
       ...defaultProps.importResult!,
@@ -531,6 +559,36 @@ describe('CompleteStep', () => {
     expect(screen.getByText(/test\.qif/)).toBeInTheDocument();
     expect(screen.getByText(/10 transactions/)).toBeInTheDocument();
     expect(screen.getByText(/2 transactions/)).toBeInTheDocument();
+  });
+
+  it('says how many rows were imported without the Transfer category the file named, and nothing when none were', () => {
+    const { unmount } = render(<CompleteStep {...defaultProps} />);
+    expect(screen.queryByText(/imported without a category/)).not.toBeInTheDocument();
+    unmount();
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={{ ...defaultProps.importResult!, categoriesNotFitting: 3 }}
+      />,
+    );
+    expect(screen.getByText(/3 transactions or split lines were imported without a category/)).toBeInTheDocument();
+  });
+
+  it('totals the rows left without a Transfer category across the files of a bulk import', () => {
+    render(
+      <CompleteStep
+        {...defaultProps}
+        importResult={null}
+        isBulkImport
+        bulkImportResult={{
+          totalImported: 5, totalSkipped: 0, totalErrors: 0,
+          categoriesCreated: 0, accountsCreated: 0, payeesCreated: 0, securitiesCreated: 0,
+          categoriesNotFitting: 4,
+          fileResults: [],
+        }}
+      />,
+    );
+    expect(screen.getByText(/4 transactions or split lines were imported without a category/)).toBeInTheDocument();
   });
 
   it('shows how many bond purchases were imported without a series', () => {

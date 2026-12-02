@@ -27,6 +27,16 @@ export interface LegacyNormalization {
    * and the rows are then left as stored.
    */
   readonly markerlessArtifactIsOlder: (data: BackupData) => boolean;
+  /**
+   * Evidence in the artifact itself that it is older than `migration`,
+   * whatever its marker says. The marker names the newest migration applied
+   * where the backup was taken, and migrations apply in authoring order, not
+   * merge order: a database can carry a marker that sorts after `migration`
+   * and still never have run it, when a later-dated migration merged first.
+   * Only an entry whose change leaves a trace in the file (a table that is
+   * exported from then on) can say so; without one the marker decides.
+   */
+  readonly olderDespiteMarker?: (data: BackupData) => boolean;
   /** The migration's backfill, scoped to the restoring user's rows. */
   readonly apply: (manager: EntityManager, userId: string) => Promise<void>;
 }
@@ -56,6 +66,60 @@ function lacksHiddenTableColumns(data: BackupData): boolean {
   );
 }
 
+/**
+ * Evidence that a marker-less artifact predates
+ * `transactions.amount_is_provisional`
+ * (`20261125132236_transactions_amount_is_provisional.sql`): the export writes
+ * every column of `transactions`, so rows lacking the key were written before
+ * the column existed. With no transaction rows there is no evidence, and with
+ * the key present the file is not known to be old.
+ */
+function lacksAmountIsProvisional(data: BackupData): boolean {
+  const rows = backupTables(data).transactions;
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  return rows.every(
+    (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      !("amount_is_provisional" in row),
+  );
+}
+
+/**
+ * The note the QIF importer appended to a provisional transfer leg's
+ * description until issue #2400 retired it. This file is the only code that
+ * still knows the text (`import/pending-import-note.guard.spec.ts`): it strips
+ * it from a backup taken before the migration that stripped the database.
+ */
+export const LEGACY_PENDING_IMPORT_NOTE =
+  "\u26a0\ufe0f PENDING IMPORT: Amount may need adjustment when importing the other account.";
+
+/**
+ * A transfer leg outside the shared-expense ledger, as the two backfills and
+ * the strip select it: the importer never wrote a ledger row, so no note there
+ * is its, and the shared-ledger protect trigger on transactions
+ * (database/schema.sql) refuses the flag change on any of them and even a
+ * description edit on a settlement-account row or a VOID posting.
+ */
+const IMPORTED_TRANSFER_LEG_SQL = `is_transfer = true
+            AND shared_expense_posting_id IS NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM accounts a
+              WHERE a.id = transactions.account_id
+                AND a.shared_expense_group_id IS NOT NULL
+            )`;
+
+/**
+ * Evidence that a marker-less artifact predates charge lines
+ * (`20261201213205_investment_charges.sql`): the export writes the
+ * `investment_transaction_charges` table from that release on, so an artifact
+ * without the key was written before the table existed. With the key present,
+ * empty or not, the file is not known to be old.
+ */
+function lacksInvestmentCharges(data: BackupData): boolean {
+  return !Array.isArray(backupTables(data).investment_transaction_charges);
+}
+
 export const LEGACY_NORMALIZATIONS: readonly LegacyNormalization[] = [
   {
     // `skip_price_updates` became the user's own "disable price updates" switch:
@@ -74,16 +138,76 @@ export const LEGACY_NORMALIZATIONS: readonly LegacyNormalization[] = [
       );
     },
   },
+  {
+    // The provisional flag from the importer's note (issues #2389 and #2390,
+    // design docs/specs/provisional-amounts.md section 11): an artifact
+    // written before the importer set the column carries the state only in
+    // the text. Keyed on the second pass, the last schema before the
+    // importer wrote the column, and never on anything later: from then on a
+    // reader can confirm a leg, which clears the flag and leaves the note, so
+    // flagging by the text again would undo the confirmation (issue #2400).
+    migration:
+      "20261125150107_transactions_amount_is_provisional_backfill_repeat.sql",
+    markerlessArtifactIsOlder: lacksAmountIsProvisional,
+    apply: async (manager, userId) => {
+      await manager.query(
+        `UPDATE transactions
+            SET amount_is_provisional = true
+          WHERE user_id = $1
+            AND amount_is_provisional = false
+            AND description LIKE '%PENDING IMPORT%'
+            AND ${IMPORTED_TRANSFER_LEG_SQL}`,
+        [userId],
+      );
+    },
+  },
+  {
+    // The note itself, cut out of every imported transfer leg that still
+    // holds it verbatim, flagged or confirmed; the rest is trimmed and an
+    // empty description is NULL (issue #2400). Runs after the backfill above,
+    // which reads the text.
+    migration: "20261126115405_transactions_strip_pending_import_note.sql",
+    markerlessArtifactIsOlder: lacksAmountIsProvisional,
+    apply: async (manager, userId) => {
+      await manager.query(
+        `UPDATE transactions
+            SET description = NULLIF(btrim(replace(description, $2, '')), '')
+          WHERE user_id = $1
+            AND strpos(description, $2) > 0
+            AND ${IMPORTED_TRANSFER_LEG_SQL}`,
+        [userId, LEGACY_PENDING_IMPORT_NOTE],
+      );
+    },
+  },
+  {
+    // Charge lines (`docs/specs/investment-charges.md` sections 11.2, 11.3
+    // and 11.5): an artifact older than the table carries each row's
+    // `commission` and no line, where a row's commission is the sum of its
+    // lines (INV-CHARGE-001). The migration's own backfill, one SQL function,
+    // run for the rows this restore inserted. An artifact without the table
+    // was written before it existed whatever marker it carries, so the file's
+    // own shape decides here and the marker only confirms it.
+    migration: "20261201213205_investment_charges.sql",
+    markerlessArtifactIsOlder: lacksInvestmentCharges,
+    olderDespiteMarker: lacksInvestmentCharges,
+    apply: async (manager, userId) => {
+      await manager.query("SELECT backfill_investment_charge_lines($1::uuid)", [
+        userId,
+      ]);
+    },
+  },
 ];
 
 /**
- * Whether the artifact predates `entry.migration`: by its marker when it has a
- * usable one (strictly older), by the entry's evidence rule when it has none.
+ * Whether the artifact predates `entry.migration`: by the entry's own evidence
+ * in the file when it has a rule for that, else by its marker when it has a
+ * usable one (strictly older), else by the entry's rule for a marker-less file.
  */
 export function artifactPredates(
   entry: LegacyNormalization,
   data: BackupData,
 ): boolean {
+  if (entry.olderDespiteMarker?.(data)) return true;
   const marker = parseProducedBySchemaMigration(data.producedBy);
   if (marker !== null) {
     return compareMigrationFilenames(marker, entry.migration) < 0;

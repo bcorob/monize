@@ -57,6 +57,7 @@ export const BUDGET_RULES: Record<string, TableRules> = {
     is_transfer: keep,
     category_group: keep,
     amount: scale,
+    // income-flag-ok: column classification of the budget line's own column
     is_income: keep,
     rollover_type: keep,
     rollover_cap: scale,
@@ -75,6 +76,7 @@ export const BUDGET_RULES: Record<string, TableRules> = {
     period_start: keep,
     period_end: keep,
     actual_income: scale,
+    transfer_funding: scale,
     actual_expenses: scale,
     total_budgeted: scale,
     status: keep,

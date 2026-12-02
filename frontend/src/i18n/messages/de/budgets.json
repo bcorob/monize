@@ -6,14 +6,14 @@
       "WANT": "Wünsche",
       "SAVING": "Ersparnisse"
     },
-    "target": "Ziel: {percent}%",
-    "budgeted": "Budgetiert: {percent}% ({amount})"
+    "target": "Ziel: {percent}",
+    "budgeted": "Budgetiert: {percent} ({amount})"
   },
   "categoryForm": {
     "editTitle": "Bearbeiten: {name}",
     "budgetAmount": "Budget-Betrag",
     "rolloverType": "Übertragungsart",
-    "rolloverTypeTooltip": "Nicht genutztes Budget dieser Kategorie wird in die nächste Periode übertragen, statt zurückgesetzt zu werden. Überausgaben werden nie als Schuld übertragen, und eine Übertragungsgrenze begrenzt, wie viel sich ansammeln kann.",
+    "rolloverTypeTooltip": "Ein Überschuss in einer Ausgabenkategorie erhöht das Budget der nächsten Periode. Mehrausgaben verringern es. Die Übertragsgrenze gilt nur für Überschüsse.",
     "rolloverCap": "Übertragungsgrenze (optional)",
     "rolloverCapPlaceholder": "Keine Grenze",
     "flexGroup": "Flex-Gruppe (optional)",
@@ -62,7 +62,9 @@
     "onPace": "Im Tempo",
     "rollover": "Übertrag: {type}",
     "remaining": "{amount} verbleibend",
-    "over": "{amount} überschritten"
+    "over": "{amount} überschritten",
+    "leftWord": "übrig",
+    "overWord": "überzogen"
   },
   "categoryTrend": {
     "title": "Kategorietrends",
@@ -132,11 +134,12 @@
       "carriedIn": "Eingebracht:",
       "carriedOut": "Übertragen:"
     },
+    "noPositiveFunding": "Die Auslastung kann nur bei einem positiven Budget berechnet werden.",
     "overallUsage": "Gesamte Budget-Nutzung",
     "expenseCategories": "Ausgabenkategorien",
     "incomeCategories": "Einnahmenkategorien",
     "categorySublabel": "{count} Kategorien",
-    "rolloverBadge": "+{amount} Übertrag",
+    "rolloverBadge": "{amount} Übertrag",
     "underBudgetLabel": "{amount} unter Budget",
     "overBudgetLabel": "{amount} über Budget",
     "carriedForward": "{amount} übertragen",
@@ -149,8 +152,8 @@
     "projected": "{label} (Prognose)"
   },
   "progressBar": {
-    "ariaLabel": "{percent}% verwendet",
-    "paceMarkerTitle": "Erwartetes Tempo: {percent}%"
+    "ariaLabel": "{percent} verwendet",
+    "paceMarkerTitle": "Erwartetes Tempo: {percent}"
   },
   "scenarioPlanner": {
     "title": "Was-wäre-wenn-Szenarioplaner",
@@ -163,7 +166,12 @@
     "savingsChange": "Änderung der Ersparnisse",
     "original": "Original: {amount}"
   },
+  "partialSpent": {
+    "reason": "Für {pairs} liegt kein Wechselkurs vor, daher werden Ausgaben in diesen Währungen nicht mitgezählt. Fügen Sie den Kurs auf der Seite Währungen hinzu.",
+    "known": "Bisher umgerechnete Ausgaben: {amount}."
+  },
   "summaryCards": {
+    "ariaLabel": "Budgetsummen",
     "totalBudget": "Gesamt-Budget",
     "spent": "Ausgegeben",
     "remaining": "Verbleibend",
@@ -290,6 +298,7 @@
       "income": "Einnahmen",
       "expenses": "Ausgaben",
       "transfers": "Überweisungen / Ersparnisse",
+      "transferCategories": "Überweisungskategorien",
       "transfersIn": "Eingehende Überweisungen (Einkommen)",
       "trendMedian": "Trend / Median",
       "amount": "Betrag"
@@ -340,7 +349,7 @@
     "estimatedFromAnalysis": "Aus Analyse geschätzt: {amount}/Monat",
     "defaultRolloverType": "Standard-Übertragungsart",
     "rolloverHint": "Legt den Standard für alle Kategorien fest. Sie können einzelne Kategorien nach der Budgeterstellung anpassen.",
-    "rolloverTooltip": "Nicht genutztes Budget einer Kategorie wird in die nächste Periode übertragen, statt zurückgesetzt zu werden. Überausgaben werden nie als Schuld übertragen, und eine Übertragungsgrenze begrenzt, wie viel sich für eine Kategorie ansammeln kann.",
+    "rolloverTooltip": "Ein Überschuss in einer Ausgabenkategorie erhöht das Budget der nächsten Periode. Mehrausgaben verringern es. Die Übertragsgrenze gilt nur für Überschüsse.",
     "rolloverOptions": {
       "NONE": "Kein -- Wird jede Periode zurückgesetzt",
       "MONTHLY": "Monatlich -- Wird jeden Monat übertragen",
@@ -529,6 +538,7 @@
   },
   "pages": {
     "list": {
+      "eyebrow": "Budgetbuch",
       "title": "Budgets",
       "subtitle": "Budgets verwalten und Ausgaben verfolgen",
       "newBudget": "+ Neues Budget",
@@ -668,8 +678,8 @@
       "targetTypeTooltip": "Ein Prozentziel ist ein Anteil am Einkommen des Budgets: bei einem einkommensverknüpften Budget das in dieser Periode erhaltene Einkommen, sonst das Basiseinkommen, sonst die Beträge der Einkommenskategorien. Ein fester Betrag gilt in jeder Periode gleich.",
       "targetPercent": "Prozent des Einkommens",
       "targetAmount": "Betrag pro Periode",
-      "carryOver": "Rest übertragen",
-      "carryOverTooltip": "Was beim Abschluss einer Periode im Topf übrig bleibt, wird zur nächsten Periode addiert. Ein überzogener Topf überträgt nichts.",
+      "carryOver": "Saldo übertragen",
+      "carryOverTooltip": "Ein positiver Saldo erhöht die nächste Zuweisung für den Topf. Ein negativer Saldo verringert sie. Die Übertragsgrenze gilt nur für positive Salden.",
       "carryCap": "Übertragungsgrenze (optional)",
       "carryCapPlaceholder": "Keine Grenze",
       "save": "Speichern",
@@ -753,5 +763,13 @@
     "carriedOut": "Übertragen",
     "targetPercent": "{percent} des Einkommens",
     "targetAmount": "{amount} pro Periode"
+  },
+  "funding": {
+    "actualIncome": "Tatsächliche Einnahmen",
+    "transferFunding": "Überweisungsfinanzierung",
+    "totalFunding": "Gesamtfinanzierung des Budgets",
+    "hint": "Die Überweisungsfinanzierung ist Geld, das von Ihren eigenen Konten hereingeholt wurde. Sie finanziert das Budget, ist aber in Ihren Berichten keine Einnahme.",
+    "thisPeriod": "Dieser Zeitraum",
+    "parts": "Tatsächliche Einnahmen {income}, Überweisungsfinanzierung {transfers}"
   }
 }

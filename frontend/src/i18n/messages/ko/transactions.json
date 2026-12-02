@@ -49,7 +49,9 @@
     "editAria": "카테고리 편집",
     "collapseAria": "카테고리 정보 숨기기",
     "show": "카테고리 정보 표시",
-    "amountUnavailable": "환율 없음"
+    "amountUnavailable": "환율 없음",
+    "transfer": "이체",
+    "totalTransferred": "총 이체 금액"
   },
   "accountWidget": {
     "currentBalance": "현재 잔액",
@@ -125,7 +127,9 @@
       "attachments": "첨부 파일",
       "status": "상태",
       "statusHelp": "미조정, 정리됨, 조정됨은 은행 명세서와 일치시키는 단계입니다. 무효는 거래를 취소하지만 기록은 유지되며, 더 이상 계정 잔액에 영향을 주지 않습니다.",
-      "actions": "작업"
+      "actions": "작업",
+      "payment": "지출",
+      "deposit": "입금"
     },
     "sort": {
       "balanceHiddenHint": "잔액을 보려면 날짜순으로 정렬하세요",
@@ -150,7 +154,11 @@
       "transferTitle": "이체 삭제",
       "transactionTitle": "거래 삭제",
       "transferMessage": "이 이체를 삭제하시겠습니까? 연결된 두 거래가 모두 삭제됩니다.",
+      "splitLegTitle": "분할에서 이체 제거",
+      "splitLegMessage": "이 이체는 {date}의 분할 거래{hasPayee, select, true {({payee})} other {}}의 한 줄입니다. 삭제하면 이 줄만 제거되고 분할 합계가 다시 계산됩니다. 분할과 다른 줄은 그대로 남습니다.",
       "transactionMessage": "이 거래를 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.",
+      "investmentTitle": "투자 거래 삭제",
+      "investmentMessage": "이 항목은 투자 거래의 현금 부분입니다. 삭제하면 투자 거래와 보유 종목에 대한 영향도 함께 삭제됩니다. 이 작업은 취소할 수 없습니다.",
       "success": "거래가 삭제되었습니다",
       "transferSuccess": "이체가 삭제되었습니다",
       "error": "거래 삭제에 실패했습니다",
@@ -191,7 +199,26 @@
       "editButton": "편집",
       "deleteButton": "삭제"
     },
-    "itemNamePlural": "거래"
+    "itemNamePlural": "거래",
+    "folio": {
+      "entriesShown": "{count, plural, other {#개 항목 표시 중}}",
+      "legendCleared": "정리됨",
+      "legendReconciled": "조정됨",
+      "legendRule": "각 잔액 아래의 선은 그 잔액을 이 페이지의 최고 잔액과 비교한 것입니다.",
+      "markCleared": "정",
+      "markReconciled": "조"
+    },
+    "pebble": {
+      "inspectorLabel": "선택한 거래",
+      "balanceAfter": "거래 후 잔액",
+      "splits": "분할 내역",
+      "yesterday": "어제"
+    },
+    "dayHeading": {
+      "closingBalance": "일말 잔액",
+      "continuedPrevious": "이전 페이지에 이어집니다",
+      "continuedNext": "다음 페이지에 이어집니다"
+    }
   },
   "row": {
     "copyOptions": {
@@ -213,6 +240,14 @@
     "duplicate": "복사본 만들기",
     "scheduleRecurring": "반복 거래로 예약",
     "delete": "삭제"
+  },
+  "provisional": {
+    "label": "추정 금액",
+    "tooltip": "Monize가 이 이체의 다른 계좌 쪽을 가져올 때 과거 환율로 이 금액을 추정했습니다. 이 계좌의 파일을 가져오거나 금액을 확정할 때까지 추정치로 유지됩니다.",
+    "confirmAction": "금액 확정",
+    "confirmActionTitle": "이 금액을 실제로 받거나 지급한 금액으로 유지합니다",
+    "confirmed": "금액이 확정되었습니다",
+    "confirmFailed": "금액을 확정하지 못했습니다"
   },
   "filter": {
     "favourites": "즐겨찾기:",
@@ -311,6 +346,13 @@
     }
   },
   "bulk": {
+    "review": {
+      "whole": "숨겨진 항목을 포함한 거래 전체에 적용됩니다: {fields}.",
+      "category": "분류는 조건에 맞는 항목에서만 변경됩니다.",
+      "match": "보고서에 표시",
+      "hidden": "보고서에서 숨김",
+      "exclude": "거래 제외"
+    },
     "banner": {
       "selected": "{count, plural, one {# 건의 거래 선택됨} other {# 건의 거래 선택됨}}",
       "selectAllMatching": "일치하는 {count}건의 거래 모두 선택",
@@ -422,7 +464,7 @@
       "optionLabel": "{name} ({currency}) — {owner}"
     },
     "crossOwnerLockedNote": "이 이체의 상대편이 더 이상 공유되지 않는 계좌에 있습니다. 금액, 날짜, 계좌는 잠겨 있지만 이 거래의 세부 정보는 계속 편집할 수 있습니다.",
-    "transferCategoryNote": "선택사항. 이체는 여전히 수입이나 지출로 집계되지 않지만, 이 카테고리를 지정하면 월별 카테고리 분석에 표시됩니다(예: 매월 투자 납입).",
+    "transferCategoryNote": "선택 사항. 이체는 여전히 수입이나 지출로 집계되지 않습니다. 이체 카테고리를 지정하면 월별 카테고리 내역에서 해당 카테고리 아래에 표시됩니다(예: 월별 투자 납입). 수입 또는 지출 카테고리는 이전과 같이 집계됩니다.",
     "amountReceivedNote": "환전 후 수령 금액",
     "splitTransaction": "분할 거래",
     "splitDisabledDuringTour": "가이드 투어 중에는 사용할 수 없습니다",
@@ -482,9 +524,32 @@
       "expires": "{date} 만료",
       "loading": "보증을 불러오는 중",
       "loadError": "이 거래의 보증을 불러올 수 없습니다.",
-      "empty": "아직 보증이 없습니다"
+      "empty": "아직 보증이 없습니다",
+      "linkExisting": "기존 항목 연결",
+      "link": {
+        "title": "보증 연결",
+        "help": "이미 있는 보증을 선택하여 이 거래에 연결하세요. 보증은 하나의 구매에만 연결되므로, 다른 곳에 연결된 보증은 여기로 옮겨집니다.",
+        "searchPlaceholder": "보증 검색",
+        "loadFailed": "보증을 불러올 수 없습니다.",
+        "retry": "다시 시도",
+        "empty": "연결할 다른 보증이 없습니다. 대신 새로 추가하세요.",
+        "emptySearch": "검색과 일치하는 보증이 없습니다.",
+        "bought": "{date} 구매",
+        "boughtFrom": "{date}에 {vendor}에서 구매",
+        "linkedElsewhere": "다른 구매에 연결되어 있습니다. 연결하면 여기로 옮겨집니다.",
+        "linkRow": "{name} 연결",
+        "linkButton": "연결",
+        "hasMore": "처음 {count}개를 표시합니다. 검색하여 원하는 보증을 찾으세요.",
+        "failed": "보증을 연결할 수 없습니다.",
+        "linked": "보증이 연결되었습니다",
+        "moveTitle": "보증 이동",
+        "moveMessage": "\"{name}\"은(는) 다른 구매에 연결되어 있습니다. 대신 이 거래에 연결할까요? 다른 구매에는 더 이상 표시되지 않습니다.",
+        "moveConfirm": "여기로 이동"
+      }
     },
-    "conversionLockedNote": "이 이체는 분할 거래 또는 다른 소유자의 계좌에 속하므로 여기서는 이체로만 유지할 수 있습니다. 분할에서 변경하거나 삭제한 뒤 원하는 항목을 새로 만드세요."
+    "conversionLockedNote": "이 이체는 분할 거래 또는 다른 소유자의 계좌에 속하므로 여기서는 이체로만 유지할 수 있습니다. 분할에서 변경하거나 삭제한 뒤 원하는 항목을 새로 만드세요.",
+    "modeGroupLabel": "거래 유형",
+    "entryHint": "Tab으로 필드 사이를 이동합니다. Esc로 닫습니다."
   },
   "splitEditor": {
     "header": "분할 세부 정보",
@@ -513,6 +578,9 @@
       "ariaAmountsIn": "{code}(으)로 분할 금액 표시 및 편집"
     },
     "splitLabel": "분할 {number}",
+    "accountForSplit": "분할 {number}의 계좌",
+    "transferCategoryForSplit": "분할 {number}의 카테고리",
+    "transferCategoryPlaceholder": "카테고리(선택 사항)",
     "columns": {
       "type": "유형",
       "categoryAccount": "카테고리 / 계정",
@@ -570,7 +638,9 @@
       "message": "선택한 모든 계좌의 잔액이 0이므로 표시할 잔액 차트가 없습니다."
     },
     "monthlyTotals": {
-      "title": "월별 합계",
+      "titleMonthly": "월별 합계",
+      "titleQuarterly": "분기별 합계",
+      "titleYearly": "연도별 합계",
       "noData": "거래 데이터가 없습니다",
       "monthlyAvg": "월 평균",
       "quarterlyAvg": "분기 평균",
@@ -686,7 +756,8 @@
       "is": {
         "transfer": "이체",
         "split": "분할 거래",
-        "uncategorized": "미분류"
+        "uncategorized": "미분류",
+        "provisional": "추정 금액"
       },
       "has": {
         "attachment": "첨부 파일 있음",
@@ -696,5 +767,145 @@
         "tag": "태그 있음"
       }
     }
+  },
+  "quickAdd": {
+    "button": "빠른 추가",
+    "title": "빠른 추가",
+    "description": "쓴 돈, 받은 돈, 옮긴 돈을 입력하세요. 예: 84.37 Loblaws 식료품. 해석 결과의 어느 부분이든 선택해서 바꿀 수 있습니다.",
+    "inputLabel": "항목",
+    "placeholder": "예: 84.37 Loblaws 식료품",
+    "readAs": "해석 결과",
+    "memoLabel": "설명:",
+    "reading": "항목을 읽는 중...",
+    "readFailed": "항목을 읽지 못했습니다",
+    "tooLong": "이 줄이 너무 길어 읽을 수 없습니다. 줄여서 계속하세요.",
+    "tryAgain": "다시 시도",
+    "pinRefused": {
+      "title": "선택한 항목을 더 이상 사용할 수 없습니다",
+      "description": "칩에서 선택한 계정, 수취인 또는 카테고리가 그 후에 닫히거나 삭제되었습니다. 변경 사항을 지우고 항목을 다시 읽으세요.",
+      "clearChanges": "변경 사항 지우기"
+    },
+    "fullForm": "전체 양식",
+    "save": "저장",
+    "saveAndNew": "저장 후 새로 입력",
+    "saveAndNewDescription": "저장하고 다음 항목을 위해 입력란을 비웁니다.",
+    "cannotSave": "이 항목은 현재 상태로는 저장할 수 없습니다. 전체 양식으로 마무리하세요.",
+    "kinds": {
+      "payment": "지출",
+      "deposit": "입금",
+      "transfer": "이체"
+    },
+    "fields": {
+      "kind": "유형"
+    },
+    "chipName": {
+      "typed": "{field}: {value}",
+      "guessed": "{field}: {value}, 추정",
+      "assumed": "{field}: {value}, 입력하지 않음",
+      "missing": "{field}: 없음",
+      "matches": "{field}: {value}, {count, plural, other {#개 일치}}",
+      "new": "{field}: {value}, 새 수취인"
+    },
+    "need": {
+      "missing": "없음",
+      "matches": "{count, plural, other {#개 일치}}",
+      "new": "신규"
+    },
+    "cleared": {
+      "payee": "수취인 없음",
+      "category": "카테고리 없음"
+    },
+    "editor": {
+      "alternatives": "다른 일치 항목",
+      "done": "완료",
+      "categoryPlaceholder": "카테고리 선택..."
+    },
+    "balance": {
+      "after": "{account}: 현재 {current}, 저장 후 {after}",
+      "movesOn": "{account}: 현재 {current}. 잔액은 {date}에 변경됩니다.",
+      "current": "{account}: 현재 {current}",
+      "nowLabel": "현재",
+      "afterLabel": "저장 후",
+      "movesOnNote": "{date}에 변동"
+    },
+    "blockers": {
+      "missingAmount": "금액을 입력하세요.",
+      "zeroAmount": "금액은 0일 수 없습니다.",
+      "amountPrecision": "금액의 소수 자릿수가 계정 통화에서 입력할 수 있는 자릿수보다 많습니다.",
+      "missingAccount": "계정을 선택하세요.",
+      "ambiguousAccount": "일치하는 계정이 둘 이상입니다. 하나를 선택하세요.",
+      "missingToAccount": "돈을 보낼 계정을 선택하세요.",
+      "sameAccount": "이체에는 서로 다른 두 계정이 필요합니다.",
+      "amountTooLarge": "금액이 한 거래에 담을 수 있는 한도보다 큽니다.",
+      "foreignCurrency": "금액이 계정과 다른 통화입니다. 입력하려면 전체 양식을 사용하세요.",
+      "crossCurrencyTransfer": "두 계정의 통화가 다릅니다. 이 이체에는 전체 양식을 사용하세요.",
+      "unknown": "이 항목은 여기서 저장할 수 없습니다. 전체 양식으로 마무리하세요."
+    },
+    "assumedNote": "점선 필드는 직접 입력하지 않았습니다. 자동으로 채워졌으니 확인해 주세요.",
+    "hints": {
+      "enter": "Enter로 저장",
+      "shiftEnter": "Shift Enter로 저장하고 새로 시작",
+      "tab": "Tab으로 필드 이동",
+      "esc": "Esc로 닫기"
+    }
+  },
+  "deleted": {
+    "title": "삭제된 거래",
+    "subtitle": "삭제한 거래의 기록입니다. 읽기 전용입니다.",
+    "columns": {
+      "date": "날짜",
+      "account": "계좌",
+      "payee": "수취인",
+      "category": "카테고리",
+      "amount": "금액",
+      "deletedAt": "삭제 시각",
+      "deletedBy": "삭제한 사람",
+      "via": "경로",
+      "status": "상태"
+    },
+    "filters": {
+      "searchPlaceholder": "수취인, 카테고리 또는 설명으로 검색...",
+      "account": "계좌",
+      "allAccounts": "모든 계좌",
+      "from": "삭제 시작일",
+      "to": "삭제 종료일",
+      "showReplaced": "수정으로 대체된 행 표시"
+    },
+    "by": {
+      "self": "나",
+      "delegate": "대리인",
+      "other": "다른 사용자"
+    },
+    "via": {
+      "app": "앱",
+      "api": "API",
+      "mcp": "MCP",
+      "assistant": "AI 어시스턴트",
+      "import": "가져오기",
+      "bank_sync": "은행 동기화",
+      "system": "시스템"
+    },
+    "unknown": "알 수 없음",
+    "accountDeleted": "삭제된 계좌",
+    "restoredAt": "{date}에 복원됨",
+    "replaced": "수정으로 대체됨",
+    "deletedCaption": "{date}에 {by}이(가) {via}을(를) 통해 삭제함",
+    "forbiddenTitle": "사용할 수 없음",
+    "forbiddenBody": "삭제된 거래는 계좌 소유자만 볼 수 있습니다. 보려면 내 데이터로 돌아가세요.",
+    "loadFailedTitle": "삭제된 거래를 불러오지 못했습니다",
+    "loadFailedBody": "연결을 확인한 후 다시 시도하세요.",
+    "tryAgain": "다시 시도",
+    "loading": "삭제된 거래를 불러오는 중...",
+    "emptyTitle": "삭제된 거래 없음",
+    "emptyBody": "삭제한 거래가 여기에 표시됩니다.",
+    "itemName": "삭제된 거래",
+    "count": "{count, plural, other {삭제된 거래 #건}}",
+    "filteredEmptyTitle": "이 필터와 일치하는 삭제된 거래가 없습니다",
+    "filteredEmptyBody": "더 보려면 필터를 변경하거나 지우세요.",
+    "dateRangeHint": "'삭제 시작일'은 '삭제 종료일'보다 늦을 수 없습니다.",
+    "accountsFailed": "계좌를 불러오지 못했습니다.",
+    "accountCategoryCaption": "{account} · {category}",
+    "amountWithCode": "{amount} {code}",
+    "viewLink": "삭제된 거래 보기"
   }
 }

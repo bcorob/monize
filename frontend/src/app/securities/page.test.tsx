@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { useState } from 'react';
 import { render, screen, waitFor, fireEvent, act, within } from '@/test/render';
 import SecuritiesPage from './page';
+import { notifyAutoPriceRefresh } from '@/lib/autoPriceRefreshSignal';
 import { SEGMENTED_TOOLBAR_GROUP_CLASS, toolbarSegmentClass } from '@/components/ui/segmented-control';
 import toast from 'react-hot-toast';
 
@@ -61,7 +62,8 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 // Mock errors
-vi.mock('@/lib/errors', () => ({
+vi.mock('@/lib/errors', async (importOriginal) => ({
+  getRecordInUseEntries: (await importOriginal<typeof import('@/lib/errors')>()).getRecordInUseEntries,
   getErrorMessage: vi.fn((_e: any, fallback: string) => fallback),
 }));
 
@@ -824,6 +826,32 @@ describe('SecuritiesPage', () => {
     });
   });
 
+  it('shows what still uses the security, linked, when the delete is refused with 409', async () => {
+    const { investmentsApi } = await import('@/lib/investments');
+    (investmentsApi.deleteSecurity as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error('Conflict'), {
+        isAxiosError: true,
+        response: {
+          status: 409,
+          data: {
+            errorCode: 'RECORD_IN_USE',
+            errors: [{ kind: 'holdings', count: 2 }, { kind: 'bankSyncLinks', count: 1 }],
+          },
+        },
+      }),
+    );
+    render(<SecuritiesPage />);
+    await waitFor(() => expect(screen.getByTestId('security-list')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId('delete-AAPL')); });
+    await waitFor(() => expect(screen.getByTestId('confirm-dialog')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId('confirm-btn')); });
+
+    expect(await screen.findByText('Cannot delete "AAPL"')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '2 holdings' })).toHaveAttribute('href', '/securities/s1');
+    expect(screen.getByText('1 bank sync link')).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   it('opens the detail page from the list', async () => {
     render(<SecuritiesPage />);
     await waitFor(() => expect(screen.getByTestId('security-list')).toBeInTheDocument());
@@ -984,12 +1012,73 @@ describe('SecuritiesPage', () => {
       expect(toast.success).toHaveBeenCalledWith('2 security prices updated');
     });
 
+    it('re-reads the list in the background after an automatic refresh', async () => {
+      render(<SecuritiesPage />);
+      await waitFor(() => expect(screen.getByTestId('security-list')).toBeInTheDocument());
+      mockGetHoldings.mockClear();
+      let answer: (rows: unknown) => void = () => {};
+      mockGetHoldings.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+
+      await act(async () => {
+        notifyAutoPriceRefresh('2026-08-31T15:00:00.000Z');
+      });
+
+      // The table keeps its rows while the new values load: the refresh is
+      // meant to be invisible, and a loading state every 15 minutes is not.
+      expect(mockGetHoldings).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('security-list')).toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+      await act(async () => { answer([]); });
+    });
+
+    it('keeps the list and says nothing when the background re-read fails', async () => {
+      render(<SecuritiesPage />);
+      await waitFor(() => expect(screen.getByTestId('security-list')).toBeInTheDocument());
+      mockGetHoldings.mockRejectedValueOnce(new Error('offline'));
+
+      await act(async () => {
+        notifyAutoPriceRefresh('2026-08-31T15:00:00.000Z');
+      });
+
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(screen.getByTestId('security-list')).toBeInTheDocument();
+    });
+
+    it('does not let a background re-read land over a newer load', async () => {
+      render(<SecuritiesPage />);
+      await waitFor(() => expect(screen.getByTestId('security-list')).toBeInTheDocument());
+      let answerBackground: (rows: unknown) => void = () => {};
+      mockGetSecurities.mockReturnValueOnce(
+        new Promise((resolve) => { answerBackground = resolve; }),
+      );
+      await act(async () => {
+        notifyAutoPriceRefresh('2026-08-31T15:00:00.000Z');
+      });
+      // A reload started after it, as a write's would be, answers first.
+      mockGetSecurities.mockResolvedValueOnce([]);
+      await act(async () => {
+        notifyAutoPriceRefresh('2026-08-31T15:15:00.000Z');
+      });
+      expect(screen.queryByText('Apple Inc.')).not.toBeInTheDocument();
+
+      await act(async () => {
+        answerBackground([
+          { id: 's1', symbol: 'AAPL', name: 'Apple Inc.', securityType: 'STOCK', exchange: 'NASDAQ', currencyCode: 'USD', isActive: true, skipPriceUpdates: false, createdAt: '2026-01-01', updatedAt: '2026-01-01' },
+        ]);
+      });
+
+      expect(screen.queryByText('Apple Inc.')).not.toBeInTheDocument();
+    });
+
     it('reads the last refresh time on load, for the button to report', async () => {
       render(<SecuritiesPage />);
       await waitFor(() => expect(mockGetPriceStatus).toHaveBeenCalled());
-      expect(
-        screen.getByRole('button', { name: 'Refresh' }).getAttribute('title'),
-      ).toMatch(/^Last updated:/);
+      // The title follows the status response, which lands after the call.
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Refresh' }).getAttribute('title'),
+        ).toMatch(/^Last updated:/),
+      );
     });
   });
 

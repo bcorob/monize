@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { ArrowsRightLeftIcon, ClipboardDocumentIcon, CheckIcon } from '@heroicons/react/24/outline';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
+import { toSafeExternalUrl, externalUrlLabel } from '@/lib/external-url';
 import { DateInput } from '@/components/ui/DateInput';
 import { CurrencyInput } from '@/components/ui/CurrencyInput';
 import { NumericInput } from '@/components/ui/NumericInput';
@@ -24,6 +25,7 @@ import {
 import { isLoanBillCandidate, loanOccurrenceLines } from '@/lib/loan-occurrence';
 import {
   estimatedOccurrenceAmount,
+  estimatedOccurrenceOriginalAmount,
   nextOccurrenceDueDate,
   occurrenceFollowsEstimate,
   occurrencePin,
@@ -35,7 +37,8 @@ import { scheduledTransactionsApi } from '@/lib/scheduled-transactions';
 import { investmentsApi } from '@/lib/investments';
 import { totalFromQuantity, quantityFromTotal, priceFromTotal, roundPrice, usableClose } from '@/lib/investmentFold';
 import { getLocalDateString } from '@/lib/utils';
-import { buildCategoryTree } from '@/lib/categoryUtils';
+import { buildCategoryPickerOptions } from '@/lib/categoryUtils';
+import type { CategoryHolder } from '@/lib/category-type';
 import {
   roundMoney,
   sumMoney,
@@ -61,6 +64,7 @@ import { getProjectedBalanceAtDate, FutureTransaction } from '@/lib/forecast';
 import { computeInvestmentCashImpact } from '@/lib/investmentCashImpact';
 import { InvestmentAction } from '@/types/investment';
 import { TRANSACTION_NOTE_MAX_LENGTH } from '@/lib/transaction-note';
+import { categoryPickerIcon } from '@/components/categories/CategoryPickerIcon';
 
 const logger = createLogger('PostTransactionDialog');
 
@@ -101,7 +105,11 @@ interface PostTransactionDialogProps {
    * created category. The page owns the category list, so it owns the creation.
    * When omitted the pickers only select from what already exists.
    */
-  onCreateCategory?: (name: string) => Promise<Category | null | undefined>;
+  /** `holder` "transfer" creates a Transfer category (INV-CATEGORY-001). */
+  onCreateCategory?: (
+    name: string,
+    holder?: CategoryHolder,
+  ) => Promise<Category | null | undefined>;
 }
 
 export function PostTransactionDialog({
@@ -131,6 +139,17 @@ export function PostTransactionDialog({
     scheduledTransaction.nextOverride,
   )
     ? estimatedOccurrenceAmount(scheduledTransaction, nextOccurrenceDueDate(scheduledTransaction))
+    : undefined;
+  // A foreign-currency bill's estimate is the biller's amount (issue #2458),
+  // which seeds the foreign field and is converted at the posting date's rate.
+  const postEstimateOriginal = occurrenceFollowsEstimate(
+    scheduledTransaction,
+    scheduledTransaction.nextOverride,
+  )
+    ? estimatedOccurrenceOriginalAmount(
+        scheduledTransaction,
+        nextOccurrenceDueDate(scheduledTransaction),
+      )
     : undefined;
   const [categoryId, setCategoryId] = useState<string>('');
   const [description, setDescription] = useState<string>('');
@@ -508,13 +527,17 @@ export function PostTransactionDialog({
       // Foreign-currency schedule: the field the user edits is the biller's
       // amount in its own currency. An occurrence override deliberately stays
       // an account-currency figure (see resolveFxForPosting on the backend), so
-      // it does not seed this.
+      // it does not seed this. An estimated occurrence opens at its month's
+      // biller-currency estimate, an unknown one at zero.
+      const foreignSeed =
+        postEstimateOriginal !== undefined
+          ? postEstimateOriginal
+          : scheduledTransaction.originalAmount != null
+            ? Number(scheduledTransaction.originalAmount)
+            : null;
       setForeignAmount(
-        scheduledTransaction.originalAmount != null
-          ? loadedEntryAmount(
-              Number(scheduledTransaction.originalAmount),
-              scheduledTransaction.originalCurrencyCode,
-            )
+        foreignSeed !== null
+          ? loadedEntryAmount(foreignSeed, scheduledTransaction.originalCurrencyCode)
           : 0,
       );
       setPostFxRate(null);
@@ -853,22 +876,30 @@ export function PostTransactionDialog({
     }
   };
 
-  const categoryOptions = useMemo(() => {
-    return buildCategoryTree(categories).map(({ category }) => {
-      const parentCategory = category.parentId
-        ? categories.find(c => c.id === category.parentId)
-        : null;
-      return {
-        value: category.id,
-        label: parentCategory ? `${parentCategory.name}: ${category.name}` : category.name,
-      };
-    });
-  }, [categories]);
+  // The occurrence's category fits its schedule's kind (INV-CATEGORY-001): a
+  // scheduled transfer every type, Transfer categories first; otherwise Income
+  // and Expense only. A split line's picker is the split editor's own.
+  const categoryOptions = useMemo(
+    () =>
+      buildCategoryPickerOptions(
+        categories,
+        scheduledTransaction.isTransfer ? 'transfer' : 'category',
+        (category, label) => ({
+          value: category.id,
+          label,
+          icon: categoryPickerIcon(category),
+        }),
+      ),
+    [categories, scheduledTransaction.isTransfer],
+  );
 
   const handlePost = async () => {
     // An unknown estimate opened the field at zero; posting that unchanged
     // would book a figure nobody stated.
-    if (!isInvestmentKind && postEstimate === null && amount === 0) {
+    // A foreign bill's figure is the biller's amount, which the server
+    // converts even when the rate preview has not answered (issue #2458).
+    const enteredZero = isForeignPosting ? foreignAmount === 0 : amount === 0;
+    if (!isInvestmentKind && postEstimate === null && enteredZero) {
       toast.error(t('postDialog.toasts.estimateUnknown'));
       return;
     }
@@ -1030,6 +1061,8 @@ export function PostTransactionDialog({
     </div>
   );
 
+  const paymentWebsiteUrl = toSafeExternalUrl(scheduledTransaction.paymentWebsite);
+
   return (
     // Titled through Modal, so the dialog is named by its heading. There is no
     // corner X: Cancel in the button row, Escape and the backdrop close it.
@@ -1056,6 +1089,27 @@ export function PostTransactionDialog({
           </>
         )}
       </div>
+
+      {/* Where the bill is paid (issue #2647), so it can be paid from here
+          before it is posted. Only an http(s) address becomes a link. */}
+      {paymentWebsiteUrl && (
+        <p className="text-sm text-gray-600 dark:text-gray-300 mb-4">
+          {t.rich('postDialog.paymentWebsite', {
+            site: externalUrlLabel(paymentWebsiteUrl),
+            link: (chunks) => (
+              <a
+                href={paymentWebsiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={paymentWebsiteUrl}
+                className="text-blue-600 hover:underline dark:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-sm"
+              >
+                {chunks}
+              </a>
+            ),
+          })}
+        </p>
+      )}
 
       {/* Account balance info */}
       {projectedBalances && sourceAccount && projectedBalances.sourceBefore != null && (
@@ -1424,7 +1478,9 @@ export function PostTransactionDialog({
                     onCreateNew={
                       onCreateCategory
                         ? async (name) => {
-                            const created = await onCreateCategory(name);
+                            // This picker is the ordinary transaction's: an
+                            // Income or Expense category (INV-CATEGORY-001).
+                            const created = await onCreateCategory(name, 'category');
                             if (created) setCategoryId(created.id);
                           }
                         : undefined

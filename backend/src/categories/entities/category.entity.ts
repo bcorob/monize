@@ -8,6 +8,7 @@ import {
   JoinColumn,
 } from "typeorm";
 import { User } from "../../users/entities/user.entity";
+import { CategoryType } from "../category-type.util";
 
 @Entity("categories")
 export class Category {
@@ -45,8 +46,18 @@ export class Category {
   @Column({ type: "varchar", length: 7, nullable: true })
   color: string | null;
 
-  @Column({ name: "is_income", default: false })
-  isIncome: boolean;
+  /**
+   * The category's type: Income, Expense or Transfer (INV-CATEGORY-003). A
+   * child has its parent's; the categories trigger gives it on insert and on a
+   * move. A value built in code may leave it to the column default.
+   */
+  @Column({
+    name: "category_type",
+    type: "varchar",
+    length: 10,
+    default: "expense",
+  })
+  categoryType: CategoryType;
 
   @Column({ name: "auto_sign", type: "boolean", nullable: true })
   autoSign: boolean | null;

@@ -1,6 +1,6 @@
 # Importing Transactions
 
-This guide covers importing transactions from bank-exported CSV files, OFX/QFX files, and Quicken QIF files. For complete migration guides, see [Importing from Quicken](importing-from-quicken.md) and [Importing from Microsoft Money](importing-from-microsoft-money.md).
+This guide covers importing transactions from bank-exported CSV files, OFX/QFX files, and Quicken QIF files. For complete migration guides, see [Importing from Quicken](importing-from-quicken.md) [Importing from Microsoft Money](importing-from-microsoft-money.md) and [Importing from KMyMoney](importing-from-kmymoney.md).
 
 ---
 
@@ -25,19 +25,20 @@ The import process uses a step-by-step wizard that guides you through file uploa
 | Format | Extension | Description |
 |--------|-----------|-------------|
 | **CSV** | `.csv` | Comma-separated values. Flexible format -- requires column mapping. Banking or investment (brokerage) transactions. |
-| **OFX** | `.ofx` | Open Financial Exchange. Standardized format used by most banks. |
+| **OFX** | `.ofx`, `.xml` | Open Financial Exchange. Standardized format used by most banks. Some banks save the newer XML form of OFX with an `.xml` extension; Monize reads the start of an `.xml` file and imports it as OFX when it is one. |
 | **QFX** | `.qfx` | Quicken Financial Exchange. Identical to OFX with a Quicken-specific wrapper. |
 | **QIF** | `.qif` | Quicken Interchange Format. Supports both Microsoft Money and Quicken exports. See [Importing Quicken QIF Files](#importing-quicken-qif-files) and [Importing from Microsoft Money](importing-from-microsoft-money.md). |
 | **QMTF** | `.qmtf` | Quicken for Mac's transfer file. It is QIF under another extension and imports the same way. |
 | **Microsoft Money** | `.mny` | A whole Microsoft Money file, imported directly. It has its own wizard -- see [Importing from Microsoft Money](importing-from-microsoft-money.md). |
+| **KMyMoney** | `.kmy`, `.xml` | A whole KMyMoney file, imported directly. It has its own wizard -- see [Importing from KMyMoney](importing-from-kmymoney.md). |
 
-You can select several files of the same type at once for a bulk import. Files of different types cannot be mixed in one import, and a `.mny` file is always imported on its own.
+You can select several files of the same type at once for a bulk import. Files of different types cannot be mixed in one import, and a `.mny`, `.kmy` or KMyMoney `.xml` file is always imported on its own. An `.xml` file is told apart by its contents, not its name: a KMyMoney file goes to the KMyMoney import, an OFX statement is imported like an `.ofx` file (several can be selected together), and any other XML file is refused with a message saying so.
 
 ---
 
 ## Getting Started
 
-Navigate to **Tools > Import Transactions** to open the import wizard. A **Before you import** notice at the top links to the Quicken and Microsoft Money guides.
+Navigate to **Tools > Import Transactions** to open the import wizard. A **Before you import** notice at the top links to the Quicken, Microsoft Money and KMyMoney guides.
 
 ![Import wizard: upload your files](images/import-upload-step.png)
 
@@ -228,7 +229,7 @@ When there are possible duplicates, a **Possible duplicates** step lists them im
 
 A **Reconciled** transaction can only be kept or imported beside, and a transfer or a split cannot be deleted from here. Click **Import** to import the file with your choices, or **Back** to return to the review. If the account changed in the meantime (someone entered a closer match, say), nothing is imported and you are asked to check again.
 
-When no row looks like an existing transaction, the import runs straight away. Investment files and the multi-account QIF and Microsoft Money imports are not compared.
+When no row looks like an existing transaction, the import runs straight away. Investment files and the multi-account QIF, Microsoft Money and KMyMoney imports are not compared.
 
 ### Step 7: Import Complete
 
@@ -237,7 +238,7 @@ After a successful import, you see:
 | Metric | Description |
 |--------|-------------|
 | **Imported** | Transactions successfully imported |
-| **Skipped** | Rows not imported: an OFX row imported before ("already imported"), the other side of a transfer that is already recorded ("transfer already recorded"), a possible duplicate you kept your transaction for ("kept your existing transaction instead", see [Possible Duplicates](#possible-duplicates)), a CSV row whose date could not be read ("date could not be read", or "no date"), or an investment CSV row missing what its action needs ("missing security", "missing quantity", "missing amount", "sell without price or proceeds", "split without ratio"). The skipped rows are listed with their date (for a CSV row, its row number too; for an unreadable date, the date text instead), amount and payee |
+| **Skipped** | Rows not imported: an OFX row imported before ("already imported"), the other side of a transfer that is already recorded ("transfer already recorded"), a possible duplicate you kept your transaction for ("kept your existing transaction instead", see [Possible Duplicates](#possible-duplicates)), a CSV row, QIF record or OFX transaction whose date could not be read ("date could not be read", or "no date"; Monize never makes up a date), or an investment CSV row missing what its action needs ("missing security", "missing quantity", "missing amount", "sell without price or proceeds", "split without ratio"). The skipped rows are listed with their date (for a CSV row, its row number too; for an unreadable date, the date text instead), amount and payee |
 | **Errors** | Transactions that failed (with error details) |
 | **Categories created** | New categories added |
 | **Accounts created** | New accounts added |
@@ -362,6 +363,14 @@ Key Quicken QIF features supported:
 - **Date padding** -- Quicken's space-padded dates (e.g., `2/ 4/19`) handled automatically
 - **Tags** -- extracted from the `/` separator in category fields
 - **Cleared status** -- Quicken's `*`/`c` (cleared) and `X`/`R` (reconciled) flags
+
+#### Amounts Monize Cannot Read
+
+Monize never imports an amount it cannot read as 0.00, and it never guesses. This applies to the `T` and `U` amount of a QIF record, to its split amounts, price, commission and quantity, and to the `TRNAMT` of an OFX transaction. In a CSV file the same holds for the amount column and, in an investment import, for the quantity, price and commission an action needs: text such as "N/A", "1,2.3" or "1.2.3" is reported, and a blank commission still means 0. An unreadable price is not reported when the row amount gives the price. The review step names the column of each such cell (amount, quantity, price or commission). A blank cell is read as unknown, never as an unreadable one, and an unreadable quantity or price on a dividend, interest or capital gain row is also read as unknown, so that row still imports. A record with such an amount is not imported. The review step lists it, and the import result counts it among the skipped rows. A QIF record is named by the line where it starts. An OFX transaction is named by its place in the file.
+
+A QIF or OFX amount has fewer allowed forms than a CSV amount. It may have a sign before the number, a currency symbol (`$`, `₹`, `₽`) or a short currency word of up to four letters (`zł`, `kr`, `Kč`, `CAD`) before or after the number, and thousands or decimal separators (`1,234.56`, `1.234,56`, `-1 000,00 zł`). It may not have a minus sign after the number, parentheses, or a DR/CR marker (`12.34-`, `(12.34)`, `12.34 DR`). Monize reports such an amount, as it does `abc`, `12abc34` or `1,2,3.4.5`.
+
+A blank `T` on an investment record, such as a stock split, is read as 0.00. On a bank, cash or credit card record, a blank `T` is reported. If a record has both `T` and `U`, Monize reports it only when neither one can be read.
 
 For the complete step-by-step guide including exporting from Quicken, import order, and troubleshooting, see **[Importing from Quicken](importing-from-quicken.md)**.
 
@@ -503,7 +512,7 @@ After a transaction is imported, your rules set to run on import (**Tools > Rule
 
 **Cause:** The date format was auto-detected incorrectly.
 
-**Solution:** For CSV, change the **Date Format** in the options bar, or enter a custom pattern. Monize defaults to MM/DD/YYYY when every date in the file is ambiguous (both parts are 12 or less). When the file mixes orders, the format that reads the most rows is chosen and the review step lists the others as unreadable, a sign that some rows would import on swapped dates. OFX dates are unambiguous. For a QIF full-file export, change the **Date Format** on the review step; a single-account QIF file's date format is detected from the file itself.
+**Solution:** For CSV, change the **Date Format** in the options bar, or enter a custom pattern. Monize defaults to MM/DD/YYYY when every date in the file is ambiguous (both parts are 12 or less). When the file mixes orders, the format that reads the most rows is chosen and the review step lists the others as unreadable, a sign that some rows would import on swapped dates. OFX dates are unambiguous. A QIF record or OFX transaction whose date is not a real day (such as 02/30/2026) or is empty is not imported; the review step and the skipped rows list it by line (QIF) or position (OFX), so correct the date in the file and import it again. For a QIF full-file export, change the **Date Format** on the review step; a single-account QIF file's date format is detected from the file itself.
 
 ### Amounts Have Wrong Sign
 

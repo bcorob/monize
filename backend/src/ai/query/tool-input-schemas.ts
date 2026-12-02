@@ -3,6 +3,7 @@ import { decimalPlacesOf } from "../../common/amount-precision.util";
 import { MONEY_SCALE } from "../../common/round.util";
 import {
   directionSchema,
+  listDirectionSchema,
   isoDateSchema,
   positiveIntSchema,
   numberArg,
@@ -17,6 +18,7 @@ import {
   SECURITY_TYPES,
 } from "../../securities/security-enums";
 import { TRANSACTION_NOTE_MAX_LENGTH } from "../../common/transaction-note";
+import { TRANSACTION_PAYEE_NAME_MAX_LENGTH } from "../../transactions/dto/create-transaction.dto";
 import {
   AI_REVIEW_OPERATIONS,
   MAX_AI_REVIEW_TOOL_LIST_LIMIT,
@@ -73,7 +75,7 @@ export const listTransactionsSchema = z.object({
   maxAmount: numberArg(
     z.number().min(-999999999999).max(999999999999),
   ).optional(),
-  direction: directionSchema.optional(),
+  direction: listDirectionSchema.optional(),
   groupBy: z
     .enum(["category", "payee", "year", "month", "week", "none"])
     .optional(),
@@ -110,7 +112,7 @@ export const listAccountsSchema = z.object({
 });
 
 export const getCategoriesSchema = z.object({
-  type: z.enum(["expense", "income", "all"]).optional(),
+  type: z.enum(["expense", "income", "transfer", "all"]).optional(),
   search: z.string().max(100).optional(),
 });
 
@@ -396,19 +398,34 @@ export const calculateSchema = z.object({
  * enough that recharts renders cleanly and that a misbehaving model can't
  * flood the client with thousands of points.
  */
-export const renderChartSchema = z.object({
-  type: z.enum(["bar", "pie", "line", "area"]),
-  title: z.string().min(1).max(120),
-  data: z
-    .array(
-      z.object({
-        label: z.string().min(1).max(80),
-        value: numberArg(z.number().finite().nonnegative()),
-      }),
-    )
-    .min(1)
-    .max(20),
-});
+export const renderChartSchema = z
+  .object({
+    type: z.enum(["bar", "pie", "line", "area"]),
+    title: z.string().min(1).max(120),
+    data: z
+      .array(
+        z.object({
+          label: z.string().min(1).max(80),
+          value: numberArg(z.number().finite()),
+        }),
+      )
+      .min(1)
+      .max(20),
+  })
+  .superRefine((chart, ctx) => {
+    if (chart.type !== "pie") return;
+    chart.data.forEach(({ value }, index) => {
+      if (value < 0) {
+        ctx.addIssue({
+          code: "too_small",
+          origin: "number",
+          minimum: 0,
+          inclusive: true,
+          path: ["data", index, "value"],
+        });
+      }
+    });
+  });
 
 /**
  * Money amount matching CreateTransactionDto: bounded and at most `MONEY_SCALE`
@@ -433,9 +450,9 @@ export const managePayeesSchema = z.object({
   items: z
     .array(
       z.object({
-        name: z.string().min(1).max(100),
-        newName: z.string().min(1).max(100).optional(),
-        categoryName: z.string().max(100).optional(),
+        name: z.string().min(1).max(255),
+        newName: z.string().min(1).max(255).optional(),
+        categoryName: z.string().max(255).optional(),
         // No .min(1): an empty string is how an update clears the address,
         // mirroring categoryName. Zod strips unknown keys, so a field absent
         // here is silently dropped rather than rejected.
@@ -668,7 +685,7 @@ const manageTransactionItemSchema = z
     // shared
     amount: amountSchema.optional(),
     date: isoDateSchema.optional(),
-    payeeName: z.string().max(100).optional(),
+    payeeName: z.string().max(TRANSACTION_PAYEE_NAME_MAX_LENGTH).optional(),
     categoryName: z.string().max(100).optional(),
     description: z.string().max(TRANSACTION_NOTE_MAX_LENGTH).optional(),
     createPayeeIfMissing: booleanArg().optional(),
@@ -951,7 +968,11 @@ export const aiReviewRequestsFields = z.object({
     .max(100)
     .optional()
     .describe("submit: one category instead of splits."),
-  payeeName: z.string().max(100).optional().describe("submit: the payee."),
+  payeeName: z
+    .string()
+    .max(TRANSACTION_PAYEE_NAME_MAX_LENGTH)
+    .optional()
+    .describe("submit: the payee."),
   description: z
     .string()
     .max(TRANSACTION_NOTE_MAX_LENGTH)

@@ -20,6 +20,7 @@
     "englishOnly": "Aşağıdaki sürüm notları yalnızca İngilizcedir. Rehberli turlar dahil Monize'nin kendisi dil ayarınızı kullanır."
   },
   "transferPayee": "{direction, select, to {{name} hesabına transfer} other {{name} hesabından transfer}}",
+  "transferBadge": "Transfer",
   "save": "Kaydet",
   "cancel": "İptal",
   "delete": "Sil",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Özel",
     "startDate": "Başlangıç Tarihi",
-    "endDate": "Bitiş Tarihi"
+    "endDate": "Bitiş Tarihi",
+    "previousPeriod": "Önceki dönem",
+    "nextPeriod": "Sonraki dönem",
+    "choosePeriod": "Dönem: {period}. Başka birini seçin",
+    "periods": "Dönemler",
+    "startYear": "Başlangıç Yılı",
+    "endYear": "Bitiş Yılı"
   },
   "colorPicker": {
     "custom": "Özel:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "\"{value}\" oluştur",
     "deleteOption": "\"{value}\" sil"
+  },
+  "iconSelect": {
+    "filter": "Ara...",
+    "noMatches": "Eşleşme yok"
   },
   "passwordInput": {
     "show": "Girdiyi göster",
@@ -258,6 +269,10 @@
     "explanation": "Kısmi toplam: {count, plural, other {# tutar}} dahil edilemedi, bu nedenle gösterilen rakam bunları hariç tutuyor. {currencies} için {displayCurrency} kuru mevcut değil.",
     "explanationExcluded": "Kısmi toplam: {count, plural, other {# tutar}} hesaplanamadı, bu nedenle gösterilen rakam bunları hariç tutuyor."
   },
+  "provisionalTotal": {
+    "srSuffix": "(tahmini tutarlar içerir)",
+    "explanation": "Tahmini tutarlar içerir: bu rakamdaki {count, plural, other {# tutar}}, Monize'ın dövizler arası bir transferin diğer tarafı için geçmiş döviz kuruyla yaptığı tahminlerdir. Her biri, o hesabın kendi dosyası içe aktarılana veya tutar onaylanana kadar tahmin olarak kalır. Listelemek için işlemlerde is:provisional araması yapın."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Tutar kullanılamıyor",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "{count, plural, one {# vadesi geçmiş zamanlanmış işlem} other {# vadesi geçmiş zamanlanmış işlem}} dahil"
+  },
+  "recordInUse": {
+    "intro": "Bu öğeler kullandığı sürece silinemez. Görmek için birini açın:",
+    "kinds": {
+      "transactions": "{count, plural, other {# işlem}}",
+      "scheduledTransactions": "{count, plural, other {# planlı işlem}}",
+      "warranties": "{count, plural, other {# garanti}}",
+      "emailReceiptParsers": "{count, plural, other {# e-posta makbuz profili}}",
+      "loanOverpaymentPayee": "{count, plural, other {# kredi hesabı (ek ödeme alıcısı)}}",
+      "sharedPeople": "{count, plural, other {# paylaşılan gider kişisi}}",
+      "sharedPostings": "{count, plural, other {# paylaşılan gider kaydı}}",
+      "rules": "{count, plural, other {# kural}}",
+      "subcategories": "{count, plural, other {# alt kategori}}",
+      "budgetLines": "{count, plural, other {# bütçe satırı}}",
+      "budgetPeriods": "{count, plural, other {# bütçe dönemi}}",
+      "payrollDeductionRules": "{count, plural, other {# maaş kesintisi kuralı}}",
+      "loanFees": "{count, plural, other {# kredi ücreti}}",
+      "loanAccounts": "{count, plural, other {# kredi hesabı}}",
+      "customReports": "{count, plural, other {# özel rapor}}",
+      "monteCarloScenarios": "{count, plural, other {# Monte Carlo senaryosu}}",
+      "investmentReports": "{count, plural, other {# yatırım raporu}}",
+      "holdings": "{count, plural, other {# pozisyon}}",
+      "investmentTransactions": "{count, plural, other {# yatırım işlemi}}",
+      "gemStrategies": "{count, plural, other {# GEM stratejisi}}",
+      "securityDocuments": "{count, plural, other {# menkul kıymet belgesi}}",
+      "bankSyncLinks": "{count, plural, other {# banka eşitleme bağlantısı}}",
+      "sharedIntegrations": "{count, plural, other {# ortak gider entegrasyonu}}",
+      "linkedAccounts": "{count, plural, other {# bağlı hesap}}",
+      "securities": "{count, plural, other {# menkul kıymet}}"
+    },
+    "title": "\"{name}\" silinemez",
+    "close": "Kapat"
   }
 }

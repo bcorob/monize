@@ -1,4 +1,5 @@
 import { EntityManager } from "typeorm";
+import { skipDeleteAudit } from "../common/db/delete-audit";
 
 /**
  * The FK-safe teardown of everything a user owns, before a restore inserts
@@ -11,6 +12,8 @@ export async function deleteAllUserData(
   userId: string,
   manager: EntityManager,
 ): Promise<void> {
+  // The rows come back from the backup, so the wipe is not a deletion to audit.
+  await skipDeleteAudit(manager);
   // Live groups, grants and shared documents belong to their collaborators too.
   // Clear only this user's private projections, with the authenticated restore
   // timestamp scope permitting removal of their bridge-managed ledger below.
@@ -96,7 +99,12 @@ export async function deleteAllUserData(
   // `google_places_instance_usage` is not exported at all: it has no owner,
   // and every user on the deployment spends it.
 
-  // Investment data
+  // Investment data. The charge lines cascade from their rows; deleted here
+  // first so the order is self-documenting and nothing depends on the cascade.
+  await manager.query(
+    "DELETE FROM investment_transaction_charges WHERE user_id = $1",
+    [userId],
+  );
   await manager.query(
     "DELETE FROM investment_transactions WHERE user_id = $1",
     [userId],
@@ -236,6 +244,12 @@ export async function deleteAllUserData(
     userId,
   ]);
   await manager.query("DELETE FROM warranties WHERE user_id = $1", [userId]);
+
+  // The deleted-transactions audit comes back from the archive. Cleared before
+  // the transactions delete, so a record that delete wrote would survive.
+  await manager.query("DELETE FROM deleted_transactions WHERE user_id = $1", [
+    userId,
+  ]);
 
   // Transactions
   await manager.query("DELETE FROM transactions WHERE user_id = $1", [userId]);

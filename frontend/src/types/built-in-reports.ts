@@ -8,10 +8,14 @@ export interface CategorySpendingItem {
    * non-empty this is the part that converted.
    */
   total: number;
+  /** Share of the whole, calculated before monetary rounding when the categories form a composition. */
+  percentage?: number;
 }
 
 export interface SpendingByCategoryResponse {
-  /** Every net-spent category, largest first. The caller decides how many to draw. */
+  /** Signed category totals and server-calculated shares. Older responses omit this flag. */
+  netSpending?: true;
+  /** Every reported category, largest first. The caller decides how many to draw. */
   data: CategorySpendingItem[];
   /**
    * Total spent, or `null` when a row could not be converted -- a missing rate
@@ -19,7 +23,7 @@ export interface SpendingByCategoryResponse {
    * `PartialTotal` in that case, never this under a caption saying "Total".
    */
   totalSpending: number | null;
-  /** Sum of `data`; equals `totalSpending` when nothing was excluded. */
+  /** What `data` adds up to, rounded once (not the sum of its rounded rows); equals `totalSpending` when nothing was excluded. */
   knownSpending: number;
   /** Reporting currency every figure is expressed in. */
   currency: string;
@@ -48,6 +52,7 @@ export interface PayeeSpendingItem {
   payeeId: string | null;
   payeeName: string;
   total: number;
+  percentage?: number | null;
 }
 
 export interface SpendingByPayeeResponse {
@@ -59,7 +64,7 @@ export interface SpendingByPayeeResponse {
    * `PartialTotal` in that case, never this under a caption saying "Total".
    */
   totalSpending: number | null;
-  /** Sum of `data`; equals `totalSpending` when nothing was excluded. */
+  /** What `data` adds up to, rounded once (not the sum of its rounded rows); equals `totalSpending` when nothing was excluded. */
   knownSpending: number;
   /** Reporting currency every figure is expressed in. */
   currency: string;
@@ -74,6 +79,12 @@ export interface IncomeSourceItem {
   categoryName: string;
   color: string | null;
   total: number;
+  /**
+   * The source's share of the income that converted, in percent, divided on
+   * the server from the unrounded figures (rule 8). Optional: an older backend
+   * mid-deploy sends none.
+   */
+  percentage?: number | null;
 }
 
 export interface IncomeBySourceResponse {
@@ -85,7 +96,7 @@ export interface IncomeBySourceResponse {
    * `PartialTotal` in that case, never this under a caption saying "Total".
    */
   totalIncome: number | null;
-  /** Sum of `data`; equals `totalIncome` when nothing was excluded. */
+  /** What `data` adds up to, rounded once (not the sum of its rounded rows); equals `totalIncome` when nothing was excluded. */
   knownIncome: number;
   /** Reporting currency every figure is expressed in. */
   currency: string;
@@ -157,6 +168,14 @@ export interface IncomeExpenseTagPeriodItem extends IncomeExpensePeriodItem {
   taggedInflows: number;
   /** Tagged transfer legs in this period, negative side, as a positive magnitude. */
   taggedOutflows: number;
+  /**
+   * The period's Balance with this bucket's flows (the All income and
+   * expenses), the four aggregates folded and read once by the server; absent
+   * from an older backend.
+   */
+  balance?: number;
+  /** `balance` over what came in, two places; `null` when nothing came in. */
+  balancePercent?: number | null;
 }
 
 export interface IncomeExpenseTotals {
@@ -212,6 +231,11 @@ export interface IncomeExpenseTagBucket {
   missingCurrencies: string[];
   /** How many aggregate rows this bucket left out, by any cause. */
   excludedCount: number;
+  /**
+   * Provisional transfer legs (an imported estimate) inside `taggedInflows`
+   * and `taggedOutflows`. Absent is no information and draws nothing.
+   */
+  provisionalCount?: number;
 }
 
 export interface IncomeVsExpensesResponse {
@@ -243,7 +267,7 @@ export interface IncomeVsExpensesParams extends ReportQueryParams {
   /** Restrict to these accounts; omit or leave empty for every account. */
   accountIds?: string[];
   /** Width of one bar. Defaults to month. */
-  bucket?: 'month' | 'week';
+  bucket?: 'month' | 'week' | 'year';
   /** Day a week bucket starts on, 0 = Sunday through 6 = Saturday. */
   weekStartsOn?: number;
   /**
@@ -293,6 +317,26 @@ export interface CashFlowParams extends ReportQueryParams {
 export interface MonthlyCategoryBreakdownParams extends ReportQueryParams {
   /** Restrict to these accounts; omit or leave empty for every account. */
   accountIds?: string[];
+  /** Column width; the server folds a year's months before it reads them. Defaults to month. */
+  period?: 'month' | 'year';
+}
+
+/**
+ * A line of the breakdown's figures: one per column, the window's total and
+ * its average, each read once by the server from the cells' aggregates (issue
+ * #2413). Never rebuilt from the cells: a sum of rounded cells sits a unit off.
+ */
+export interface MonthlyBreakdownFigures {
+  valuesByMonth: Record<string, number>;
+  total: number;
+  /** The total over the columns listed, divided before it is read. */
+  average: number;
+}
+
+/** A section: the rows sharing a `sectionKey`, in the section's own sign convention. */
+export interface MonthlyBreakdownSection extends MonthlyBreakdownFigures {
+  key: string;
+  isIncome: boolean;
 }
 
 // Monthly category breakdown types
@@ -306,25 +350,64 @@ export interface MonthlyBreakdownCategoryRow {
   valuesByMonth: Record<string, number>;
   depositTotal: number;
   withdrawalTotal: number;
+  /** The section the row draws under (`MonthlyBreakdownSection.key`). */
+  sectionKey: string;
+  /** The row's columns summed once by the server, in the row's own convention. */
+  total: number;
+  /** `total` over the columns listed, divided before it is read. */
+  average: number;
 }
 
+/**
+ * A row of the breakdown's Transfers group: the legs holding one Transfer
+ * category (`kind: 'category'`, a parent's roll-up when `isSubtotal`), or every
+ * other leg on one account (`kind: 'account'`, the default when absent).
+ */
 export interface MonthlyBreakdownTransferRow {
-  accountId: string;
-  accountName: string;
+  kind?: 'category' | 'account';
+  accountId: string | null;
+  accountName: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
+  parentId?: string | null;
+  parentName?: string | null;
+  /** A parent's roll-up: its legs are on the other rows, and outside the group total. */
+  isSubtotal?: boolean;
   direction: 'from' | 'to';
   valuesByMonth: Record<string, number>;
+  /** The row's columns summed once by the server, signed as its cells are. */
+  total: number;
+  average: number;
 }
 
 export interface MonthlyCategoryBreakdownResponse {
+  /** The column width; `months` holds `YYYY-MM` or `YYYY` keys. */
+  period: 'month' | 'year';
   months: string[];
   data: MonthlyBreakdownCategoryRow[];
   transfers: MonthlyBreakdownTransferRow[];
+  sections: MonthlyBreakdownSection[];
+  /** The bottom lines, each folded from the sections' aggregates. */
+  summary: {
+    /** Money in positive. */
+    income: MonthlyBreakdownFigures;
+    /** Money out positive. */
+    expenses: MonthlyBreakdownFigures;
+    balance: MonthlyBreakdownFigures;
+    transfers: MonthlyBreakdownFigures;
+    overall: MonthlyBreakdownFigures;
+  };
   /** Reporting currency every figure is expressed in. */
   currency: string;
   /** Source currencies with no rate into `currency`. Empty when complete. */
   missingCurrencies: string[];
   /** How many aggregate rows were left out, by any cause. */
   excludedCount: number;
+  /**
+   * Provisional transfer legs (an imported estimate) inside the transfer rows.
+   * Absent is no information and draws nothing.
+   */
+  provisionalCount?: number;
 }
 
 // Year-over-year types
@@ -375,6 +458,8 @@ export interface CategoryWeekendWeekday {
   categoryName: string;
   weekendTotal: number;
   weekdayTotal: number;
+  /** Posting categories within this parent, including postings directly to it. */
+  breakdown?: CategoryWeekendWeekday[];
 }
 
 export interface WeekendVsWeekdayResponse {
@@ -385,6 +470,17 @@ export interface WeekendVsWeekdayResponse {
     /** The part that did convert; render through `PartialTotal` when the field above is `null`. */
     knownWeekendTotal: number;
     knownWeekdayTotal: number;
+    /**
+     * Each side's share of the week's spending in percent, divided from the
+     * unrounded sums; `null` with the totals, absent from an older backend.
+     */
+    weekendShare?: number | null;
+    weekdayShare?: number | null;
+    /** Each side's mean per transaction from the unrounded sum; `null` with the totals. */
+    weekendAverage?: number | null;
+    weekdayAverage?: number | null;
+    /** The weekend's mean less the weekday's, subtracted before it is read. */
+    averageDifference?: number | null;
     weekendCount: number;
     weekdayCount: number;
   };
@@ -644,8 +740,19 @@ export interface DuplicateTransactionsResponse {
     highCount: number;
     mediumCount: number;
     lowCount: number;
-    potentialSavings: number;
+    /**
+     * What the extra copies come to in `currency`, each copy converted at the
+     * rate its own row recorded, else its date's market rate; `null` while a
+     * copy's currency has no rate, `knownPotentialSavings` carrying what
+     * converted.
+     */
+    potentialSavings: number | null;
+    knownPotentialSavings: number;
   };
+  /** The reporting currency of the summary's figures. */
+  currency: string;
+  missingCurrencies: string[];
+  excludedCount: number;
 }
 
 // Cash Flow Sankey types (docs/specs/sankey-cash-flow.md section 6)
@@ -678,6 +785,7 @@ export interface CashFlowSankeyNode {
    */
   id: string;
   kind: CashFlowSankeyNodeKind;
+  expenseRefund?: boolean;
   label: string;
   categoryId: string | null;
   parentCategoryId: string | null;
@@ -718,4 +826,9 @@ export interface CashFlowSankeyResponse {
   };
   missingCurrencies: string[];
   excludedCount: number;
+  /**
+   * Provisional transfer legs (an imported estimate) inside the transfer flows
+   * that converted. Absent is no information and draws nothing.
+   */
+  provisionalCount?: number;
 }

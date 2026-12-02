@@ -1,5 +1,6 @@
 import { GroupedTotal, TransactionSummary } from '@/types/transaction';
 import { roundMoney } from '@/lib/format';
+import { provisionalCountOf } from '@/lib/provisional-amount';
 
 /**
  * The active Transactions-page filters a payee/category info widget must
@@ -83,23 +84,38 @@ export function summarizeInDisplayCurrency(
    * number of distinct currencies.
    */
   excludedTransactionCount: number;
+  /**
+   * Provisional transfer amounts (an imported estimate) inside the figures:
+   * the native count, or the converted one over the currencies that converted.
+   * Absent on the server's side reads as 0 (`provisionalCountOf`).
+   */
+  provisionalCount: number;
 } {
   const buckets = Object.entries(summary.byCurrency ?? {});
   // Native only when the figures are already in the display currency: a period
   // whose one bucket is a foreign currency (a year spent only in EUR on a page
   // displayed in USD) still reads the server's conversion.
-  const nativeFits =
-    !strategy.converted ||
-    buckets.length === 0 ||
-    (buckets.length === 1 && buckets[0][0] === strategy.displayCurrency);
-  if (nativeFits) {
+  // Never with more than one bucket, nor when the server withheld a top-level
+  // total (null): a sum of unlike currencies is not a figure, and a withheld
+  // one is unknown, not zero.
+  const { totalIncome, totalExpenses, netCashFlow } = summary;
+  if (
+    totalIncome !== null &&
+    totalExpenses !== null &&
+    netCashFlow !== null &&
+    buckets.length <= 1 &&
+    (!strategy.converted ||
+      buckets.length === 0 ||
+      buckets[0][0] === strategy.displayCurrency)
+  ) {
     return {
-      income: summary.totalIncome,
-      expenses: summary.totalExpenses,
-      net: summary.netCashFlow,
+      income: totalIncome,
+      expenses: totalExpenses,
+      net: netCashFlow,
       missingCurrencies: [],
       includedTransactionCount: summary.transactionCount,
       excludedTransactionCount: 0,
+      provisionalCount: provisionalCountOf(summary.provisionalCount),
     };
   }
   // The server's conversion. A bucket with no rate is excluded and named, so
@@ -114,15 +130,20 @@ export function summarizeInDisplayCurrency(
       missingCurrencies: buckets.map(([currency]) => currency).sort(),
       includedTransactionCount: 0,
       excludedTransactionCount: summary.transactionCount,
+      provisionalCount: 0,
     };
   }
   return {
     income: converted.knownIncome,
     expenses: converted.knownExpenses,
-    net: roundMoney(converted.knownIncome - converted.knownExpenses),
+    // The server's known net is income less expenses before either is rounded
+    // (docs/specs/report-rounding-and-aggregation.md rule 2), on a partial
+    // summary as on a complete one, where it equals `netCashFlow`.
+    net: converted.knownNet,
     missingCurrencies: converted.missingCurrencies,
     includedTransactionCount: converted.includedTransactionCount,
     excludedTransactionCount: converted.excludedTransactionCount,
+    provisionalCount: provisionalCountOf(converted.provisionalCount),
   };
 }
 
@@ -159,6 +180,8 @@ export interface AggregatedGroupRow {
    */
   total: number | null;
   count: number;
+  /** The group's category type, carried from its rows (`GroupedTotal.categoryType`). */
+  categoryType?: GroupedTotal['categoryType'];
 }
 
 /**
@@ -185,6 +208,7 @@ export function aggregateGroupedTotals(
             ? null
             : roundMoney(existing.total + converted),
         count: existing.count + row.count,
+        categoryType: existing.categoryType ?? row.categoryType,
       });
     } else {
       byId.set(row.id, {
@@ -192,6 +216,7 @@ export function aggregateGroupedTotals(
         name: row.name,
         total: converted,
         count: row.count,
+        ...(row.categoryType !== undefined ? { categoryType: row.categoryType } : {}),
       });
     }
   }

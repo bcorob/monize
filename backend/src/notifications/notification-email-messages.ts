@@ -71,6 +71,9 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
   "security.oauthTitle": "New app connected: {{ clientName }}",
   "security.oauthMessage":
     "The application {{ clientName }} was just granted access to your Monize account. If this wasn't you, change your password now: that revokes every connected application's access.",
+  "security.oauthConnectedTitle": "New app connected to your Monize account",
+  "security.oauthConnectedMessage":
+    "An application calling itself {{ clientName }} was granted access, and its authorizations go to {{ destination }}. If this wasn't you, revoke it in Settings under Connected Apps.",
   "security.relayTitle": "A new connection answered your AI chat",
   "security.relayMessage":
     "A connection that has not answered your Monize AI chat before just picked up a prompt. If you did not connect this assistant, change your password.",
@@ -132,7 +135,12 @@ export const NOTIFICATION_EMAIL_MESSAGES = {
     'The "{{ group }}" flex group has used {{ spent }} of its combined {{ budgeted }} budget ({{ percent }}%).',
   "budget.incomeTitle": "Income below expected",
   "budget.incomeMessage":
-    "Your actual income ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.",
+    "Your total budget funding ({{ actual }}) is at {{ ratio }}% of expected income ({{ expected }}) at this point in the period.",
+  "budget.netActivityTitle": "Budget activity",
+  "budget.netSpendingMessage":
+    "Net spending: {{ spent }}. Budget: {{ budgeted }}.",
+  "budget.netIncomeMessage":
+    "Net budget funding: {{ actual }}. Expected income to date: {{ expected }}.",
   "budget.milestoneTitle": "Budget on track",
   "budget.milestoneMessage":
     "You are {{ progress }}% through the period and have only used {{ percent }}% of your total budget. Keep it up!",

@@ -16,7 +16,10 @@
     "summaryTotal": "कुल श्रेणियां",
     "summaryIncome": "आय श्रेणियां",
     "summaryExpense": "व्यय श्रेणियां",
-    "summaryTopLevel": "शीर्ष-स्तर"
+    "summaryTopLevel": "शीर्ष-स्तर",
+    "eyebrow": "श्रेणियों का खाका",
+    "filterTransfers": "ट्रांसफर ({count})",
+    "summaryTransfer": "ट्रांसफर श्रेणियां"
   },
   "empty": {
     "heading": "अभी तक कोई श्रेणी नहीं",
@@ -69,7 +72,8 @@
     "iconNone": "कोई आइकन नहीं",
     "descriptionLabel": "विवरण (वैकल्पिक)",
     "submitCreate": "श्रेणी बनाएं",
-    "submitUpdate": "श्रेणी अपडेट करें"
+    "submitUpdate": "श्रेणी अपडेट करें",
+    "typeTransfer": "ट्रांसफर"
   },
   "list": {
     "emptyHeading": "कोई श्रेणी नहीं मिली",
@@ -83,15 +87,17 @@
     "badgeExpense": "व्यय",
     "systemBadge": "(सिस्टम)",
     "inheritedColorTitle": "मूल से विरासत में मिला",
-    "viewTransactionsTitle": "इस श्रेणी के लेनदेन देखें"
+    "viewTransactionsTitle": "इस श्रेणी के लेनदेन देखें",
+    "badgeTransfer": "ट्रांसफर"
   },
   "deleteDialog": {
     "title": "\"{name}\" हटाएं",
     "checkingUsage": "उपयोग जांचा जा रहा है...",
-    "usedBy": "यह श्रेणी {count, plural, one {# आइटम} other {# आइटमों}} द्वारा उपयोग की जाती है (लेनदेन और/या अनुसूचित बिल और जमा)।",
+    "usedBy": "यह श्रेणी {count, plural, one {# रिकॉर्ड} other {# रिकॉर्ड}} में उपयोग हो रही है: लेनदेन, निर्धारित बिल और जमा, बजट, नियम, रिपोर्ट और अन्य।",
     "reassignLabel": "को पुनः असाइन करें:",
     "leaveUncategorized": "वर्गीकृत न करें",
     "safeToDelete": "यह श्रेणी उपयोग में नहीं है। इसे सुरक्षित रूप से हटाया जा सकता है।",
+    "usageUnknown": "यह जाँचा नहीं जा सका कि यह श्रेणी कहाँ उपयोग हो रही है। यदि कुछ अब भी इसका उपयोग करता है, तो हटाना अस्वीकार कर दिया जाएगा और कुछ नहीं बदलेगा।",
     "cannotUndo": "यह क्रिया पूर्ववत नहीं की जा सकती।"
   },
   "validation": {

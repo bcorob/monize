@@ -4,7 +4,8 @@ import { MortgageFields } from './MortgageFields';
 import { Account, MortgageType } from '@/types/account';
 import { Category } from '@/types/category';
 
-vi.mock('@/lib/categoryUtils', () => ({
+vi.mock('@/lib/categoryUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/categoryUtils')>()),
   buildCategoryTree: (cats: any[]) => cats.map((c: any) => ({ category: c, depth: 0 })),
   buildCategoryLabelMap: (cats: any[]) => new Map(cats.map((c: any) => [c.id, c.name])),
 }));
@@ -92,12 +93,12 @@ const mockCategories: Category[] = [
   {
     id: 'cat-1', userId: 'user-1', parentId: null, parent: null, children: [],
     name: 'Interest Expenses', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z',
+    categoryType: 'expense', isSystem: false, createdAt: '2024-01-01T00:00:00Z',
   },
   {
     id: 'cat-2', userId: 'user-1', parentId: null, parent: null, children: [],
     name: 'Mortgage Interest', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-    isIncome: false, isSystem: false, createdAt: '2024-01-01T00:00:00Z',
+    categoryType: 'expense', isSystem: false, createdAt: '2024-01-01T00:00:00Z',
   },
 ];
 

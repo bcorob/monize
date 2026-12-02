@@ -1,3 +1,6 @@
+import { DataSource } from "typeorm";
+import { withScopedDb } from "../../common/db/scoped-db";
+import { userTodayYMD } from "../../common/users-by-timezone.util";
 import { sharedLedgerRefusal } from "../../common/db/shared-ledger-refusal";
 import {
   SharedReviewService,
@@ -58,8 +61,14 @@ import {
 } from "../../ai-review/ai-review-work.types";
 import { AccountType } from "../../accounts/entities/account.entity";
 import { CategoriesService } from "../../categories/categories.service";
-import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
-import { NetWorthService } from "../../net-worth/net-worth.service";
+import {
+  type LlmQueryDirection,
+  TransactionAnalyticsService,
+} from "../../transactions/transaction-analytics.service";
+import {
+  NetWorthService,
+  defaultNetWorthHistoryStart,
+} from "../../net-worth/net-worth.service";
 import { BudgetReportsService } from "../../budgets/budget-reports.service";
 import { PortfolioService } from "../../securities/portfolio.service";
 import { SecuritiesService } from "../../securities/securities.service";
@@ -119,6 +128,7 @@ import {
   decimalPlacesFor,
   isIsoCurrencyCode,
 } from "../../common/format-currency.util";
+import { reportPlacesFor } from "../../common/report-figure";
 import { sanitizePromptValue } from "../../common/sanitization.util";
 import { formatDidYouMean } from "../../common/name-suggestions.util";
 import {
@@ -163,6 +173,16 @@ const PENDING_ACTION_TOOL_RESULT = {
 
 /** A sentence appended to a summary after a space; nothing when there is none. */
 const withNote = (note: string): string => (note ? ` ${note}` : "");
+
+/**
+ * The mark a summary line carries beside a figure that holds provisional
+ * transfer amounts (Monize's estimates until the other account's file is
+ * imported); nothing at 0, or when the read carried no count.
+ */
+const includesEstimates = (count: number | undefined): string =>
+  count !== undefined && count > 0
+    ? ` (includes ${count} estimated amount${count === 1 ? "" : "s"})`
+    : "";
 
 /**
  * The contact fields a payee preview would write, for the model-facing summary
@@ -226,6 +246,14 @@ function tagSummarySuffix(change: {
 export class ToolExecutorService {
   private readonly logger = new Logger(ToolExecutorService.name);
 
+  /**
+   * The user's day, by the one rule the prompt, forecast and insights use. A
+   * tool resolves it once per call and passes it to every default it applies.
+   */
+  private userToday(userId: string): Promise<string> {
+    return withScopedDb(this.dataSource, (m) => userTodayYMD(m, userId));
+  }
+
   constructor(
     @Inject(forwardRef(() => AccountsService))
     private readonly accountsService: AccountsService,
@@ -277,6 +305,7 @@ export class ToolExecutorService {
     // `list_tags` and `manage_tags`.
     private readonly tagsService: TagsService,
     private readonly tagPrep: TagToolPrepService,
+    private readonly dataSource: DataSource,
   ) {}
 
   async execute(
@@ -339,7 +368,7 @@ export class ToolExecutorService {
           result = await this.getUpcomingBills(userId, validatedInput);
           break;
         case "calculate":
-          result = await this.calculate(validatedInput);
+          result = await this.calculate(userId, validatedInput);
           break;
         case "render_chart":
           result = this.renderChart(validatedInput);
@@ -490,17 +519,22 @@ export class ToolExecutorService {
     userId: string,
     input: Record<string, unknown>,
   ): Promise<ToolResult> {
-    const defaults = getDefaultDateRange();
-    const startDate = (input.startDate as string) ?? defaults.startDate;
-    const endDate = (input.endDate as string) ?? defaults.endDate;
+    // The day is read only when a bound is missing: a call with both dates
+    // needs no default and no extra transaction.
+    let startDate = input.startDate as string | undefined;
+    let endDate = input.endDate as string | undefined;
+    if (startDate == null || endDate == null) {
+      const defaults = getDefaultDateRange(await this.userToday(userId));
+      startDate ??= defaults.startDate;
+      endDate ??= defaults.endDate;
+    }
     const accountNames = input.accountNames as string[] | undefined;
     const categoryNames = input.categoryNames as string[] | undefined;
     const payeeNames = input.payeeNames as string[] | undefined;
     const searchText = input.searchText as string | undefined;
     const minAmount = input.minAmount as number | undefined;
     const maxAmount = input.maxAmount as number | undefined;
-    const direction = input.direction as
-      "expenses" | "income" | "both" | undefined;
+    const direction = input.direction as LlmQueryDirection | undefined;
     const groupBy = input.groupBy as
       "category" | "payee" | "year" | "month" | "week" | "none" | undefined;
     const transfersOnly = input.transfersOnly as boolean | undefined;
@@ -514,6 +548,7 @@ export class ToolExecutorService {
     const accountFilter = await this.accountsService.resolveAccountFilter(
       userId,
       accountNames,
+      "historical",
     );
     if (accountFilter.error) return this.toolError(accountFilter.error);
     const accountIds = accountFilter.accountIds;
@@ -571,9 +606,9 @@ export class ToolExecutorService {
       const rows = await this.transactionsService.getLlmTransactionRows(
         userId,
         {
-          accountId: accountIds?.[0],
-          categoryId: categoryIds?.[0],
-          payeeId: payeeIds?.[0],
+          accountIds,
+          categoryIds,
+          payeeIds,
           startDate,
           endDate,
           query: searchText,
@@ -596,23 +631,31 @@ export class ToolExecutorService {
     // The totals are in `totalsCurrency` and are `null` while a pair has no
     // rate: say which currency, or say they are withheld and what to add. A
     // bare number is what let 4,000 PLN and 1,000 USD read as 5,000.
+    // Each total arrives rounded at the currency's places and is printed at
+    // them (`figureIn`), never at two, which rounded a BHD figure again.
     const cur = data.totalsCurrency;
+    const fig = await this.figureIn(cur);
     const flow =
       data.fxComplete === false ||
       data.totalIncome === null ||
       data.totalExpenses === null ||
       data.netCashFlow === null
-        ? `Totals withheld: no exchange rate for ${data.missingRatePairs.join(", ")}; add it under Currencies. Converted so far: income ${data.knownIncomeSubtotal.toFixed(2)} ${cur}, expenses ${data.knownExpensesSubtotal.toFixed(2)} ${cur}`
-        : `Income: ${data.totalIncome.toFixed(2)} ${cur}, Expenses: ${data.totalExpenses.toFixed(2)} ${cur}, Net: ${data.netCashFlow.toFixed(2)} ${cur}`;
+        ? `Totals withheld: no exchange rate for ${data.missingRatePairs.join(", ")}; add it under Currencies. Cash flow converted so far: incoming ${fig(data.knownIncomeSubtotal)} ${cur}, outgoing ${fig(data.knownExpensesSubtotal)} ${cur}`
+        : `Cash flow: incoming ${fig(data.totalIncome)} ${cur}, outgoing ${fig(data.totalExpenses)} ${cur}, Net: ${fig(data.netCashFlow)} ${cur}`;
     const summaryParts = [
-      `${data.transactionCount} transactions from ${startDate} to ${endDate}. ${flow}`,
+      `${data.transactionCount} transactions from ${startDate} to ${endDate}. ${flow}${includesEstimates(data.provisionalCount)}`,
     ];
     if (data.groupedBy !== "none") {
       summaryParts.push(`Grouped by ${data.groupedBy}.`);
     }
     if (data.transfers) {
+      const t = data.transfers;
+      const tcur = t.totalsCurrency;
+      const tfig = await this.figureIn(tcur);
       summaryParts.push(
-        `Transfers: inbound ${data.transfers.totalInbound.toFixed(2)}, outbound ${data.transfers.totalOutbound.toFixed(2)}.`,
+        t.totalInbound === null || t.totalOutbound === null
+          ? `Transfers: totals withheld, no exchange rate for ${t.missingRatePairs.join(", ")}; add it under Currencies. Converted so far: inbound ${tfig(t.knownInboundSubtotal)} ${tcur}, outbound ${tfig(t.knownOutboundSubtotal)} ${tcur}${includesEstimates(t.provisionalCount)}.`
+          : `Transfers: inbound ${tfig(t.totalInbound)} ${tcur}, outbound ${tfig(t.totalOutbound)} ${tcur}${includesEstimates(t.provisionalCount)}.`,
       );
     }
     if (includeTransactions) {
@@ -2586,7 +2629,8 @@ export class ToolExecutorService {
     userId: string,
     input: Record<string, unknown>,
   ): Promise<ToolResult> {
-    const type = input.type as "expense" | "income" | "all" | undefined;
+    const type = input.type as
+      "expense" | "income" | "transfer" | "all" | undefined;
     const search = input.search as string | undefined;
 
     const data = await this.categoriesService.getLlmCategories(userId, {
@@ -2617,12 +2661,15 @@ export class ToolExecutorService {
     input: Record<string, unknown>,
   ): Promise<ToolResult> {
     const { period1Start, period1End, period2Start, period2End } =
-      resolveComparePeriods({
-        period1Start: input.period1Start as string | undefined,
-        period1End: input.period1End as string | undefined,
-        period2Start: input.period2Start as string | undefined,
-        period2End: input.period2End as string | undefined,
-      });
+      resolveComparePeriods(
+        {
+          period1Start: input.period1Start as string | undefined,
+          period1End: input.period1End as string | undefined,
+          period2Start: input.period2Start as string | undefined,
+          period2End: input.period2End as string | undefined,
+        },
+        await this.userToday(userId),
+      );
     const groupBy = (input.groupBy as "category" | "payee") || "category";
     const direction =
       (input.direction as "expenses" | "income" | "both") || "expenses";
@@ -2638,17 +2685,27 @@ export class ToolExecutorService {
 
     // Totals are in `totalsCurrency`; while a pair has no rate they are
     // withheld (`null`), so the line says so instead of printing a subtotal.
+    // Each figure arrives rounded at that currency's places (whole yen, three
+    // places for BHD), and the line prints it at them, as the data says it.
     const cur = data.totalsCurrency;
-    const periods = `Period 1 (${period1Start} to ${period1End})`;
-    const periods2 = `Period 2 (${period2Start} to ${period2End})`;
-    const summary =
+    const fig = await this.figureIn(cur);
+    const periods = `Period 1 (${period1Start} to ${period1End})${includesEstimates(data.period1.provisionalCount)}`;
+    const periods2 = `Period 2 (${period2Start} to ${period2End})${includesEstimates(data.period2.provisionalCount)}`;
+    let summary: string;
+    if (
       data.fxComplete === false ||
       data.period1.total === null ||
       data.period2.total === null ||
-      data.totalChange === null ||
-      data.totalChangePercent === null
-        ? `Totals withheld: no exchange rate for ${data.missingRatePairs.join(", ")}; add it under Currencies. Converted so far: ${periods} ${data.period1.knownSubtotal.toFixed(2)} ${cur}, ${periods2} ${data.period2.knownSubtotal.toFixed(2)} ${cur}`
-        : `${periods}: ${data.period1.total.toFixed(2)} ${cur}, ${periods2}: ${data.period2.total.toFixed(2)} ${cur}, Change: ${data.totalChange >= 0 ? "+" : ""}${data.totalChange.toFixed(2)} ${cur} (${data.totalChangePercent >= 0 ? "+" : ""}${data.totalChangePercent}%)`;
+      data.totalChange === null
+    ) {
+      summary = `Totals withheld: no exchange rate for ${data.missingRatePairs.join(", ")}; add it under Currencies. Converted so far: ${periods} ${fig(data.period1.knownSubtotal)} ${cur}, ${periods2} ${fig(data.period2.knownSubtotal)} ${cur}`;
+    } else {
+      const percent =
+        data.totalChangePercent === null
+          ? "percentage undefined for the starting expense amount"
+          : `${data.totalChangePercent >= 0 ? "+" : ""}${data.totalChangePercent}%`;
+      summary = `${periods}: ${fig(data.period1.total)} ${cur}, ${periods2}: ${fig(data.period2.total)} ${cur}, Change: ${data.totalChange >= 0 ? "+" : ""}${fig(data.totalChange)} ${cur} (${percent})`;
+    }
 
     return {
       data,
@@ -2661,6 +2718,24 @@ export class ToolExecutorService {
         },
       ],
     };
+  }
+
+  /**
+   * A printer for a figure in `currency` at its report places (whole yen,
+   * three places for BHD, a coin's own), for a summary line the model
+   * quotes: the figure arrives rounded there, and `toFixed(2)` rounded it a
+   * second time (docs/specs/report-rounding-and-aggregation.md section 6).
+   */
+  private async figureIn(
+    currency: string,
+  ): Promise<(amount: number) => string> {
+    const places = reportPlacesFor(
+      currency,
+      isIsoCurrencyCode(currency)
+        ? new Map()
+        : await this.exchangeRateService.getCurrencyDecimalPlaces([currency]),
+    );
+    return (amount) => amount.toFixed(places);
   }
 
   private async getPortfolioSummary(
@@ -2679,9 +2754,16 @@ export class ToolExecutorService {
       includeLookThrough: input.includeLookThrough === true,
     });
 
-    const sign = data.totalGainLoss >= 0 ? "+" : "";
+    // A total is null unless every component is known; the line then quotes
+    // the known subtotal under its own name, never as the total.
+    const gainLoss = data.totalGainLoss ?? data.knownGainLossSubtotal;
+    const sign = gainLoss >= 0 ? "+" : "";
+    // The totals are in the reporting currency and arrive rounded at its
+    // places; the line names it and prints them there (`figureIn`).
+    const cur = data.currency;
+    const fig = await this.figureIn(cur);
     const lookThroughNote = data.lookThrough
-      ? ` Look-through: ${data.lookThrough.byCountry.items.length} countr${data.lookThrough.byCountry.items.length === 1 ? "y" : "ies"}, ${data.lookThrough.byAssetClass.items.length} asset class${data.lookThrough.byAssetClass.items.length === 1 ? "" : "es"}.${data.lookThrough.valuationComplete === false ? ` Look-through percentages cover only the priced and converted holdings (${data.lookThrough.knownSubtotal.toFixed(2)}); left out: ${[...data.lookThrough.unpricedSymbols.map((s) => `${s} (no price)`), ...data.lookThrough.missingRatePairs.map((p) => `${p} (no rate)`)].join(", ")}.` : ""}`
+      ? ` Look-through: ${data.lookThrough.byCountry.items.length} countr${data.lookThrough.byCountry.items.length === 1 ? "y" : "ies"}, ${data.lookThrough.byAssetClass.items.length} asset class${data.lookThrough.byAssetClass.items.length === 1 ? "" : "es"}.${data.lookThrough.valuationComplete === false ? ` Look-through percentages cover only the priced and converted holdings (${fig(data.lookThrough.knownSubtotal)} ${cur}); left out: ${[...data.lookThrough.unpricedSymbols.map((s) => `${s} (no price)`), ...data.lookThrough.missingRatePairs.map((p) => `${p} (no rate)`)].join(", ")}.` : ""}`
       : "";
     // The model reads this line before the payload, so an incomplete total has to
     // be described as incomplete here and not only flagged in `data`. Without it
@@ -2696,25 +2778,58 @@ export class ToolExecutorService {
     ];
     // A missing price and a missing rate are different causes with the same
     // consequence, and the price half was not covered (recheck RR3-004).
+    // Each total is null on its own gap, so name the ones that are.
+    const withheldTotals = (
+      [
+        ["totalCashValue", data.totalCashValue],
+        ["totalHoldingsValue", data.totalHoldingsValue],
+        ["totalCostBasis", data.totalCostBasis],
+        ["totalPortfolioValue", data.totalPortfolioValue],
+        ["totalGainLoss", data.totalGainLoss],
+        ["totalGainLossPercent", data.totalGainLossPercent],
+      ] as const
+    )
+      .filter(([, value]) => value === null)
+      .map(([name]) => name);
     const incompleteNote = data.valuationComplete
       ? ""
-      : ` INCOMPLETE: ${incompleteReasons.join("; ")}, so every total above is a subtotal of what could be worked out. Say so rather than quoting these figures as complete.`;
+      : ` INCOMPLETE: ${incompleteReasons.join("; ")}. ${
+          withheldTotals.length > 0
+            ? `${withheldTotals.join(", ")} ${withheldTotals.length === 1 ? "is" : "are"} null (unknown); the matching known...Subtotal fields hold only what could be worked out.`
+            : "Every total above is known; the gap affects only net invested and the returns."
+        } Say so rather than quoting an unknown figure as complete.`;
     // The gain is over the holdings that have a value, so say which cost it
     // leaves out; "every total above is a subtotal" does not tell a model that
     // the percentage is over a smaller base (A26-M38).
+    const gainPairs =
+      data.totalGainLoss === null
+        ? [
+            ...new Set([
+              ...data.holdingsValueMissingRatePairs,
+              ...data.costBasisMissingRatePairs,
+            ]),
+          ].sort()
+        : [];
     const gainLeftOut = [
       ...(data.unpricedSymbols.length > 0
         ? [`${data.unpricedSymbols.join(", ")} (no price)`]
         : []),
-      ...(data.missingRatePairs.length > 0
-        ? [`holdings needing ${data.missingRatePairs.join(", ")} (no rate)`]
+      ...(gainPairs.length > 0
+        ? [`holdings needing ${gainPairs.join(", ")} (no rate)`]
         : []),
     ];
-    const gainNote = data.valuationComplete
-      ? ""
-      : ` The unrealized gain/loss is over the priced holdings only; it leaves out ${
-          gainLeftOut.length > 0 ? gainLeftOut.join("; ") : "unvalued holdings"
-        }, and the cost of the unpriced holdings excluded from it is ${data.unpricedCostBasis.toFixed(2)}.`;
+    // A gain withheld only for a rate has no unpriced holding and no excluded
+    // cost to quote, so it must not claim either.
+    const gainNote =
+      data.totalGainLoss !== null
+        ? ""
+        : data.unpricedSymbols.length > 0
+          ? ` The unrealized gain/loss is over the priced holdings only; it leaves out ${gainLeftOut.join("; ")}, and the cost of the unpriced holdings excluded from it is ${fig(data.unpricedCostBasis)} ${cur}.`
+          : ` The unrealized gain/loss is withheld and the figure shown is over the holdings that could be valued only; it leaves out ${
+              gainLeftOut.length > 0
+                ? gainLeftOut.join("; ")
+                : "unvalued holdings"
+            }.`;
     // An account whose own totals could not be worked out is separately worth
     // saying: its figures are in its own currency, so the flags above do not
     // cover it (recheck RR3-005).
@@ -2727,7 +2842,11 @@ export class ToolExecutorService {
         : "";
     return {
       data,
-      summary: `${data.holdingCount} holding${data.holdingCount === 1 ? "" : "s"}, total portfolio value ${data.totalPortfolioValue.toFixed(2)}, unrealized gain/loss ${sign}${data.totalGainLoss.toFixed(2)} (${sign}${data.totalGainLossPercent.toFixed(2)}%).${lookThroughNote}${incompleteNote}${gainNote}${incompleteAccountsNote}`,
+      summary: `${data.holdingCount} holding${data.holdingCount === 1 ? "" : "s"}, ${data.totalPortfolioValue === null ? `known portfolio value (a subtotal, the total is unknown) ${fig(data.knownPortfolioValueSubtotal)}` : `total portfolio value ${fig(data.totalPortfolioValue)}`} ${cur}, unrealized gain/loss ${data.totalGainLoss === null ? "over the valued holdings only " : ""}${sign}${fig(gainLoss)} ${cur}${
+        data.totalGainLossPercent === null
+          ? ` (${sign}${data.knownGainLossPercentSubtotal.toFixed(2)}% over the valued holdings)`
+          : ` (${sign}${data.totalGainLossPercent.toFixed(2)}%)`
+      }.${lookThroughNote}${incompleteNote}${gainNote}${incompleteAccountsNote}`,
       sources: [
         {
           type: "portfolio",
@@ -2754,6 +2873,7 @@ export class ToolExecutorService {
     const accountFilter = await this.accountsService.resolveAccountFilter(
       userId,
       accountNames,
+      "historical",
     );
     if (accountFilter.error) return this.toolError(accountFilter.error);
     const accountIds = accountFilter.accountIds;
@@ -2821,6 +2941,7 @@ export class ToolExecutorService {
     const accountFilter = await this.accountsService.resolveAccountFilter(
       userId,
       accountNames,
+      "historical",
     );
     if (accountFilter.error) return this.toolError(accountFilter.error);
     const accountIds = accountFilter.accountIds;
@@ -2899,8 +3020,26 @@ export class ToolExecutorService {
       };
     }
 
+    if ("recordedAtClose" in data) {
+      return {
+        data,
+        summary: `Budget "${data.budgetName}": recorded spending ${data.recordedAtClose.spent} ${data.currencyCode}. ${data.completenessNote} Total spending and percent used are unknown.`,
+        sources: [
+          {
+            type: "budget",
+            description: `Budget status for "${data.budgetName}"`,
+            dateRange: `${data.period.start} to ${data.period.end}`,
+          },
+        ],
+      };
+    }
+
     const summaryParts = [
-      `Budget "${data.budgetName}": ${data.percentUsed.toFixed(1)}% used ($${data.totalSpent.toFixed(2)} of $${data.totalBudgeted.toFixed(2)})`,
+      data.totalSpent === null
+        ? `Budget "${data.budgetName}": total spent unknown (no exchange rate for ${data.missingRatePairs.join(", ")}); $${data.knownTotalSpent.toFixed(2)} of $${data.totalBudgeted.toFixed(2)} converted so far`
+        : data.percentUsed === null
+          ? `Budget "${data.budgetName}": $${data.totalSpent.toFixed(2)} spent, but the budget derives from income with no exchange rate for ${data.budgetedMissingRatePairs.join(", ")}; percent used and remaining unknown`
+          : `Budget "${data.budgetName}": ${data.percentUsed.toFixed(1)}% used ($${data.totalSpent.toFixed(2)} of $${data.totalBudgeted.toFixed(2)})`,
     ];
 
     if (data.velocity) {
@@ -2909,7 +3048,23 @@ export class ToolExecutorService {
       // not defaulted -- the summary is the line a model quotes (issue #1247).
       summaryParts.push(
         data.velocity.safeDailySpend === null
-          ? `Safe daily spend: unknown (an upcoming bill's current amount could not be determined), ${data.velocity.daysRemaining} days remaining`
+          ? `Safe daily spend: unknown (${[
+              ...(data.velocity.spendingComplete === false
+                ? [
+                    `spending in a currency with no exchange rate (${data.velocity.spendingMissingRatePairs.join(", ")}) is not converted`,
+                  ]
+                : []),
+              ...(data.velocity.budgetedComplete === false
+                ? [
+                    `the budget derives from income with no exchange rate for ${data.velocity.budgetedMissingRatePairs.join(", ")}`,
+                  ]
+                : []),
+              ...(data.velocity.upcomingBillsComplete
+                ? []
+                : [
+                    "an upcoming bill's current amount could not be determined",
+                  ]),
+            ].join(" and ")}), ${data.velocity.daysRemaining} days remaining`
           : `Safe daily spend: $${data.velocity.safeDailySpend.toFixed(2)}, ${data.velocity.daysRemaining} days remaining`,
       );
     }
@@ -2920,9 +3075,19 @@ export class ToolExecutorService {
       );
     }
 
+    // A partial line can neither be over nor under budget: say it is unknown
+    // rather than letting "0 over budget" read as a clean bill.
+    if (data.incompleteCategories.length > 0) {
+      summaryParts.push(
+        `${data.incompleteCategories.length} categories with unknown figures: ${data.incompleteCategories.map((c) => `${c.category} (no exchange rate for ${c.missingRatePairs.join(", ")})`).join(", ")}`,
+      );
+    }
+
     if (data.healthScore) {
       summaryParts.push(
-        `Health score: ${data.healthScore.score}/100 (${data.healthScore.label})`,
+        data.healthScore.score === null
+          ? `Health score: unknown (no exchange rate for ${(data.healthScore.missingRatePairs ?? []).join(", ")})`
+          : `Health score: ${data.healthScore.score}/100 (${data.healthScore.label})`,
       );
     }
 
@@ -3123,7 +3288,7 @@ export class ToolExecutorService {
           : ` "${name}"`;
         const lost =
           operation === "delete"
-            ? `; it is removed from ${pendingAction.preview.tagCarriedCount ?? 0} transaction(s) and split line(s)`
+            ? `; it is removed from ${pendingAction.preview.tagCarriedCount ?? 0} place(s): transactions, split lines, scheduled transactions and securities`
             : "";
         return {
           data: PENDING_ACTION_TOOL_RESULT,
@@ -3230,6 +3395,7 @@ export class ToolExecutorService {
     userId: string,
     input: Record<string, unknown>,
   ): Promise<ToolResult> {
+    const today = await this.userToday(userId);
     const type = input.type as
       | "spending_by_category"
       | "spending_by_payee"
@@ -3250,16 +3416,11 @@ export class ToolExecutorService {
         endDate,
       );
 
+      // With no rows the range shown is the one getLlmHistory searched: its
+      // default start (twelve months back) and the user's day.
       const start =
-        startDate ??
-        (history.length > 0
-          ? history[0].month
-          : new Date().toISOString().substring(0, 10));
-      const end =
-        endDate ??
-        (history.length > 0
-          ? history[history.length - 1].month
-          : new Date().toISOString().substring(0, 10));
+        startDate || history[0]?.month || defaultNetWorthHistoryStart(today);
+      const end = endDate || history[history.length - 1]?.month || today;
 
       return {
         // Bare array, matching the MCP generate_report net_worth_history payload
@@ -3301,7 +3462,7 @@ export class ToolExecutorService {
     }
 
     if (type === "month_comparison") {
-      const month = (input.month as string) ?? getDefaultPreviousMonth();
+      const month = (input.month as string) ?? getDefaultPreviousMonth(today);
       const data = await this.builtInReportsService.getMonthlyComparison(
         userId,
         month,
@@ -3316,9 +3477,24 @@ export class ToolExecutorService {
                 : "a component could not be converted"
             } (the user can add a rate on the Currencies page).`
           : "";
+      const partialMonths = [
+        data.incomeExpenses?.currentPartial,
+        data.incomeExpenses?.previousPartial,
+        data.expenses?.currentPartial,
+        data.expenses?.previousPartial,
+      ];
+      const missingCurrencies = [
+        ...new Set(
+          partialMonths.flatMap((month) => month?.missingCurrencies ?? []),
+        ),
+      ];
+      const cashFlowNote = this.missingRateNote(
+        { currency: data.currency, missingCurrencies },
+        "Monthly cash-flow comparisons withheld",
+      );
       return {
         data,
-        summary: `Comparison of ${data.currentMonthLabel} vs ${data.previousMonthLabel}.${netWorthNote}`,
+        summary: `Comparison of ${data.currentMonthLabel} vs ${data.previousMonthLabel}.${cashFlowNote}${netWorthNote}`,
         sources: [
           {
             type: "monthly_comparison",
@@ -3328,7 +3504,7 @@ export class ToolExecutorService {
       };
     }
 
-    const defaults = getDefaultDateRange();
+    const defaults = getDefaultDateRange(today);
     const startDate = (input.startDate as string) ?? defaults.startDate;
     const endDate = (input.endDate as string) ?? defaults.endDate;
 
@@ -3408,7 +3584,10 @@ export class ToolExecutorService {
     return ` ${consequence}: no exchange rate for ${pairs.join(", ")}; add it under Currencies.`;
   }
 
-  private async calculate(input: Record<string, unknown>): Promise<ToolResult> {
+  private async calculate(
+    userId: string,
+    input: Record<string, unknown>,
+  ): Promise<ToolResult> {
     // A currency conversion is the one calculation that needs the database:
     // the rate is the server's, on the date asked for, through the same
     // resolver the MCP `calculate` tool uses.
@@ -3417,6 +3596,7 @@ export class ToolExecutorService {
         ? await executeConversion(
             input as unknown as ConvertInput,
             this.exchangeRateService,
+            await this.userToday(userId),
           )
         : executeCalculation(input as unknown as CalculateInput);
 

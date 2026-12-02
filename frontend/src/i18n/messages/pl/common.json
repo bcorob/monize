@@ -20,6 +20,7 @@
     "englishOnly": "Informacje o wydaniu poniżej są dostępne tylko w języku angielskim. Sam Monize, w tym przewodniki, używa wybranego przez Ciebie języka."
   },
   "transferPayee": "{direction, select, to {Przelew do {name}} other {Przelew z {name}}}",
+  "transferBadge": "Przelew",
   "save": "Zapisz",
   "cancel": "Anuluj",
   "delete": "Usuń",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Niestandardowy",
     "startDate": "Data początkowa",
-    "endDate": "Data końcowa"
+    "endDate": "Data końcowa",
+    "previousPeriod": "Poprzedni okres",
+    "nextPeriod": "Następny okres",
+    "choosePeriod": "Okres: {period}. Wybierz inny",
+    "periods": "Okresy",
+    "startYear": "Rok początkowy",
+    "endYear": "Rok końcowy"
   },
   "colorPicker": {
     "custom": "Własny:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Utwórz \"{value}\"",
     "deleteOption": "Usuń „{value}”"
+  },
+  "iconSelect": {
+    "filter": "Szukaj...",
+    "noMatches": "Brak wyników"
   },
   "passwordInput": {
     "show": "Pokaż treść",
@@ -258,6 +269,10 @@
     "explanation": "Suma częściowa: {count, plural, one {# kwoty} few {# kwot} many {# kwot} other {# kwoty}} nie udało się uwzględnić, więc pokazana wartość ich nie obejmuje. Brak kursu do {displayCurrency} dla {currencies}.",
     "explanationExcluded": "Suma częściowa: {count, plural, one {# kwoty} few {# kwot} many {# kwot} other {# kwoty}} nie udało się ustalić, więc pokazana liczba ich nie obejmuje."
   },
+  "provisionalTotal": {
+    "srSuffix": "(zawiera kwoty szacunkowe)",
+    "explanation": "Zawiera kwoty szacunkowe: {count, plural, one {# kwota w tej wartości jest szacunkiem} few {# kwoty w tej wartości są szacunkami} many {# kwot w tej wartości to szacunki} other {# kwoty w tej wartości są szacunkami}} wykonanymi przez Monize po historycznym kursie dla drugiej strony przelewu między walutami. Każda pozostaje szacunkiem, dopóki nie zostanie zaimportowany własny plik tego konta lub kwota nie zostanie potwierdzona. Wyszukaj is:provisional w transakcjach, aby je wyświetlić."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Kwota niedostępna",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Zawiera {count, plural, one {# zaległą zaplanowaną transakcję} few {# zaległe zaplanowane transakcje} many {# zaległych zaplanowanych transakcji} other {# zaległej zaplanowanej transakcji}}"
+  },
+  "recordInUse": {
+    "intro": "Nie można go usunąć, dopóki te elementy go używają. Otwórz jeden, aby go zobaczyć:",
+    "kinds": {
+      "transactions": "{count, plural, one {# transakcja} few {# transakcje} many {# transakcji} other {# transakcji}}",
+      "scheduledTransactions": "{count, plural, one {# transakcja zaplanowana} few {# transakcje zaplanowane} many {# transakcji zaplanowanych} other {# transakcji zaplanowanej}}",
+      "warranties": "{count, plural, one {# gwarancja} few {# gwarancje} many {# gwarancji} other {# gwarancji}}",
+      "emailReceiptParsers": "{count, plural, one {# profil e-mailowych rachunków} few {# profile e-mailowych rachunków} many {# profili e-mailowych rachunków} other {# profilu e-mailowych rachunków}}",
+      "loanOverpaymentPayee": "{count, plural, one {# konto kredytowe (odbiorca dodatkowych spłat)} few {# konta kredytowe (odbiorca dodatkowych spłat)} many {# kont kredytowych (odbiorca dodatkowych spłat)} other {# konta kredytowego (odbiorca dodatkowych spłat)}}",
+      "sharedPeople": "{count, plural, one {# osoba we wspólnych wydatkach} few {# osoby we wspólnych wydatkach} many {# osób we wspólnych wydatkach} other {# osoby we wspólnych wydatkach}}",
+      "sharedPostings": "{count, plural, one {# wpis wspólnych wydatków} few {# wpisy wspólnych wydatków} many {# wpisów wspólnych wydatków} other {# wpisu wspólnych wydatków}}",
+      "rules": "{count, plural, one {# reguła} few {# reguły} many {# reguł} other {# reguły}}",
+      "subcategories": "{count, plural, one {# podkategoria} few {# podkategorie} many {# podkategorii} other {# podkategorii}}",
+      "budgetLines": "{count, plural, one {# pozycja budżetu} few {# pozycje budżetu} many {# pozycji budżetu} other {# pozycji budżetu}}",
+      "budgetPeriods": "{count, plural, one {# okres budżetowy} few {# okresy budżetowe} many {# okresów budżetowych} other {# okresu budżetowego}}",
+      "payrollDeductionRules": "{count, plural, one {# reguła potrąceń z wynagrodzenia} few {# reguły potrąceń z wynagrodzenia} many {# reguł potrąceń z wynagrodzenia} other {# reguły potrąceń z wynagrodzenia}}",
+      "loanFees": "{count, plural, one {# opłata kredytowa} few {# opłaty kredytowe} many {# opłat kredytowych} other {# opłaty kredytowej}}",
+      "loanAccounts": "{count, plural, one {# konto kredytowe} few {# konta kredytowe} many {# kont kredytowych} other {# konta kredytowego}}",
+      "customReports": "{count, plural, one {# raport niestandardowy} few {# raporty niestandardowe} many {# raportów niestandardowych} other {# raportu niestandardowego}}",
+      "monteCarloScenarios": "{count, plural, one {# scenariusz Monte Carlo} few {# scenariusze Monte Carlo} many {# scenariuszy Monte Carlo} other {# scenariusza Monte Carlo}}",
+      "investmentReports": "{count, plural, one {# raport inwestycyjny} few {# raporty inwestycyjne} many {# raportów inwestycyjnych} other {# raportu inwestycyjnego}}",
+      "holdings": "{count, plural, one {# pozycja} few {# pozycje} many {# pozycji} other {# pozycji}}",
+      "investmentTransactions": "{count, plural, one {# transakcja inwestycyjna} few {# transakcje inwestycyjne} many {# transakcji inwestycyjnych} other {# transakcji inwestycyjnej}}",
+      "gemStrategies": "{count, plural, one {# strategia GEM} few {# strategie GEM} many {# strategii GEM} other {# strategii GEM}}",
+      "securityDocuments": "{count, plural, one {# dokument papieru wartościowego} few {# dokumenty papieru wartościowego} many {# dokumentów papieru wartościowego} other {# dokumentu papieru wartościowego}}",
+      "bankSyncLinks": "{count, plural, one {# powiązanie synchronizacji bankowej} few {# powiązania synchronizacji bankowej} many {# powiązań synchronizacji bankowej} other {# powiązania synchronizacji bankowej}}",
+      "sharedIntegrations": "{count, plural, one {# integracja wspólnych wydatków} few {# integracje wspólnych wydatków} many {# integracji wspólnych wydatków} other {# integracji wspólnych wydatków}}",
+      "linkedAccounts": "{count, plural, one {# powiązane konto} few {# powiązane konta} many {# powiązanych kont} other {# powiązanego konta}}",
+      "securities": "{count, plural, one {# papier wartościowy} few {# papiery wartościowe} many {# papierów wartościowych} other {# papieru wartościowego}}"
+    },
+    "title": "Nie można usunąć \"{name}\"",
+    "close": "Zamknij"
   }
 }

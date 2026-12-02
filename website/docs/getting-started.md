@@ -286,7 +286,7 @@ The instance administrator also sees an **Admin** menu with **User Management**,
 
 The right-hand side of the bar holds:
 
-- **Search** -- Search your transactions from anywhere
+- **Search** -- The magnifying glass (a **Search or jump to** field in the Folio and Pebble styles) opens the command palette (see [Searching the Guide](#searching-the-guide)) to find an account, payee, category, bill, security, report, setting or transaction from anywhere; the same box opens with **Ctrl+K** (**Cmd+K** on a Mac)
 - **Action History** -- Your recent changes, with **Undo** and **Redo**
 - **Notifications** -- The bell, with a count of unread notifications
 - **Help** -- The **?** icon: help for the page you're on, search the guide, keyboard shortcuts, take the tour, What's new, and links to report an issue or start a discussion on GitHub
@@ -294,6 +294,10 @@ The right-hand side of the bar holds:
 - **Logout** -- Sign out of the application
 
 On a phone or tablet, a bar at the bottom of the screen replaces the menus. It holds up to three tabs of your choice (Home, Transactions and Accounts unless you change them in [Preferences](settings-and-security.md#preferences)), a **+** button, and **More**, which opens a drawer with everything else, including Help, Settings and Logout. The **+** button does the page's own main action: on Accounts it opens a new account, on Payees a new payee, on Bills & Deposits a new scheduled transaction, and so on for Categories, Tags, Budgets, Securities, Currencies, Institutions, Rules, Warranties, Payroll Deductions and Shared Expenses (a new group, or a new person on the People tab). On Investments it asks whether you want an investment or a cash transaction, and on Reports whether you want a standard or an investment report. Everywhere else it opens a new transaction. Because the **+** button is always there, Accounts, Transactions, Bills & Deposits, Investments, Reports and Budgets do not repeat their **New** button at the top of the page on a phone or tablet. As you scroll, the page title moves into the header at the top.
+
+On a desktop, once you scroll a page's title out of view, a bar slides down across the top of the page with the section's name and the same **+** in a coloured circle, so you can add an account, a bill, a budget, a payee and so on without scrolling back up. Where the page's **New** button offers a choice (Investments, Reports), the **+** opens the same choices. The bar slides away when you scroll back to the top. Transactions narrowed to one account and Investments show a richer version of this bar; see [Transactions](transactions.md) and [Investments](investments.md).
+
+![The Accounts section bar pinned to the top of the page while scrolled down, with its + button](images/page-floating-bar.png)
 
 ### Getting Help in the App
 

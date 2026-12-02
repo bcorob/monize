@@ -26,8 +26,18 @@
  */
 
 import { applyQifClearedField } from "./qif-status.util";
-import { normalizeAmountSeparators } from "./amount-separators.util";
+import {
+  isPlainAmount,
+  normalizeAmountSeparators,
+  parseQifAmount,
+} from "./amount-separators.util";
+import { QifRecordTracker } from "./qif-record-tracker";
 import { isQifCashTransfer } from "./qif-cash-transfer-action";
+import { isCalendarDate } from "../common/validators/is-calendar-date.validator";
+import type {
+  CsvUnreadableAmountRow,
+  CsvUnreadableDateRow,
+} from "./csv-parser";
 
 export interface QifTransaction {
   date: string;
@@ -89,6 +99,11 @@ export interface QifParseResult {
   /** Unique securities found in investment transactions */
   securities: string[];
   detectedDateFormat: string;
+  /**
+   * QIF parses: whether the dates prove `detectedDateFormat` (a part above 12
+   * or an ISO shape); when false the order is the month-first default.
+   */
+  dateFormatConclusive?: boolean;
   sampleDates: string[];
   /** Opening balance extracted from the first "Opening Balance" record, if present */
   openingBalance: number | null;
@@ -101,14 +116,17 @@ export interface QifParseResult {
    */
   investmentSummary?: import("./csv-parser").CsvInvestmentSummary;
   /**
-   * CSV parses only: every row left out because its date could not be read
-   * under the mapping's date format, in file order. The preview counts them
-   * and the import records each as a skipped row.
+   * Every row (CSV) or record (QIF, OFX) left out because its date cannot be
+   * read, in file order. QIF rows carry the line the record starts on, OFX
+   * rows the 1-based position of the transaction block. The preview counts
+   * them and the import records each as a skipped row.
    */
   unreadableDateRows?: import("./csv-parser").CsvUnreadableDateRow[];
   /**
-   * CSV parses only: every row left out because its amount (or debit or
-   * credit) field holds text that cannot be read as an amount, in file order.
+   * Every row (CSV) or record (QIF, OFX) left out because its amount field
+   * holds text that cannot be read as an amount, in file order. QIF rows
+   * carry the line the record starts on, OFX rows the 1-based position of the
+   * transaction block.
    * The preview counts them and the import records each as a skipped row.
    */
   unreadableAmountRows?: import("./csv-parser").CsvUnreadableAmountRow[];
@@ -214,8 +232,6 @@ export function parseQif(
   const transferAccountsSet = new Set<string>();
   const securitiesSet = new Set<string>();
   const rawDates: string[] = [];
-  const transactionRawDates: string[] = [];
-  let openingBalanceRawDate: string | null = null;
 
   let accountType = "Bank";
   let accountName = "";
@@ -225,12 +241,16 @@ export function parseQif(
   let currentMoneyAccount: string | null = null;
   let currentSplits: QifSplit[] = [];
   let currentSplit: Partial<QifSplit> | null = null;
+  // The open record's unreadable-amount state and the names it uses.
+  const rec = new QifRecordTracker(parseQifQuantity, truncate);
+  const unreadableAmountRows: CsvUnreadableAmountRow[] = [];
+  const unreadableDateRows: CsvUnreadableDateRow[] = [];
   let openingBalance: number | null = null;
   let openingBalanceDate: string | null = null;
   let skippingSection = false;
   let inAccountSection = false;
 
-  for (const line of lines) {
+  for (const [lineIndex, line] of lines.entries()) {
     if (!line.trim()) continue;
 
     const code = line[0];
@@ -338,6 +358,7 @@ export function parseQif(
       currentMoneyAccount = null;
       currentSplits = [];
       currentSplit = null;
+      rec.start(lineIndex + 1);
     }
 
     if (!currentTransaction) continue;
@@ -350,7 +371,9 @@ export function parseQif(
 
       case "T": // Amount
       case "U": // Amount (alternative)
-        currentTransaction.amount = parseQifAmount(value) ?? 0;
+        // Exporters write a blank cash field on an investment record
+        // (StkSplit, ShrsIn); on a cash record a blank T is unreadable.
+        rec.setAmount(currentTransaction, value, accountType === "INVESTMENT");
         break;
 
       case "P": {
@@ -406,11 +429,9 @@ export function parseQif(
         );
 
         if (isTransfer) {
-          transferAccountsSet.add(
-            truncate(transferAccount, FIELD_LIMITS.CATEGORY),
-          );
+          rec.transfers.add(truncate(transferAccount, FIELD_LIMITS.CATEGORY));
         } else if (category) {
-          categoriesSet.add(truncate(category, FIELD_LIMITS.CATEGORY));
+          rec.categories.add(truncate(category, FIELD_LIMITS.CATEGORY));
         }
         break;
       }
@@ -436,11 +457,11 @@ export function parseQif(
         };
 
         if (splitParsed.isTransfer) {
-          transferAccountsSet.add(
+          rec.transfers.add(
             truncate(splitParsed.transferAccount, FIELD_LIMITS.CATEGORY),
           );
         } else if (splitParsed.category) {
-          categoriesSet.add(
+          rec.categories.add(
             truncate(splitParsed.category, FIELD_LIMITS.CATEGORY),
           );
         }
@@ -455,7 +476,7 @@ export function parseQif(
 
       case "$": // Split amount
         if (currentSplit) {
-          currentSplit.amount = parseQifAmount(value) ?? 0;
+          currentSplit.amount = rec.amountOf(value, true);
         }
         break;
 
@@ -463,21 +484,21 @@ export function parseQif(
       case "Y": // Security name/symbol
         currentTransaction.security = truncate(value, FIELD_LIMITS.SECURITY);
         if (value) {
-          securitiesSet.add(truncate(value, FIELD_LIMITS.SECURITY));
+          rec.securities.add(truncate(value, FIELD_LIMITS.SECURITY));
         }
         break;
 
       case "I": // Price per share
-        currentTransaction.price = parseQifAmount(value) ?? 0;
+        currentTransaction.price = rec.amountOf(value, true);
         break;
 
       case "Q": // Quantity (number of shares, or split ratio for StkSplit)
         currentQRaw = value;
-        currentTransaction.quantity = parseQifQuantity(value) ?? 0;
+        currentTransaction.quantity = rec.quantityOf(value);
         break;
 
       case "O": // Commission
-        currentTransaction.commission = parseQifAmount(value) ?? 0;
+        currentTransaction.commission = rec.amountOf(value, true);
         break;
 
       case "^": // End of record
@@ -493,17 +514,26 @@ export function parseQif(
           currentQRaw !== null &&
           currentTransaction.action?.toLowerCase() === "stksplit"
         ) {
-          currentTransaction.quantity =
-            parseQifQuantity(currentQRaw, true) ?? 0;
+          currentTransaction.quantity = rec.quantityOf(currentQRaw, true);
         }
+
+        rec.settleBad();
 
         settleMoneyActivityAccount(
           currentTransaction,
           currentMoneyAccount,
-          transferAccountsSet,
+          rec.transfers,
         );
 
-        if (currentTransaction.date) {
+        if (!currentTransaction.date) {
+          unreadableDateRows.push(
+            rec.unreadableDateRow(
+              currentTransaction,
+              rawDates[rawDates.length - 1],
+            ),
+          );
+        } else {
+          rec.keepNames(categoriesSet, transferAccountsSet, securitiesSet);
           // Check if this is an Opening Balance record
           // Opening Balance records have Payee="Opening Balance" and typically a transfer category [AccountName]
           const isOpeningBalance =
@@ -513,15 +543,15 @@ export function parseQif(
                 ?.toLowerCase()
                 .includes("opening balance"));
 
-          if (isOpeningBalance && openingBalance === null) {
+          if (rec.bad !== null) {
+            unreadableAmountRows.push(rec.unreadableRow(currentTransaction));
+          } else if (isOpeningBalance && openingBalance === null) {
             // Extract opening balance - don't add as a transaction
             openingBalance = currentTransaction.amount || 0;
             openingBalanceDate = currentTransaction.date;
-            openingBalanceRawDate = rawDates[rawDates.length - 1];
           } else {
             currentTransaction.splits = currentSplits;
             transactions.push(currentTransaction as QifTransaction);
-            transactionRawDates.push(rawDates[rawDates.length - 1]);
           }
         }
 
@@ -535,48 +565,45 @@ export function parseQif(
   }
 
   // Handle last transaction if file doesn't end with ^
-  if (currentTransaction && currentTransaction.date) {
+  if (currentTransaction && !currentTransaction.date) {
+    rec.settleBad();
+    unreadableDateRows.push(
+      rec.unreadableDateRow(currentTransaction, rawDates[rawDates.length - 1]),
+    );
+  } else if (currentTransaction) {
     if (
       currentQRaw !== null &&
       currentTransaction.action?.toLowerCase() === "stksplit"
     ) {
-      currentTransaction.quantity = parseQifQuantity(currentQRaw, true) ?? 0;
+      currentTransaction.quantity = rec.quantityOf(currentQRaw, true);
     }
+    rec.settleBad();
     settleMoneyActivityAccount(
       currentTransaction,
       currentMoneyAccount,
-      transferAccountsSet,
+      rec.transfers,
     );
+    rec.keepNames(categoriesSet, transferAccountsSet, securitiesSet);
     if (currentSplit && currentSplit.category !== undefined) {
       currentSplits.push(currentSplit as QifSplit);
     }
-    currentTransaction.splits = currentSplits;
-    transactions.push(currentTransaction as QifTransaction);
-    transactionRawDates.push(rawDates[rawDates.length - 1]);
-  }
-
-  // Detect date format from raw dates
-  const detectedDateFormat = dateFormat || detectDateFormat(rawDates);
-
-  // If no explicit format was provided, re-parse all dates using the detected format
-  // so the preview endpoint returns correct date ranges
-  if (!dateFormat) {
-    for (let i = 0; i < transactions.length; i++) {
-      transactions[i].date = parseQifDate(
-        transactionRawDates[i],
-        detectedDateFormat,
-      );
-    }
-    if (openingBalanceRawDate !== null) {
-      openingBalanceDate = parseQifDate(
-        openingBalanceRawDate,
-        detectedDateFormat,
-      );
+    if (rec.bad !== null) {
+      unreadableAmountRows.push(rec.unreadableRow(currentTransaction));
+    } else {
+      currentTransaction.splits = currentSplits;
+      transactions.push(currentTransaction as QifTransaction);
     }
   }
+
+  // Dates are read under the file's own format, so a date is judged
+  // readable only once that format is known: parse again under it.
+  if (!dateFormat) return parseQif(content, detectDateFormat(rawDates));
+  const detectedDateFormat = dateFormat;
 
   // Get sample dates for UI display (unique, up to 3)
-  const sampleDates = [...new Set(rawDates)].slice(0, 3);
+  const sampleDates = [
+    ...new Set(rawDates.filter((d) => parseQifDate(d, dateFormat) !== "")),
+  ].slice(0, 3);
 
   return {
     accountType,
@@ -586,9 +613,12 @@ export function parseQif(
     transferAccounts: Array.from(transferAccountsSet).sort(),
     securities: Array.from(securitiesSet).sort(),
     detectedDateFormat,
+    dateFormatConclusive: isConclusiveDateFormat(rawDates),
     sampleDates,
     openingBalance,
     openingBalanceDate,
+    ...(unreadableDateRows.length > 0 ? { unreadableDateRows } : {}),
+    ...(unreadableAmountRows.length > 0 ? { unreadableAmountRows } : {}),
   };
 }
 
@@ -600,14 +630,40 @@ function normalizeDateSeparators(dateStr: string): string {
   normalized = normalized.replace(/(\d)\s*['"]\s*(\d)/g, "$1/$2");
   // Strip spaces around date separators (Quicken pads single-digit days: "2/ 4/19")
   normalized = normalized.replace(/\s*([/-])\s*/g, "$1");
-  return normalized;
+  // A dot between digits (DD.MM.YYYY) is a date separator too.
+  normalized = normalized.replace(/(\d)\s*\.\s*(?=\d)/g, "$1/");
+  // A compact YYYYMMDD reads as YYYY-MM-DD.
+  return normalized.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
+}
+
+/** True when some order reads the (separator-normalised) date. */
+function readableInAnyOrder(d: string): boolean {
+  return (
+    ["MM/DD/YYYY", "DD/MM/YYYY", "YYYY-MM-DD", "YYYY-DD-MM"] as const
+  ).some((f) => parseQifDate(d, f) !== "");
+}
+
+/** True when a readable date has a part above 12 or an ISO shape, so the order is not a guess. */
+function isConclusiveDateFormat(dates: string[]): boolean {
+  return dates
+    .map(normalizeDateSeparators)
+    .filter(readableInAnyOrder)
+    .some((d) => {
+      if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(d)) return true;
+      const m = d.match(/^(\d{1,2})[-/](\d{1,2})[-/]\d{1,4}$/);
+      return m !== null && (Number(m[1]) > 12 || Number(m[2]) > 12);
+    });
 }
 
 function detectDateFormat(dates: string[]): DateFormat {
   if (dates.length === 0) return "MM/DD/YYYY";
 
   // Normalize separators so apostrophe formats (e.g. DD/MM'YYYY) are handled
-  const normalizedDates = dates.map(normalizeDateSeparators);
+  // A date no order can read (13/45/2026) says nothing about the file's order.
+  const normalizedDates = dates
+    .map(normalizeDateSeparators)
+    .filter(readableInAnyOrder);
+  if (normalizedDates.length === 0) return "MM/DD/YYYY";
 
   // Check for YYYY-MM-DD or YYYY-DD-MM format (ISO-like)
   const isoMatch = normalizedDates[0]?.match(
@@ -655,8 +711,87 @@ function detectDateFormat(dates: string[]): DateFormat {
   return "MM/DD/YYYY";
 }
 
+/** YYYY-MM-DD, or "" when the text is no date of the calendar. */
+function checkedDate(year: string, month: string, day: string): string {
+  const date = `${year}-${month}-${day}`;
+  return Number(year) >= 1 && isCalendarDate(date) ? date : "";
+}
+
+const MONTH_ABBREVIATIONS = [
+  "jan",
+  "feb",
+  "mar",
+  "apr",
+  "may",
+  "jun",
+  "jul",
+  "aug",
+  "sep",
+  "oct",
+  "nov",
+  "dec",
+];
+const FULL_MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+
+/** 1-12 for an English month name (full, 3 letters or "sept"); else 0. */
+function englishMonth(name: string): number {
+  const n = name.toLowerCase();
+  if (n === "sept") return 9;
+  const i =
+    n.length === 3
+      ? MONTH_ABBREVIATIONS.indexOf(n)
+      : FULL_MONTH_NAMES.indexOf(n);
+  return i + 1;
+}
+
+// A space, comma or hyphen (or a run of them) between the parts of a date.
+const NAMED_MDY = /^([A-Za-z]{3,9})\.?[\s,-]+(\d{1,2})[\s,-]+(\d{4}|\d{2})$/;
+const NAMED_DMY = /^(\d{1,2})[\s,-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{4}|\d{2})$/;
+const NAMED_YMD = /^(\d{4})[\s,-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{1,2})$/;
+
+/**
+ * An English month name in any order PostgreSQL reads ("January 15, 2026",
+ * "15-Jan-26", "2026-Jan-15", "Sept 15 2026"); "" when it is none of them. A
+ * two-digit year pivots at 50 as the numeric dates do.
+ */
+function parseNamedMonthDate(dateStr: string): string {
+  if (dateStr.length > 40) return "";
+  let name: string, day: string, year: string;
+  let m: RegExpMatchArray | null;
+  if ((m = dateStr.match(NAMED_MDY))) [, name, day, year] = m;
+  else if ((m = dateStr.match(NAMED_DMY))) [, day, name, year] = m;
+  else if ((m = dateStr.match(NAMED_YMD))) [, year, name, day] = m;
+  else return "";
+  const month = englishMonth(name);
+  if (!month) return "";
+  if (year.length === 2) {
+    year = `${Number(year) > 50 ? 19 : 20}${year}`;
+  }
+  return checkedDate(
+    year,
+    String(month).padStart(2, "0"),
+    day.padStart(2, "0"),
+  );
+}
+
 function parseQifDate(dateStr: string, format?: DateFormat): string {
   dateStr = normalizeDateSeparators(dateStr);
+
+  const named = parseNamedMonthDate(dateStr);
+  if (named) return named;
 
   // Try YYYY-MM-DD or YYYY-DD-MM format (ISO-like)
   let match = dateStr.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
@@ -673,7 +808,7 @@ function parseQifDate(dateStr: string, format?: DateFormat): string {
       day = part3.padStart(2, "0");
     }
 
-    return `${year}-${month}-${day}`;
+    return checkedDate(year, month, day);
   }
 
   // Try MM/DD/YYYY or DD/MM/YYYY format (1-4 digit years)
@@ -701,19 +836,11 @@ function parseQifDate(dateStr: string, format?: DateFormat): string {
       day = part2.padStart(2, "0");
     }
 
-    return `${year}-${month}-${day}`;
+    return checkedDate(year, month, day);
   }
 
-  // Return as-is if can't parse
-  return dateStr;
-}
-
-function parseQifAmount(amountStr: string): number | null {
-  // Remove currency symbols and spaces, then read the grouping and decimal
-  // separators the way the CSV import does ("1,234.56", "-18,36").
-  const cleaned = normalizeAmountSeparators(amountStr.replace(/[$£€\s]/g, ""));
-  const amount = parseFloat(cleaned);
-  return isNaN(amount) ? null : amount;
+  // Never invent a date: the record is reported as unreadable.
+  return "";
 }
 
 /**
@@ -940,6 +1067,10 @@ export interface QifAccountBlock {
   securities: string[];
   openingBalance: number | null;
   openingBalanceDate: string | null;
+  /** Records left out because an amount field cannot be read (see QifParseResult). */
+  unreadableAmountRows?: CsvUnreadableAmountRow[];
+  /** Records left out because the date cannot be read (see QifParseResult). */
+  unreadableDateRows?: CsvUnreadableDateRow[];
 }
 
 /**
@@ -1013,6 +1144,10 @@ export function parseQifFull(
   let currentMoneyAccount: string | null = null;
   let currentSplits: QifSplit[] = [];
   let currentSplit: Partial<QifSplit> | null = null;
+  // See parseQif: the open record's unreadable-amount state and its names.
+  const rec = new QifRecordTracker(parseQifQuantity, truncate);
+  let blockUnreadableAmountRows: CsvUnreadableAmountRow[] = [];
+  let blockUnreadableDateRows: CsvUnreadableDateRow[] = [];
   let blockCategoriesSet = new Set<string>();
   let blockTransferAccountsSet = new Set<string>();
   let blockSecuritiesSet = new Set<string>();
@@ -1057,7 +1192,15 @@ export function parseQifFull(
     if (!currentBlock) return;
 
     // Finalize last transaction if present
-    if (currentTransaction && currentTransaction.date) {
+    if (currentTransaction && !currentTransaction.date) {
+      rec.settleBad();
+      blockUnreadableDateRows.push(
+        rec.unreadableDateRow(
+          currentTransaction,
+          blockRawDates[blockRawDates.length - 1],
+        ),
+      );
+    } else if (currentTransaction) {
       if (currentSplit && currentSplit.category !== undefined) {
         currentSplits.push(currentSplit as QifSplit);
       }
@@ -1066,13 +1209,20 @@ export function parseQifFull(
         currentQRaw !== null &&
         currentTransaction.action?.toLowerCase() === "stksplit"
       ) {
-        currentTransaction.quantity = parseQifQuantity(currentQRaw, true) ?? 0;
+        currentTransaction.quantity = rec.quantityOf(currentQRaw, true);
       }
+
+      rec.settleBad();
 
       settleMoneyActivityAccount(
         currentTransaction,
         currentMoneyAccount,
+        rec.transfers,
+      );
+      rec.keepNames(
+        blockCategoriesSet,
         blockTransferAccountsSet,
+        blockSecuritiesSet,
       );
 
       const isOB =
@@ -1080,9 +1230,11 @@ export function parseQifFull(
         (currentTransaction.isTransfer &&
           currentTransaction.payee?.toLowerCase().includes("opening balance"));
 
-      if (isOB && blockOpeningBalance === null) {
+      if (rec.bad !== null) {
+        blockUnreadableAmountRows.push(rec.unreadableRow(currentTransaction));
+      } else if (isOB && blockOpeningBalance === null) {
         blockOpeningBalance = currentTransaction.amount || 0;
-        blockOpeningBalanceDate = currentTransaction.date;
+        blockOpeningBalanceDate = currentTransaction.date ?? null;
       } else {
         currentTransaction.splits = currentSplits;
         currentBlock.transactions.push(currentTransaction as QifTransaction);
@@ -1095,6 +1247,12 @@ export function parseQifFull(
     currentBlock.securities = Array.from(blockSecuritiesSet).sort();
     currentBlock.openingBalance = blockOpeningBalance;
     currentBlock.openingBalanceDate = blockOpeningBalanceDate;
+    if (blockUnreadableAmountRows.length > 0) {
+      currentBlock.unreadableAmountRows = blockUnreadableAmountRows;
+    }
+    if (blockUnreadableDateRows.length > 0) {
+      currentBlock.unreadableDateRows = blockUnreadableDateRows;
+    }
     accountBlocks.push(currentBlock);
 
     // Reset per-block state
@@ -1110,9 +1268,12 @@ export function parseQifFull(
     blockOpeningBalanceDate = null;
     blockRawDates = [];
     blockTransactionRawDates = [];
+    blockUnreadableAmountRows = [];
+    blockUnreadableDateRows = [];
+    rec.start(0);
   }
 
-  for (const line of lines) {
+  for (const [lineIndex, line] of lines.entries()) {
     if (!line.trim()) continue;
 
     const code = line[0];
@@ -1251,7 +1412,18 @@ export function parseQifFull(
       } else if (code === "D") {
         pendingAccountDesc = truncate(value, FIELD_LIMITS.MEMO);
       } else if (code === "L") {
-        pendingAccountLimit = parseQifAmount(value);
+        // The first numeric token is the limit, whatever text surrounds it
+        // ("Fr. 5000", "5000 (2 cards)", "1,000,000 CAD"); it is normalised
+        // like any amount, and a token that is not a plain number is unknown.
+        let token = value.match(/[-+]?\d[\d.,]*/)?.[0] ?? "";
+        // A trailing separator ends the sentence, not the number ("5000.").
+        while (token.endsWith(".") || token.endsWith(",")) {
+          token = token.slice(0, -1);
+        }
+        const limitText = token ? normalizeAmountSeparators(token) : "";
+        pendingAccountLimit = isPlainAmount(limitText)
+          ? parseFloat(limitText)
+          : null;
       }
       continue;
     }
@@ -1343,6 +1515,7 @@ export function parseQifFull(
       currentMoneyAccount = null;
       currentSplits = [];
       currentSplit = null;
+      rec.start(lineIndex + 1);
     }
 
     if (!currentTransaction) continue;
@@ -1356,7 +1529,11 @@ export function parseQifFull(
 
       case "T":
       case "U":
-        currentTransaction.amount = parseQifAmount(value) ?? 0;
+        rec.setAmount(
+          currentTransaction,
+          value,
+          currentBlock.accountType === "INVESTMENT",
+        );
         break;
 
       case "P": {
@@ -1412,11 +1589,9 @@ export function parseQifFull(
         );
 
         if (isTransfer) {
-          blockTransferAccountsSet.add(
-            truncate(transferAccount, FIELD_LIMITS.CATEGORY),
-          );
+          rec.transfers.add(truncate(transferAccount, FIELD_LIMITS.CATEGORY));
         } else if (category) {
-          blockCategoriesSet.add(truncate(category, FIELD_LIMITS.CATEGORY));
+          rec.categories.add(truncate(category, FIELD_LIMITS.CATEGORY));
         }
         break;
       }
@@ -1440,11 +1615,11 @@ export function parseQifFull(
         };
 
         if (splitParsed.isTransfer) {
-          blockTransferAccountsSet.add(
+          rec.transfers.add(
             truncate(splitParsed.transferAccount, FIELD_LIMITS.CATEGORY),
           );
         } else if (splitParsed.category) {
-          blockCategoriesSet.add(
+          rec.categories.add(
             truncate(splitParsed.category, FIELD_LIMITS.CATEGORY),
           );
         }
@@ -1459,28 +1634,28 @@ export function parseQifFull(
 
       case "$":
         if (currentSplit) {
-          currentSplit.amount = parseQifAmount(value) ?? 0;
+          currentSplit.amount = rec.amountOf(value, true);
         }
         break;
 
       case "Y":
         currentTransaction.security = truncate(value, FIELD_LIMITS.SECURITY);
         if (value) {
-          blockSecuritiesSet.add(truncate(value, FIELD_LIMITS.SECURITY));
+          rec.securities.add(truncate(value, FIELD_LIMITS.SECURITY));
         }
         break;
 
       case "I":
-        currentTransaction.price = parseQifAmount(value) ?? 0;
+        currentTransaction.price = rec.amountOf(value, true);
         break;
 
       case "Q":
         currentQRaw = value;
-        currentTransaction.quantity = parseQifQuantity(value) ?? 0;
+        currentTransaction.quantity = rec.quantityOf(value);
         break;
 
       case "O":
-        currentTransaction.commission = parseQifAmount(value) ?? 0;
+        currentTransaction.commission = rec.amountOf(value, true);
         break;
 
       case "^": {
@@ -1494,17 +1669,30 @@ export function parseQifFull(
           currentQRaw !== null &&
           currentTransaction.action?.toLowerCase() === "stksplit"
         ) {
-          currentTransaction.quantity =
-            parseQifQuantity(currentQRaw, true) ?? 0;
+          currentTransaction.quantity = rec.quantityOf(currentQRaw, true);
         }
+
+        rec.settleBad();
 
         settleMoneyActivityAccount(
           currentTransaction,
           currentMoneyAccount,
-          blockTransferAccountsSet,
+          rec.transfers,
         );
 
-        if (currentTransaction.date) {
+        if (!currentTransaction.date) {
+          blockUnreadableDateRows.push(
+            rec.unreadableDateRow(
+              currentTransaction,
+              blockRawDates[blockRawDates.length - 1],
+            ),
+          );
+        } else {
+          rec.keepNames(
+            blockCategoriesSet,
+            blockTransferAccountsSet,
+            blockSecuritiesSet,
+          );
           const isOB =
             currentTransaction.payee?.toLowerCase() === "opening balance" ||
             (currentTransaction.isTransfer &&
@@ -1512,7 +1700,11 @@ export function parseQifFull(
                 ?.toLowerCase()
                 .includes("opening balance"));
 
-          if (isOB && blockOpeningBalance === null) {
+          if (rec.bad !== null) {
+            blockUnreadableAmountRows.push(
+              rec.unreadableRow(currentTransaction),
+            );
+          } else if (isOB && blockOpeningBalance === null) {
             blockOpeningBalance = currentTransaction.amount || 0;
             blockOpeningBalanceDate = currentTransaction.date;
           } else {
@@ -1566,7 +1758,9 @@ export function parseQifFull(
     return parseQifFull(content, detectedDateFormat);
   }
 
-  const sampleDates = [...new Set(rawDates)].slice(0, 3);
+  const sampleDates = [
+    ...new Set(rawDates.filter((d) => parseQifDate(d, dateFormat) !== "")),
+  ].slice(0, 3);
 
   return {
     categoryDefs,

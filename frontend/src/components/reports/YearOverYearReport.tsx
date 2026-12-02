@@ -34,6 +34,11 @@ import { PartialTotal } from "@/components/ui/PartialTotal";
 import { UnknownAmount } from "@/components/ui/UnknownAmount";
 import { reportTotal, type ConvertedTotal } from "@/lib/currency-total";
 import { CHART_GRID_PROPS, CHART_TOOLTIP_CLASS } from '@/lib/chart-style';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { DateRangeSelector } from '@/components/ui/DateRangeSelector';
+import { Select } from '@/components/ui/Select';
+import { YEAR_OVER_YEAR_RANGES, useYearOverYearWindow } from '@/hooks/useYearOverYearWindow';
+import { YEAR_OVER_YEAR_MIN_YEAR } from '@/lib/report-period';
 
 type YearOverYearSortField = string; // 'name' or any year as a string
 
@@ -84,12 +89,14 @@ export function monthClickRange(
 
 interface YearOverYearTooltipProps {
   active?: boolean;
-  payload?: Array<{ name: string; value: number; color: string }>;
+  /** `value` is `null` for a month the response does not carry. */
+  payload?: Array<{ name: string; value: number | null; color: string }>;
   label?: string;
   formatCurrency: (value: number) => string;
 }
 
 function YearOverYearTooltip({ active, payload, label, formatCurrency }: YearOverYearTooltipProps) {
+  const tCommon = useTranslations('common');
   if (active && payload && payload.length) {
     return (
       <div className={CHART_TOOLTIP_CLASS}>
@@ -98,7 +105,8 @@ function YearOverYearTooltip({ active, payload, label, formatCurrency }: YearOve
         </p>
         {payload.map((entry, index) => (
           <p key={index} className="text-sm" style={{ color: entry.color }}>
-            {entry.name}: {formatCurrency(entry.value)}
+            {entry.name}:{' '}
+            {typeof entry.value === 'number' ? formatCurrency(entry.value) : tCommon('unknownAmount.marker')}
           </p>
         ))}
       </div>
@@ -115,7 +123,18 @@ export function YearOverYearReport() {
   const tCommon = useTranslations('common');
   const formatChartDate = useChartDateFormat();
   const chartRef = useRef<HTMLDivElement>(null);
-  const [yearsToCompare, setYearsToCompare] = useState(2);
+  const yearWindow = useYearOverYearWindow();
+  const { request: yearRequest, isValid: yearWindowValid } = yearWindow;
+  // Custom offers every year from the first the report can cover to this one,
+  // newest first.
+  const yearOptions = useMemo(
+    () =>
+      Array.from({ length: yearWindow.currentYear - YEAR_OVER_YEAR_MIN_YEAR + 1 }, (_, i) => {
+        const year = String(yearWindow.currentYear - i);
+        return { value: year, label: year };
+      }),
+    [yearWindow.currentYear],
+  );
   const [metric, setMetric] = useState<"expenses" | "income" | "savings">(
     "expenses",
   );
@@ -126,8 +145,8 @@ export function YearOverYearReport() {
   );
 
   const { data: response, isLoading, error, reload } = useReportData(
-    () => builtInReportsApi.getYearOverYear(yearsToCompare),
-    [yearsToCompare],
+    () => (yearWindowValid ? builtInReportsApi.getYearOverYear(yearRequest) : Promise.resolve(null)),
+    [yearRequest, yearWindowValid],
   );
 
   const yearData = useMemo<YearData[]>(() => response?.data ?? [], [response]);
@@ -136,18 +155,18 @@ export function YearOverYearReport() {
 
   const chartData = useMemo(() => {
     return Array.from({ length: 12 }, (_, monthIndex) => {
-      const data: { name: string; monthIndex: number; [key: string]: number | string } = {
+      const data: { name: string; monthIndex: number; [key: string]: number | string | null } = {
         name: formatChartDate(new Date(2000, monthIndex, 1), 'MMM'),
         monthIndex,
       };
 
       yearData.forEach((yd) => {
+        // The server's figure as it arrives: the table and the CSV read it, so
+        // it is not rounded to whole units for the bars. A month the response
+        // does not carry is unknown, never a measured zero (spec rule 7): no
+        // bar, a marker in the table, an empty CSV cell.
         const monthData = yd.months.find((m) => m.month === monthIndex + 1);
-        if (monthData) {
-          data[`${yd.year}`] = Math.round(monthData[metric]);
-        } else {
-          data[`${yd.year}`] = 0;
-        }
+        data[`${yd.year}`] = monthData ? monthData[metric] : null;
       });
 
       return data;
@@ -259,58 +278,49 @@ export function YearOverYearReport() {
     });
   };
 
+  // A chart row's figure for one year, or `null` for a month it does not carry.
+  const monthCell = (row: (typeof chartData)[number], year: number): number | null => {
+    const value = row[`${year}`];
+    return typeof value === "number" ? value : null;
+  };
+
   const handleExportCsv = () => {
     const headers = [t('yearOverYear.colMonth'), ...years.map(String)];
     const rows = sortedTableData.map((row) => [
       row.name,
-      ...years.map((year) => Number(row[year]) || 0),
+      ...years.map((year) => monthCell(row, year)),
     ]);
     exportToCsv(`year-over-year-${metric}`, headers, rows);
   };
 
-  if (error) {
-    return <ReportError onRetry={reload} />;
-  }
-
-  if (isLoading) {
-    return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
-        <div className="space-y-4">
-          <Skeleton className="h-8 w-1/3" />
-          <Skeleton className="h-96 w-full" />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       {/* Controls */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4">
+      <div className={`${CARD_CLASS} p-4`}>
         <div className="flex flex-wrap gap-6 items-center">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-              {t('yearOverYear.compareLabel')}
-            </label>
-            <select
-              value={yearsToCompare}
-              onChange={(e) => setYearsToCompare(Number(e.target.value))}
-              className="rounded-md border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 text-sm font-sans"
-            >
-              <option value={2} className="font-sans">
-                {t('yearOverYear.years2')}
-              </option>
-              <option value={3} className="font-sans">
-                {t('yearOverYear.years3')}
-              </option>
-              <option value={4} className="font-sans">
-                {t('yearOverYear.years4')}
-              </option>
-              <option value={5} className="font-sans">
-                {t('yearOverYear.years5')}
-              </option>
-            </select>
-          </div>
+          <DateRangeSelector
+            ranges={YEAR_OVER_YEAR_RANGES}
+            value={yearWindow.range}
+            onChange={yearWindow.setRange}
+            periodNav={yearWindow.periodNav}
+            showCustom
+            customFields={
+              <>
+                <Select
+                  label={tCommon('dateRange.startYear')}
+                  value={String(yearWindow.customStartYear)}
+                  onChange={(e) => yearWindow.setCustomStartYear(Number(e.target.value))}
+                  options={yearOptions}
+                />
+                <Select
+                  label={tCommon('dateRange.endYear')}
+                  value={String(yearWindow.customEndYear)}
+                  onChange={(e) => yearWindow.setCustomEndYear(Number(e.target.value))}
+                  options={yearOptions}
+                />
+              </>
+            }
+          />
           <div className="flex gap-2 items-center">
             {(["expenses", "income", "savings"] as const).map((m) => (
               <button
@@ -344,6 +354,17 @@ export function YearOverYearReport() {
           />
         </div>
       </div>
+      {error ? (
+        <ReportError onRetry={reload} />
+      ) : isLoading ? (
+        <div className={`${CARD_CLASS} p-6`}>
+          <div className="space-y-4">
+            <Skeleton className="h-8 w-1/3" />
+            <Skeleton className="h-96 w-full" />
+          </div>
+        </div>
+      ) : (
+        <>
 
       <PartialDataNotice
         missingCurrencies={response?.missingCurrencies ?? []}
@@ -356,7 +377,7 @@ export function YearOverYearReport() {
         {years.map((year, index) => (
           <div
             key={year}
-            className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4"
+            className={`${CARD_CLASS} p-4`}
             style={{
               borderLeft: `4px solid ${chartSeriesColor(index)}`,
             }}
@@ -403,7 +424,7 @@ export function YearOverYearReport() {
       </div>
 
       {/* Monthly Comparison Chart or Table */}
-      <div ref={chartRef} className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 px-2 py-4 sm:p-6">
+      <div ref={chartRef} className={`${CARD_CLASS} px-2 py-4 sm:p-6`}>
         <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('yearOverYear.monthlyComparisonTitle', { metric: t(`yearOverYear.${metric}`) })}
         </h3>
@@ -443,14 +464,14 @@ export function YearOverYearReport() {
                       {row.name}
                     </td>
                     {years.map((year) => {
-                      const value = Number(row[year]) || 0;
+                      const value = monthCell(row, year);
                       return (
                         <td
                           key={year}
                           className="px-4 py-3 text-right text-sm text-gray-900 dark:text-gray-100 cursor-pointer"
                           onClick={() => handleBarClick(year, row.monthIndex)}
                         >
-                          {formatCurrency(value)}
+                          {value === null ? tCommon("unknownAmount.marker") : formatCurrency(value)}
                         </td>
                       );
                     })}
@@ -507,7 +528,7 @@ export function YearOverYearReport() {
 
       {/* Year-over-Year Change */}
       {years.length >= 2 && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-6">
+        <div className={`${CARD_CLASS} p-6`}>
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
             {t('yearOverYear.yearOverYearChange')}
           </h3>
@@ -582,6 +603,8 @@ export function YearOverYearReport() {
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

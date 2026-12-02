@@ -1,5 +1,6 @@
 'use client';
 
+import { CARD_CLASS } from '@/components/ui/Card';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -28,6 +29,7 @@ import { useFinancialToday } from '@/hooks/useFinancialToday';
 import { useOnUndoRedo } from '@/hooks/useOnUndoRedo';
 import { useOnAiAction } from '@/hooks/useOnAiAction';
 import { usePriceRefresh } from '@/hooks/usePriceRefresh';
+import { useOnAutoPriceRefresh } from '@/hooks/useOnAutoPriceRefresh';
 import { BondRefreshProgress } from '@/components/securities/BondRefreshProgress';
 import { investmentsApi } from '@/lib/investments';
 import { getErrorMessage } from '@/lib/errors';
@@ -246,6 +248,9 @@ function SecurityDetailContent() {
     isRefreshing: isRefreshingPrice,
     triggerManualRefresh: refreshPrices,
   } = usePriceRefresh({ onRefreshComplete: reloadAfterPriceRefresh });
+  // The automatic refresh (every 15 minutes while the site is open, while this
+  // security's market trades) re-reads the quote and the history in place.
+  useOnAutoPriceRefresh(reloadAfterPriceRefresh);
 
   // One signal for every bond section that loads its own data: bumped when a
   // price refresh settles (success, failure or nothing to do), so each re-reads
@@ -369,7 +374,7 @@ function SecurityDetailContent() {
         <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
           <div
             role="alert"
-            className="rounded-lg bg-white p-12 text-center shadow dark:bg-gray-800"
+            className={`${CARD_CLASS} p-12 text-center`}
           >
             <h3 className="mb-2 text-lg font-medium text-gray-900 dark:text-gray-100">
               {error || t('notFound')}
@@ -410,7 +415,6 @@ function SecurityDetailContent() {
           onRefreshPrice={handleRefreshPrice}
           isRefreshingPrice={isRefreshingPrice}
           securities={securities}
-          onSelectSecurity={(id) => router.push(`/securities/${id}`)}
         />
 
         <BondRefreshProgress
@@ -547,7 +551,7 @@ function SecurityDetailContent() {
                 keepMounted
                 className="mt-6"
               >
-                <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800 dark:shadow-gray-700/50">
+                <div className={`${CARD_CLASS} p-4`}>
                   <SecurityTransactionHistory security={security} onChanged={loadData} />
                 </div>
               </TabPanel>
@@ -570,7 +574,7 @@ function SecurityDetailContent() {
                     <h2 className="mb-3 text-lg font-semibold text-gray-900 dark:text-gray-100">
                       {t('bondPrices.title')}
                     </h2>
-                    <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800 dark:shadow-gray-700/50">
+                    <div className={`${CARD_CLASS} p-4`}>
                       <SecurityPriceHistory
                         security={security}
                         onPricesChanged={reloadAfterPriceRefresh}
@@ -586,7 +590,7 @@ function SecurityDetailContent() {
                   keepMounted
                   className="mt-6"
                 >
-                  <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-800 dark:shadow-gray-700/50">
+                  <div className={`${CARD_CLASS} p-4`}>
                     <SecurityPriceHistory
                       security={security}
                       onPricesChanged={reloadAfterPriceRefresh}

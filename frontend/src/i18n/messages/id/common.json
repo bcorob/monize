@@ -20,6 +20,7 @@
     "englishOnly": "Catatan rilis di bawah ini hanya tersedia dalam bahasa Inggris. Monize sendiri, termasuk tur berpanduan, mengikuti pengaturan bahasa Anda."
   },
   "transferPayee": "{direction, select, to {Transfer ke {name}} other {Transfer dari {name}}}",
+  "transferBadge": "Transfer",
   "save": "Simpan",
   "cancel": "Batal",
   "delete": "Hapus",
@@ -79,7 +80,13 @@
   "dateRange": {
     "custom": "Kustom",
     "startDate": "Tanggal Mulai",
-    "endDate": "Tanggal Selesai"
+    "endDate": "Tanggal Selesai",
+    "previousPeriod": "Periode sebelumnya",
+    "nextPeriod": "Periode berikutnya",
+    "choosePeriod": "Periode: {period}. Pilih yang lain",
+    "periods": "Periode",
+    "startYear": "Tahun Mulai",
+    "endYear": "Tahun Selesai"
   },
   "colorPicker": {
     "custom": "Kustom:",
@@ -143,6 +150,10 @@
   "combobox": {
     "createOption": "Buat \"{value}\"",
     "deleteOption": "Hapus \"{value}\""
+  },
+  "iconSelect": {
+    "filter": "Cari...",
+    "noMatches": "Tidak ada yang cocok"
   },
   "passwordInput": {
     "show": "Tampilkan input",
@@ -258,6 +269,10 @@
     "explanation": "Total sebagian: {count, plural, other {# jumlah}} tidak dapat disertakan, sehingga angka yang ditampilkan mengecualikannya. Tidak ada kurs ke {displayCurrency} untuk {currencies}.",
     "explanationExcluded": "Total sebagian: {count, plural, other {# jumlah}} tidak dapat dihitung, sehingga angka yang ditampilkan mengecualikannya."
   },
+  "provisionalTotal": {
+    "srSuffix": "(termasuk jumlah perkiraan)",
+    "explanation": "Termasuk jumlah perkiraan: {count, plural, other {# jumlah dalam angka ini adalah perkiraan}} yang dibuat Monize dengan kurs historis untuk sisi lain dari transfer lintas mata uang. Masing-masing tetap perkiraan sampai file milik akun tersebut diimpor atau jumlahnya dikonfirmasi. Cari is:provisional di transaksi untuk menampilkannya."
+  },
   "unknownAmount": {
     "marker": "—",
     "srLabel": "Jumlah tidak tersedia",
@@ -277,5 +292,37 @@
   },
   "scheduledOverdue": {
     "included": "Termasuk {count, plural, one {# transaksi terjadwal lewat jatuh tempo} other {# transaksi terjadwal lewat jatuh tempo}}"
+  },
+  "recordInUse": {
+    "intro": "Data ini tidak dapat dihapus selama item berikut masih memakainya. Buka salah satu untuk melihatnya:",
+    "kinds": {
+      "transactions": "{count, plural, other {# transaksi}}",
+      "scheduledTransactions": "{count, plural, other {# transaksi terjadwal}}",
+      "warranties": "{count, plural, other {# garansi}}",
+      "emailReceiptParsers": "{count, plural, other {# profil struk email}}",
+      "loanOverpaymentPayee": "{count, plural, other {# akun pinjaman (penerima pembayaran tambahan)}}",
+      "sharedPeople": "{count, plural, other {# orang pengeluaran bersama}}",
+      "sharedPostings": "{count, plural, other {# entri pengeluaran bersama}}",
+      "rules": "{count, plural, other {# aturan}}",
+      "subcategories": "{count, plural, other {# subkategori}}",
+      "budgetLines": "{count, plural, other {# baris anggaran}}",
+      "budgetPeriods": "{count, plural, other {# periode anggaran}}",
+      "payrollDeductionRules": "{count, plural, other {# aturan potongan gaji}}",
+      "loanFees": "{count, plural, other {# biaya pinjaman}}",
+      "loanAccounts": "{count, plural, other {# akun pinjaman}}",
+      "customReports": "{count, plural, other {# laporan kustom}}",
+      "monteCarloScenarios": "{count, plural, other {# skenario Monte Carlo}}",
+      "investmentReports": "{count, plural, other {# laporan investasi}}",
+      "holdings": "{count, plural, other {# kepemilikan}}",
+      "investmentTransactions": "{count, plural, other {# transaksi investasi}}",
+      "gemStrategies": "{count, plural, other {# strategi GEM}}",
+      "securityDocuments": "{count, plural, other {# dokumen sekuritas}}",
+      "bankSyncLinks": "{count, plural, other {# tautan sinkronisasi bank}}",
+      "sharedIntegrations": "{count, plural, other {# integrasi pengeluaran bersama}}",
+      "linkedAccounts": "{count, plural, other {# akun tertaut}}",
+      "securities": "{count, plural, other {# sekuritas}}"
+    },
+    "title": "Tidak dapat menghapus \"{name}\"",
+    "close": "Tutup"
   }
 }

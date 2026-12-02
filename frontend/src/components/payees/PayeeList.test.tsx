@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@/test/render';
 import { PayeeList } from './PayeeList';
 import { Payee } from '@/types/payee';
+import { AxiosError } from 'axios';
 import { useDensityStore } from '@/store/densityStore';
 
 const mockPush = vi.fn();
@@ -22,7 +23,8 @@ const mockPayeesApi = {
   delete: vi.fn().mockResolvedValue(undefined),
 };
 
-vi.mock('@/lib/payees', () => ({
+vi.mock('@/lib/payees', async (importOriginal) => ({
+  payeeInUseHref: (await importOriginal<typeof import('@/lib/payees')>()).payeeInUseHref,
   payeesApi: {
     delete: (...args: any[]) => mockPayeesApi.delete(...args),
   },
@@ -126,7 +128,7 @@ describe('PayeeList', () => {
           icon: null,
           color: '#22c55e',
           effectiveColor: '#22c55e', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false,
+          categoryType: 'expense',
           isSystem: false,
           createdAt: '2026-01-01T00:00:00Z',
         },
@@ -153,7 +155,7 @@ describe('PayeeList', () => {
           icon: null,
           color: '#22c55e',
           effectiveColor: '#22c55e', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false,
+          categoryType: 'expense',
           isSystem: false,
           createdAt: '2026-01-01T00:00:00Z',
         },
@@ -189,7 +191,7 @@ describe('PayeeList', () => {
           icon: null,
           color: '#22c55e',
           effectiveColor: '#22c55e', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false,
+          categoryType: 'expense',
           isSystem: false,
           createdAt: '2026-01-01T00:00:00Z',
         },
@@ -226,6 +228,33 @@ describe('PayeeList', () => {
     render(<PayeeList payees={payees} onEdit={onEdit} onRefresh={onRefresh} />);
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
+  it('shows usageCount, not transactionCount, when the list carries it', () => {
+    // Used only by a schedule: no transactions, but a delete would be refused.
+    const payees = [makePayee({ id: 'p1', name: 'Landlord', transactionCount: 0, usageCount: 6 })];
+
+    render(<PayeeList payees={payees} onEdit={onEdit} onRefresh={onRefresh} />);
+    expect(screen.getAllByText('6').length).toBeGreaterThan(0);
+  });
+
+  it('sorts by usageCount, not transactionCount', () => {
+    const payees = [
+      makePayee({ id: 'p1', name: 'Alpha', transactionCount: 9, usageCount: 1 }),
+      makePayee({ id: 'p2', name: 'Beta', transactionCount: 0, usageCount: 5 }),
+    ];
+
+    const { container } = render(
+      <PayeeList
+        payees={payees}
+        onEdit={onEdit}
+        onRefresh={onRefresh}
+        sortField="count"
+        sortDirection="desc"
+      />,
+    );
+    const names = Array.from(container.querySelectorAll('tbody tr')).map(row => row.querySelector('td button')?.textContent?.trim());
+    expect(names).toEqual(['Beta', 'Alpha']);
   });
 
   it('displays 0 when transactionCount is undefined', () => {
@@ -372,6 +401,39 @@ describe('PayeeList', () => {
     });
   });
 
+  it('shows what still uses the payee, linked, when the delete is refused with 409', async () => {
+    const refusal = Object.assign(new AxiosError('Conflict'), {
+      response: {
+        status: 409,
+        data: {
+          errorCode: 'RECORD_IN_USE',
+          errors: [
+            { kind: 'transactions', count: 2 },
+            { kind: 'warranties', count: 1 },
+            { kind: 'loanOverpaymentPayee', count: 1, ids: ['loan-1'] },
+          ],
+        },
+      },
+    });
+    mockPayeesApi.delete.mockRejectedValueOnce(refusal);
+    const onMerge = vi.fn();
+    const payee = makePayee({ id: 'p1', name: 'Walmart' });
+
+    render(<PayeeList payees={[payee]} onEdit={onEdit} onRefresh={onRefresh} onMerge={onMerge} />);
+    fireEvent.click(screen.getByText('Delete'));
+    const deleteButtons = screen.getAllByText('Delete');
+    fireEvent.click(deleteButtons[deleteButtons.length - 1]);
+
+    expect(await screen.findByText('Cannot delete "Walmart"')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '2 transactions' })).toHaveAttribute('href', '/transactions?payeeId=p1');
+    expect(screen.getByRole('link', { name: '1 warranty' })).toHaveAttribute('href', '/warranties');
+    expect(screen.getByRole('link', { name: /1 loan account/ })).toHaveAttribute('href', '/accounts/loan-1');
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Merge instead' }));
+    expect(onMerge).toHaveBeenCalledWith(payee);
+  });
+
   it('calls onDelete instead of onRefresh when onDelete is provided', async () => {
     const onDeleteFn = vi.fn();
     const payees = [
@@ -455,7 +517,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
       makePayee({ id: 'p2', name: 'Netflix', defaultCategory: null }),
@@ -478,7 +540,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: 'zoo', parent: null, children: [],
           name: 'Apples', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
       makePayee({
@@ -487,7 +549,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-2', userId: 'u', parentId: 'animals', parent: null, children: [],
           name: 'Zebra', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -683,7 +745,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: '#ef4444', effectiveColor: '#ef4444', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -849,7 +911,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -870,7 +932,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -960,7 +1022,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Zoning', description: null, icon: null, color: null, effectiveColor: null, effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
       makePayee({ id: 'p2', name: 'Amazon', defaultCategory: null }),
@@ -1024,7 +1086,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: '#000000', effectiveColor: '#000000', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -1051,7 +1113,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: '#123456', effectiveColor: '#123456', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -1077,7 +1139,7 @@ describe('PayeeList', () => {
         defaultCategory: {
           id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
           name: 'Groceries', description: null, icon: null, color: '#abcdef', effectiveColor: '#abcdef', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-          isIncome: false, isSystem: false, createdAt: '',
+          categoryType: 'expense', isSystem: false, createdAt: '',
         },
       }),
     ];
@@ -1105,7 +1167,7 @@ describe('PayeeList', () => {
       id: 'cat-1', userId: 'u', parentId: null, parent: null, children: [],
       name: 'Groceries', description: null, icon: null, color: '#22c55e',
       effectiveColor: '#22c55e', effectiveIcon: null, autoSign: null, effectiveAutoSign: true,
-      isIncome: false, isSystem: false, createdAt: '',
+      categoryType: 'expense', isSystem: false, createdAt: '',
       ...over,
     },
   });

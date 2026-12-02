@@ -27,8 +27,12 @@ import { SummaryCard, SummaryIcons } from '@/components/ui/SummaryCard';
 import { CollapsibleSummary } from '@/components/ui/CollapsibleSummary';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { PartialTotal } from '@/components/ui/PartialTotal';
+import { sumProvisionalCounts } from '@/lib/provisional-amount';
+import { MoneyFigure } from '@/components/ui/MoneyFigure';
+import { AccountsSummary } from '@/components/accounts/variants/AccountsSummary';
+import { NetWorthBackdrop } from '@/components/accounts/NetWorthBackdrop';
 import { sumConverted, combineTotals } from '@/lib/currency-total';
-import { sumMoney } from '@/lib/format';
+import { getDecimalPlacesForCurrency } from '@/lib/format';
 import { accountCarriesBalance } from '@/lib/account-carries-balance';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { CARD_CLASS } from '@/components/ui/Card';
@@ -82,6 +86,9 @@ function AccountsContent() {
   // already on screen only marks the list busy.
   const [isLoading, setIsLoading] = useState(snapshot === undefined);
   const [isRefreshing, setIsRefreshing] = useState(snapshot !== undefined);
+  // Bumped with every reload after a write, so the net worth history behind
+  // the summary is asked again with the balances the figure over it shows.
+  const [backdropRefreshKey, setBackdropRefreshKey] = useState(0);
   const [summaryCollapsed, setSummaryCollapsed] = useLocalStorage<boolean>(
     SUMMARY_COLLAPSED_KEY,
     false,
@@ -149,6 +156,7 @@ function AccountsContent() {
   // keeps their place in it.
   const loadAccounts = useCallback(() => {
     setIsRefreshing(true);
+    setBackdropRefreshKey((key) => key + 1);
     return fetchAccounts();
   }, [fetchAccounts]);
 
@@ -295,11 +303,13 @@ function AccountsContent() {
       const contributions = accts.map((a) => ({ account: a, value: contributedBalance(a) }));
       const known = contributions.filter((c): c is { account: Account; value: number } => c.value !== null);
       const unknownCount = contributions.length - known.length;
+      // Rounded once, at the places the cards show the reporting currency in.
       const converted = sumConverted(
         known,
         (c) => c.value,
         (c) => c.account.currencyCode,
         convert,
+        getDecimalPlacesForCurrency(defaultCurrency),
       );
       return { ...converted, excludedCount: converted.excludedCount + unknownCount };
     };
@@ -311,21 +321,28 @@ function AccountsContent() {
     });
     // Net worth inherits the incompleteness of both sides: a hole in either
     // makes the difference partial too.
-    const totalBalance = combineTotals(
-      [totalAssets, totalLiabilities],
-      // The difference of two 4dp values is not itself 4dp: round it so the
-      // stored value and the sign test do not carry sub-cent float drift.
-      ([a, l]) => sumMoney([a, -l]),
-    );
+    // The two sides' exact sums, netted and rounded once: the difference of
+    // their two readings can sit a unit off it.
+    const totalBalance = combineTotals([totalAssets, totalLiabilities], [1, -1]);
+
+    // The estimates inside each card: every counted account's balance is in
+    // its side's figure, so its provisional count is too (a mark, never a gap).
+    const assetsProvisionalCount = sumProvisionalCounts(assets);
+    const liabilitiesProvisionalCount = sumProvisionalCounts(liabilities);
 
     return {
       totalBalance,
       totalAssets,
       totalLiabilities,
+      provisional: {
+        netWorth: assetsProvisionalCount + liabilitiesProvisionalCount,
+        assets: assetsProvisionalCount,
+        liabilities: liabilitiesProvisionalCount,
+      },
       accountCount: countLogicalAccounts(activeAccounts),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accounts, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, portfolioFailed, convertToDefault]);
+  }, [accounts, brokerageMarketValues, unpricedHoldingCounts, incompleteHoldingAccountIds, portfolioFailed, convertToDefault, defaultCurrency]);
 
   // Back to the list puts the reader where they left it.
   useRetainScrollPosition(!isLoading);
@@ -339,6 +356,7 @@ function AccountsContent() {
       <main className="px-4 sm:px-6 lg:px-12 pt-6 pb-8">
         <PageHeader
           title={t('page.title')}
+          eyebrow={t('page.eyebrow')}
           subtitle={t('page.subtitle')}
           help='accounts'
           primaryAction={
@@ -358,52 +376,81 @@ function AccountsContent() {
           collapsed={summaryCollapsed}
           onToggle={() => setSummaryCollapsed(!summaryCollapsed)}
         >
+          <AccountsSummary
+            accountCount={summary.accountCount}
+            netWorthNegative={summary.totalBalance.excludedCount === 0 && summary.totalBalance.value < 0}
+            labels={{
+              accounts: t('page.summary.totalActiveAccounts'),
+              netWorth: t('page.summary.netWorth'),
+              assets: t('page.summary.totalAssets'),
+              liabilities: t('page.summary.totalLiabilities'),
+            }}
+            // The net worth's whole history, faintly behind the headline in
+            // the Folio and Pebble styles.
+            netWorthBackdrop={<NetWorthBackdrop refreshKey={backdropRefreshKey} />}
+            netWorth={
+              <PartialTotal total={summary.totalBalance} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.netWorth}>
+                <MoneyFigure amount={summary.totalBalance.value} currencyCode={defaultCurrency} display />
+              </PartialTotal>
+            }
+            assets={
+              <PartialTotal total={summary.totalAssets} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.assets}>
+                <MoneyFigure amount={summary.totalAssets.value} currencyCode={defaultCurrency} display />
+              </PartialTotal>
+            }
+            liabilities={
+              <PartialTotal total={summary.totalLiabilities} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.liabilities}>
+                <MoneyFigure amount={summary.totalLiabilities.value} currencyCode={defaultCurrency} display />
+              </PartialTotal>
+            }
+          >
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
-            <SummaryCard
-              label={t('page.summary.totalActiveAccounts')}
-              value={summary.accountCount}
-              icon={SummaryIcons.accounts}
-            />
-            <SummaryCard
-              label={t('page.summary.netWorth')}
-              value={
-                <PartialTotal total={summary.totalBalance} displayCurrency={defaultCurrency}>
-                  {formatCurrency(summary.totalBalance.value, defaultCurrency)}
-                </PartialTotal>
-              }
-              icon={SummaryIcons.money}
-              valueColor={
-                // A partial net worth has an uncertain sign -- an excluded account
-                // could flip it -- so it is left neutral rather than asserting a
-                // red/blue the subtotal cannot vouch for.
-                summary.totalBalance.excludedCount > 0
-                  ? 'default'
-                  : summary.totalBalance.value >= 0
-                    ? 'blue'
-                    : 'red'
-              }
-            />
-            <SummaryCard
-              label={t('page.summary.totalAssets')}
-              value={
-                <PartialTotal total={summary.totalAssets} displayCurrency={defaultCurrency}>
-                  {formatCurrency(summary.totalAssets.value, defaultCurrency)}
-                </PartialTotal>
-              }
-              icon={SummaryIcons.checkmark}
-              valueColor="green"
-            />
-            <SummaryCard
-              label={t('page.summary.totalLiabilities')}
-              value={
-                <PartialTotal total={summary.totalLiabilities} displayCurrency={defaultCurrency}>
-                  {formatCurrency(summary.totalLiabilities.value, defaultCurrency)}
-                </PartialTotal>
-              }
-              icon={SummaryIcons.cross}
-              valueColor="red"
-            />
-          </div>
+              <SummaryCard
+                label={t('page.summary.totalActiveAccounts')}
+                value={summary.accountCount}
+                icon={SummaryIcons.accounts}
+              />
+              <SummaryCard
+                label={t('page.summary.netWorth')}
+                value={
+                  <PartialTotal total={summary.totalBalance} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.netWorth}>
+                    {formatCurrency(summary.totalBalance.value, defaultCurrency)}
+                  </PartialTotal>
+                }
+                icon={SummaryIcons.money}
+                valueColor={
+                  // A partial net worth has an uncertain sign -- an excluded account
+                  // could flip it -- so it is left neutral rather than asserting a
+                  // red/blue the subtotal cannot vouch for.
+                  summary.totalBalance.excludedCount > 0
+                    ? 'default'
+                    : summary.totalBalance.value >= 0
+                      ? 'blue'
+                      : 'red'
+                }
+              />
+              <SummaryCard
+                label={t('page.summary.totalAssets')}
+                value={
+                  <PartialTotal total={summary.totalAssets} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.assets}>
+                    {formatCurrency(summary.totalAssets.value, defaultCurrency)}
+                  </PartialTotal>
+                }
+                icon={SummaryIcons.checkmark}
+                valueColor="green"
+              />
+              <SummaryCard
+                label={t('page.summary.totalLiabilities')}
+                value={
+                  <PartialTotal total={summary.totalLiabilities} displayCurrency={defaultCurrency} provisionalCount={summary.provisional.liabilities}>
+                    {formatCurrency(summary.totalLiabilities.value, defaultCurrency)}
+                  </PartialTotal>
+                }
+                icon={SummaryIcons.cross}
+                valueColor="red"
+              />
+            </div>
+          </AccountsSummary>
         </CollapsibleSummary>
 
         {/* Form Modal */}

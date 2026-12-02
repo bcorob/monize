@@ -13,7 +13,8 @@
     "summaryNetUnpriceable": "Không thể xác định số tiền của một hoặc nhiều lịch trình",
     "summaryDueNow": "Đến hạn ngay",
     "loadingText": "Đang tải giao dịch theo lịch...",
-    "chartUnavailable": "Biểu đồ tạm thời không khả dụng"
+    "chartUnavailable": "Biểu đồ tạm thời không khả dụng",
+    "eyebrow": "Định kỳ"
   },
   "viewTabs": {
     "filterLabel": "Loại lịch",
@@ -58,7 +59,9 @@
     "untitledTransaction": "Giao tác",
     "tooltipEstimated": "(ước tính)",
     "unavailableUnknownEstimates": "Chưa thể hiển thị dự báo này: số tiền ước tính của một hóa đơn trong đó chưa biết, và số dư dự kiến được xây dựng trên mọi ngày trước đó. Hãy nhập số tiền của lần đó, hoặc tắt Ước tính trên hóa đơn.",
-    "unknownEstimateItem": "{name}: {reason}"
+    "unknownEstimateItem": "{name}: {reason}",
+    "unavailableUnknownLoanCredits": "Chưa thể hiển thị dự báo này: sau lần xảy ra tiếp theo, phần của khoản trả nợ vay đi vào khoản vay phụ thuộc vào số dư khoản vay, mà số dư dự kiến không thể tính ở đây. Bị ảnh hưởng: {names}.",
+    "unavailableCrossCurrencyCredits": "Chưa thể hiển thị dự báo này: một phần khoản thanh toán đi vào tài khoản bằng loại tiền khác, và số tiền nhận được được xác định khi khoản thanh toán được ghi nhận, nên không thể dự báo trước. Bị ảnh hưởng: {names}."
   },
   "calendar": {
     "days": {
@@ -83,5 +86,12 @@
     "exportButton": "Xuất",
     "exportTitle": "Xuất hóa đơn và tiền gửi sang CSV",
     "exported": "{count, plural, one {Đã xuất # lịch} other {Đã xuất # lịch}}"
+  },
+  "outlook": {
+    "title": "Mười bốn ngày tới",
+    "stripLabel": "Hóa đơn và khoản gửi đã lên lịch trong mười bốn ngày tới: tiền vào ở trên đường kẻ, tiền ra ở dưới",
+    "today": "Hôm nay",
+    "nextUpOn": "Sắp tới, {date}",
+    "daysLabel": "Mười bốn ngày tới, mỗi ngày một thẻ"
   }
 }

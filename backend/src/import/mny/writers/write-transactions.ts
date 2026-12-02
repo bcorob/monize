@@ -2,9 +2,15 @@ import { EntityManager } from "typeorm";
 import { Transaction } from "../../../transactions/entities/transaction.entity";
 import { TransactionSplit } from "../../../transactions/entities/transaction-split.entity";
 import { SplitKind } from "../../../transactions/entities/split-kind.enum";
-import { roundMoney } from "../../../common/round.util";
+import { FIAT_MONEY_DECIMALS, roundMoney } from "../../../common/round.util";
 import { MappedTransaction } from "../model/mny-import-model";
 import { INSERT_CHUNK_SIZE, chunk } from "./chunk";
+import type { CategoryHolder } from "../../../categories/category-fit";
+import {
+  fitMnyCategory,
+  mnyCategoryLeftOff,
+  type MnyCategoryInput,
+} from "./fit-mny-category";
 import {
   TagLink,
   tagIdsFor,
@@ -28,7 +34,7 @@ import {
 
 export { INSERT_CHUNK_SIZE };
 
-export interface WriteTransactionsInput {
+export interface WriteTransactionsInput extends MnyCategoryInput {
   readonly transactions: readonly MappedTransaction[];
   /** Import-local account key -> Monize account id. */
   readonly accountIdByKey: ReadonlyMap<string, string>;
@@ -45,11 +51,21 @@ export interface WriteTransactionsInput {
   readonly tagIdByHandle: ReadonlyMap<number, string>;
   /** Called after each chunk, so the wizard's progress bar moves. */
   readonly onProgress?: (processed: number, total: number) => Promise<void>;
+  /**
+   * Currency code -> the places a split leg is written at (`MnyParsedFile.moneyPlaces`).
+   * Absent, or a code it does not name: four, the Money behaviour.
+   */
+  readonly moneyPlaces?: ReadonlyMap<string, number>;
 }
 
 export interface WrittenTransactions {
   readonly transactionsCreated: number;
   readonly splitsCreated: number;
+  /**
+   * Rows and split lines whose Transfer category was left off: a category
+   * row or line takes only Income or Expense (INV-CATEGORY-001).
+   */
+  readonly categoriesNotFitting: number;
   readonly linksApplied: number;
   /** Tag links written, on transactions and on split legs together. */
   readonly tagLinksApplied: number;
@@ -94,7 +110,8 @@ export async function writeTransactions(
         transactionDate: transaction.transactionDate,
         amount: transaction.amount,
         currencyCode: transaction.currencyCode,
-        exchangeRate: 1,
+        exchangeRate: transaction.exchangeRate,
+        reconciledDate: transaction.reconciledDate ?? null,
         status: transaction.status,
         payeeId:
           transaction.payeeHandle === null
@@ -104,11 +121,11 @@ export async function writeTransactions(
           transaction.payeeHandle === null
             ? null
             : (input.payeeNameByHandle.get(transaction.payeeHandle) ?? null),
-        categoryId:
-          transaction.categoryHandle === null
-            ? null
-            : (input.categoryIdByHandle.get(transaction.categoryHandle) ??
-              null),
+        categoryId: fitMnyCategory(
+          input,
+          transaction.categoryHandle,
+          rowHolder(transaction),
+        ),
         description: transaction.description,
         referenceNumber: transaction.referenceNumber,
         isSplit: transaction.splits.length > 0,
@@ -148,6 +165,23 @@ export async function writeTransactions(
   return {
     transactionsCreated: writable.length,
     splitsCreated: splits.created,
+    categoriesNotFitting:
+      writable.filter((transaction) =>
+        mnyCategoryLeftOff(
+          input,
+          transaction.categoryHandle,
+          rowHolder(transaction),
+        ),
+      ).length +
+      writable
+        .flatMap((transaction) => transaction.splits)
+        .filter((split) =>
+          mnyCategoryLeftOff(
+            input,
+            split.categoryHandle,
+            lineHolder(split, input),
+          ),
+        ).length,
     linksApplied,
     tagLinksApplied: tagLinks + splitTagLinks,
     affectedAccountIds,
@@ -195,6 +229,27 @@ async function backPatchLinks(
   return links.length;
 }
 
+/** What holds a Money row's category: a transfer, or a category row. */
+function rowHolder(transaction: MappedTransaction): CategoryHolder {
+  return transaction.isTransfer ? "transfer" : "category";
+}
+
+/**
+ * What holds a split line's category. A transfer line whose account did not
+ * import is written as a category line (`writeSplits`), so it is fitted as
+ * the line it will be.
+ */
+function lineHolder(
+  split: MappedTransaction["splits"][number],
+  input: WriteTransactionsInput,
+): CategoryHolder {
+  return split.kind === SplitKind.TRANSFER &&
+    split.transferAccountKey &&
+    input.accountIdByKey.has(split.transferAccountKey)
+    ? "transfer"
+    : "category";
+}
+
 /**
  * Inserts split legs after every transaction exists, so a transfer split can
  * carry its `linked_transaction_id` straight away.
@@ -213,10 +268,11 @@ async function writeSplits(
       id: split.id,
       transactionId: transaction.id,
       kind: split.kind,
-      categoryId:
-        split.categoryHandle === null
-          ? null
-          : (input.categoryIdByHandle.get(split.categoryHandle) ?? null),
+      categoryId: fitMnyCategory(
+        input,
+        split.categoryHandle,
+        lineHolder(split, input),
+      ),
       transferAccountId: split.transferAccountKey
         ? (input.accountIdByKey.get(split.transferAccountKey) ?? null)
         : null,
@@ -225,7 +281,10 @@ async function writeSplits(
         inserted.has(split.linkedTransactionId)
           ? split.linkedTransactionId
           : null,
-      amount: roundMoney(split.amount),
+      amount: roundMoney(
+        split.amount,
+        input.moneyPlaces?.get(transaction.currencyCode) ?? FIAT_MONEY_DECIMALS,
+      ),
       memo: split.memo,
     })),
   );
@@ -255,6 +314,8 @@ async function writeSplits(
 export async function writeAccountBalances(
   manager: EntityManager,
   balances: ReadonlyMap<string, number>,
+  /** Account id -> places; absent, or an id it does not name: four (Money). */
+  placesById?: ReadonlyMap<string, number>,
 ): Promise<number> {
   const entries = [...balances];
   if (entries.length === 0) {
@@ -271,7 +332,10 @@ export async function writeAccountBalances(
       `UPDATE accounts SET current_balance = v.balance
          FROM (VALUES ${values}) AS v(id, balance)
         WHERE accounts.id = v.id`,
-      batch.flatMap(([id, balance]) => [id, roundMoney(balance)]),
+      batch.flatMap(([id, balance]) => [
+        id,
+        roundMoney(balance, placesById?.get(id) ?? FIAT_MONEY_DECIMALS),
+      ]),
     );
   }
 

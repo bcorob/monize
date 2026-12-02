@@ -233,6 +233,14 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
     scopeToUser: true,
   },
   {
+    // After `investment_transactions` (NOT NULL, ON DELETE CASCADE) and
+    // `categories`. The commission of the row it belongs to is the sum of its
+    // lines, checked at the restore's commit (INV-CHARGE-001).
+    table: "investment_transaction_charges",
+    countKey: "investmentTransactionCharges",
+    scopeToUser: true,
+  },
+  {
     table: "loan_rate_changes",
     countKey: "loanRateChanges",
     scopeToUser: true,
@@ -356,6 +364,14 @@ export const RESTORE_PLAN: ReadonlyArray<RestoreStep> = [
   {
     table: "gem_strategy_signals",
     countKey: "gemStrategySignals",
+    scopeToUser: true,
+  },
+  // The deleted-transactions audit: references only `users`, so any position is
+  // FK-safe. Last, so the restore's own transaction inserts cannot match a
+  // record by id (the AFTER INSERT trigger stamps `restored_at`).
+  {
+    table: "deleted_transactions",
+    countKey: "deletedTransactions",
     scopeToUser: true,
   },
 ];

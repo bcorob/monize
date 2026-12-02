@@ -25,7 +25,14 @@ export class ExecuteReportDto {
 // Response interfaces
 export interface AggregatedDataPoint {
   label: string;
-  value: number;
+  /**
+   * The figure in {@link ReportResult.currency}. A variance is null when the plan
+   * cannot be valued. It is also null on a listed
+   * transaction (metric NONE, no grouping) with no rate into it on its date:
+   * the row stays listed under its own `accountAmount` so it can be matched
+   * against a statement, and is in no total (`excludedCount` counts it).
+   */
+  value: number | null;
   id?: string;
   color?: string;
   percentage?: number;
@@ -37,6 +44,8 @@ export interface AggregatedDataPoint {
   memo?: string;
   category?: string;
   account?: string;
+  /** The row's own tags (and, for a split line, its own plus the parent's), joined for display. */
+  tags?: string;
   /**
    * The row's own amount in its account's currency, unconverted, signed as
    * `value` is; `accountCurrency` names its currency. A column of these holds
@@ -51,10 +60,22 @@ export interface AggregatedDataPoint {
    */
   originalAmount?: number;
   originalCurrency?: string;
+  /**
+   * Set when a budget variance is unpriced or a transfer group has
+   * amounts it could not convert.
+   */
+  incomplete?: true;
+  /** The known part of a group whose `value` is withheld (`incomplete`). */
+  knownValue?: number;
   // Budget variance fields (for BUDGET_VARIANCE metric)
   budgeted?: number;
   actual?: number;
 }
+
+/**
+ * A data point whose value is known in the reporting currency.
+ */
+export type KnownDataPoint = AggregatedDataPoint & { value: number };
 
 export interface ReportTimeframe {
   startDate: string;
@@ -64,25 +85,46 @@ export interface ReportTimeframe {
 
 export interface ReportSummary {
   /**
-   * Sum of `data`, or `null` when any row could not be converted into
-   * {@link ReportResult.currency} -- a missing rate makes the total unknowable,
-   * never smaller. `knownTotal` carries the part that did convert. The count
-   * metric sums counts, which need no rate, so it is never `null`.
+   * The report's total, rounded once from the underlying sums. Under a signed
+   * tag total each component contributes once even if several tag rows show it.
+   * For disjoint groups the figure is the sum before row-level rounding (so it
+   * can sit a ten-thousandth from the sum of the rounded values,
+   * docs/specs/report-rounding-and-aggregation.md rule 4), or `null` when any
+   * row could not be converted into {@link ReportResult.currency} -- a missing
+   * rate makes the total unknowable, never smaller. `knownTotal` carries the
+   * part that did convert. The count metric sums counts, which need no rate,
+   * so it is `null` only for a truncated read.
    */
   total: number | null;
   /**
-   * Sum of `data`. Equals `total` when nothing was excluded; otherwise it is a
-   * subtotal and must be labelled as one, never under "Total".
+   * The known part of the same report population, rounded once. Equals `total` when
+   * nothing was excluded; otherwise it is a subtotal and must be labelled as
+   * one, never under "Total".
    */
   knownTotal: number;
-  /** Rows counted in `data`; rows left out for want of a rate are not in it. */
+  /**
+   * Rows counted in the report population (once across overlapping tags for
+   * signed totals). An ordinary overall average counts distinct qualifying
+   * parent transactions. Rows left out for want of a rate are not in it,
+   * except on a transaction list, which lists them with a `null` value.
+   */
   count: number;
   /** `null` with `total`: a mean over the rows that converted is not the mean. */
   average: number | null;
+  /**
+   * How many provisional transfer amounts (`amountIsProvisional`: Monize's
+   * estimate until the other account's file is imported or the amount is
+   * confirmed) are inside `total` / `knownTotal`. The figures include them;
+   * nothing is withheld for it. A row left out for want of a rate is not
+   * counted, and the count metric, which sums no amount, is always 0.
+   */
+  provisionalCount: number;
 }
 
 export interface ReportResult {
   reportId: string;
+  /** Present for aggregates computed from signed postings, including average numerators. */
+  signedTotal?: true;
   name: string;
   viewType: string;
   groupBy: string;
@@ -96,15 +138,18 @@ export interface ReportResult {
    * are in none of the figures. Empty when the report is complete.
    */
   missingCurrencies: string[];
+  /** Income-to-budget pairs missing from a percentage plan in the selected window. */
+  budgetIncomeMissingRatePairs?: string[];
   /**
-   * How many rows (or split lines) were left out for want of a rate: those
-   * with none, and those of the same currency in the same group and category
-   * that left with them where no other group kept them, so a refund struck on
-   * a day with no rate never leaves its debit standing alone. The amounts of a
-   * part with no rate could not be converted as a whole, as a built-in
-   * report's group with a day no rate reaches cannot.
+   * Rows (or split lines) excluded because a rate was missing. Signed TOTAL_AMOUNT
+   * excludes the incomplete category/currency across every display group and
+   * counts each affected component once. The ordinary overall average uses
+   * the same exclusions in its numerator. Other metrics retain their group-level
+   * conversion policy.
    */
   excludedCount: number;
+  /** {@link ReportSummary.provisionalCount}, beside the other completeness fields. */
+  provisionalCount: number;
   /**
    * True when the row limit cut the read short (the newest rows are the ones
    * dropped): every figure is then a subtotal and `summary.total` is `null`.

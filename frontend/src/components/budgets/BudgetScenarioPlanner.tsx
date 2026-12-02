@@ -4,10 +4,15 @@ import { useState, useMemo, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
 import { gainLossColor } from '@/lib/format';
 import type { CategoryBreakdown } from '@/types/budget';
+import { CARD_CLASS } from '@/components/ui/Card';
+import { UnknownAmount } from '@/components/ui/UnknownAmount';
 
 interface BudgetScenarioPlannerProps {
   categories: CategoryBreakdown[];
-  totalIncome: number;
+  /** `null` when an income row had no exchange rate: the savings figures are unknown. */
+  totalIncome: number | null;
+  /** The translated cause shown beside an unknown figure. */
+  partialReason?: string;
   formatCurrency: (amount: number) => string;
   onApplyChanges?: (changes: Array<{ budgetCategoryId: string; amount: number }>) => void;
 }
@@ -23,6 +28,7 @@ interface ScenarioCategory {
 export function BudgetScenarioPlanner({
   categories,
   totalIncome,
+  partialReason,
   formatCurrency,
   onApplyChanges,
 }: BudgetScenarioPlannerProps) {
@@ -80,9 +86,9 @@ export function BudgetScenarioPlanner({
     [scenarioCategories],
   );
 
-  const originalSavings = totalIncome - originalTotal;
-  const adjustedSavings = totalIncome - adjustedTotal;
-  const savingsDifference = adjustedSavings - originalSavings;
+  // The difference needs no income, so it stays known; the savings do.
+  const adjustedSavings = totalIncome === null ? null : totalIncome - adjustedTotal;
+  const savingsDifference = originalTotal - adjustedTotal;
 
   const hasChanges = useMemo(
     () =>
@@ -113,7 +119,7 @@ export function BudgetScenarioPlanner({
 
   if (expenseCategories.length === 0) {
     return (
-      <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+      <div className={`${CARD_CLASS} p-4 sm:p-6`}>
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">
           {t('scenarioPlanner.title')}
         </h2>
@@ -125,7 +131,7 @@ export function BudgetScenarioPlanner({
   }
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-lg shadow dark:shadow-gray-700/50 p-4 sm:p-6">
+    <div className={`${CARD_CLASS} p-4 sm:p-6`}>
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
           {t('scenarioPlanner.title')}
@@ -177,11 +183,11 @@ export function BudgetScenarioPlanner({
           <p className="text-xs text-gray-500 dark:text-gray-400">{t('scenarioPlanner.projectedSavings')}</p>
           <p
             className={`text-base font-semibold ${
-              gainLossColor(adjustedSavings)
+              adjustedSavings === null ? 'text-gray-500 dark:text-gray-400' : gainLossColor(adjustedSavings)
             }`}
             data-testid="projected-savings"
           >
-            {formatCurrency(adjustedSavings)}
+            {adjustedSavings === null ? <UnknownAmount reasonText={partialReason} /> : formatCurrency(adjustedSavings)}
           </p>
         </div>
         <div className="bg-gray-50 dark:bg-gray-900/40 rounded-lg p-3">

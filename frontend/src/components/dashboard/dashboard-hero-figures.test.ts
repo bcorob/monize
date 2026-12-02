@@ -36,6 +36,18 @@ describe('heroSnapshot', () => {
     expect(snap?.netWorth.missingCurrencies).toEqual(['EUR']);
   });
 
+  it('carries each figure\'s estimated-amount count, an absent one as none', () => {
+    const snap = heroSnapshot([
+      month('2026-11', 1000, 400, { provisionalCount: 1, assetsProvisionalCount: 1, liabilitiesProvisionalCount: 0 }),
+    ]);
+    expect(snap?.provisional).toEqual({ netWorth: 1, assets: 1, liabilities: 0 });
+    expect(heroSnapshot([month('2026-11', 1000, 400)])?.provisional).toEqual({
+      netWorth: 0,
+      assets: 0,
+      liabilities: 0,
+    });
+  });
+
   it('treats absent flags as no information, not as incomplete', () => {
     const snap = heroSnapshot([month('2026-11', 10, 0)]);
     expect(snap?.netWorth.excludedCount).toBe(0);
@@ -59,6 +71,15 @@ describe('heroMonthChange', () => {
     expect(change?.amount).toBe(0.2);
     const precise = heroMonthChange([month('2026-10', 1000.25, 0), month('2026-11', 1012.7575, 0)], 4);
     expect(precise?.amount).toBe(12.5075);
+  });
+
+  it("reads the server's change rather than the difference of two readings (issue #2410)", () => {
+    // 100.006 and 100.014 both read 100.01; the change itself, 0.008, reads 0.01.
+    const change = heroMonthChange(
+      [month('2026-10', 100.01, 0, { netWorthChange: null }), month('2026-11', 100.01, 0, { netWorthChange: 0.01 })],
+      4,
+    );
+    expect(change?.amount).toBe(0.01);
   });
 
   it('has no percentage over a zero month', () => {

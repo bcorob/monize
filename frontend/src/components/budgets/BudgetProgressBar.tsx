@@ -1,11 +1,25 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { clamp } from '@/lib/clamp';
+import { useNumberFormat } from '@/hooks/useNumberFormat';
 
 interface BudgetProgressBarProps {
   percentUsed: number;
   pacePercent?: number;
   showPaceMarker?: boolean;
+}
+
+/**
+ * How far through its budget the bar is, as the `data-level` a UI style reads
+ * (`ui-styles-kit.css`): Folio draws the bar in ink and only an overspend in
+ * the loss colour, so it needs the level, not the colour class.
+ */
+function getLevel(percent: number): 'over' | 'high' | 'warn' | 'ok' {
+  if (percent >= 100) return 'over';
+  if (percent >= 90) return 'high';
+  if (percent >= 75) return 'warn';
+  return 'ok';
 }
 
 function getBarColor(percent: number): string {
@@ -21,28 +35,33 @@ export function BudgetProgressBar({
   showPaceMarker = false,
 }: BudgetProgressBarProps) {
   const t = useTranslations('budgets');
-  const clampedPercent = Math.min(Math.max(percentUsed, 0), 100);
+  const { formatPercentTrimmed } = useNumberFormat();
+  const clampedPercent = clamp(percentUsed, 0, 100);
+  const outsideBar = percentUsed !== clampedPercent;
+  const formattedPercent = formatPercentTrimmed(outsideBar ? percentUsed : Math.round(percentUsed));
   const barColor = getBarColor(percentUsed);
   const pacePosition = pacePercent !== undefined
-    ? Math.min(Math.max(pacePercent, 0), 100)
+    ? clamp(pacePercent, 0, 100)
     : undefined;
 
   return (
-    <div className="relative w-full h-3 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+    <div className="ui-meter relative w-full h-3 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
       <div
-        className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+        className={`ui-meter-fill h-full rounded-full transition-all duration-300 ${barColor}`}
+        data-level={getLevel(percentUsed)}
         style={{ width: `${clampedPercent}%` }}
         role="progressbar"
-        aria-valuenow={Math.round(percentUsed)}
+        aria-valuenow={Math.round(clampedPercent)}
+        aria-valuetext={outsideBar ? formattedPercent : undefined}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-label={t('progressBar.ariaLabel', { percent: String(Math.round(percentUsed)) })}
+        aria-label={t('progressBar.ariaLabel', { percent: formattedPercent })}
       />
       {showPaceMarker && pacePosition !== undefined && (
         <div
-          className="absolute top-0 h-full w-px bg-gray-500/60 dark:bg-gray-400/60"
+          className="ui-meter-pace absolute top-0 h-full w-px bg-gray-500/60 dark:bg-gray-400/60"
           style={{ left: `${pacePosition}%` }}
-          title={t('progressBar.paceMarkerTitle', { percent: String(Math.round(pacePosition)) })}
+          title={t('progressBar.paceMarkerTitle', { percent: formatPercentTrimmed(Math.round(pacePosition)) })}
           data-testid="pace-marker"
         />
       )}

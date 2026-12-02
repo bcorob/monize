@@ -54,7 +54,7 @@ const makeCategory = (overrides: Partial<Category> = {}): Category =>
     icon: null,
     color: '#ff8800',
     effectiveColor: '#ff8800',
-    isIncome: false,
+    categoryType: 'expense',
     isSystem: false,
     createdAt: '2024-01-01',
     ...overrides,
@@ -117,6 +117,32 @@ describe('CategoryInfoWidget', () => {
     });
   });
 
+  it('notes the estimated amounts the period figures include', async () => {
+    mockedTransactions.getSummary.mockResolvedValue({
+      totalIncome: 0,
+      totalExpenses: 800,
+      netCashFlow: -800,
+      transactionCount: 20,
+      provisionalCount: 1,
+      lastTransactionDate: '2026-06-20',
+      byCurrency: {
+        CAD: { totalIncome: 0, totalExpenses: 800, netCashFlow: -800, transactionCount: 20 },
+      },
+    });
+    await renderWidget();
+    expect(screen.getByText('CAD 800.00')).toBeInTheDocument();
+    expect(screen.getByTestId('provisional-data-notice')).toHaveTextContent(
+      '1 amount in these figures is an estimate',
+    );
+    expect(screen.queryByTestId('provisional-mark')).not.toBeInTheDocument();
+  });
+
+  it('notes nothing without a provisional count', async () => {
+    await renderWidget();
+    expect(screen.getByText('CAD 800.00')).toBeInTheDocument();
+    expect(screen.queryByTestId('provisional-data-notice')).not.toBeInTheDocument();
+  });
+
   it('shows the category name, badge, swatch and headline total', async () => {
     await renderWidget();
 
@@ -170,15 +196,26 @@ describe('CategoryInfoWidget', () => {
         },
       },
     });
-    await renderWidget({ category: makeCategory({ isIncome: true }) });
+    await renderWidget({ category: makeCategory({ categoryType: 'income' }) });
 
     expect(screen.getByText('CAD 4750.00')).toBeInTheDocument();
     expect(screen.queryByText('CAD 5000.00')).not.toBeInTheDocument();
   });
 
+  it.each([[-50, 0], [150, 100]])('separates the signed %s percent from the bounded budget bar', async (percentUsed, position) => {
+    mockedBudgets.getCategoryBudgetStatus.mockResolvedValue({
+      'c-1': { budgeted: 100, spent: percentUsed, remaining: 100 - percentUsed, percentUsed },
+    });
+    await renderWidget();
+    const bar = screen.getByRole('progressbar');
+    expect(bar).toHaveAttribute('aria-valuenow', String(position));
+    expect(bar).toHaveAttribute('aria-valuetext', `${percentUsed}%`);
+    expect(bar.firstElementChild).toHaveStyle({ width: `${position}%` });
+  });
+
   it('shows earned labels for income categories and hides the budget bar', async () => {
     await renderWidget({
-      category: makeCategory({ isIncome: true }),
+      category: makeCategory({ categoryType: 'income' }),
     });
 
     expect(screen.getByText('Income')).toBeInTheDocument();
@@ -192,6 +229,25 @@ describe('CategoryInfoWidget', () => {
     expect(screen.getByText("This Month's Budget")).toBeInTheDocument();
     expect(screen.getByText('CAD 800.00 of CAD 1000.00')).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '80');
+  });
+
+  it('draws a partial budget as unknown, with no progress bar (audit #2365 p)', async () => {
+    mockedBudgets.getCategoryBudgetStatus.mockResolvedValue({
+      'c-1': {
+        budgeted: 1000,
+        spent: 20,
+        remaining: 980,
+        percentUsed: 2,
+        valuationComplete: false,
+        missingRatePairs: ['QQQ->USD'],
+      },
+    });
+    await renderWidget();
+
+    expect(screen.getByText("This Month's Budget")).toBeInTheDocument();
+    expect(screen.queryByText('CAD 20.00 of CAD 1000.00')).not.toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('unknown-amount').length).toBeGreaterThanOrEqual(1);
   });
 
   it('hides the budget section when the category has no active budget', async () => {

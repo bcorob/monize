@@ -14,12 +14,17 @@ import { TagKeyBreakdownChart } from '@/components/transactions/TagKeyBreakdownC
 import { ListBottomPager } from '@/components/ui/ListBottomPager';
 import { TransactionList } from '@/components/transactions/TransactionList';
 import dynamic from 'next/dynamic';
+import { TransactionFormPlaceholder } from '@/components/transactions/TransactionFormPlaceholder';
+import { QuickAddDialogPlaceholder } from '@/components/transactions/quick-add/QuickAddDialogPlaceholder';
 
-const TransactionForm = dynamic(() => import('@/components/transactions/TransactionForm').then(m => m.TransactionForm), { ssr: false });
+const TransactionForm = dynamic(() => import('@/components/transactions/TransactionForm').then(m => m.TransactionForm), { ssr: false, loading: TransactionFormPlaceholder });
 const ScheduledTransactionForm = dynamic(() => import('@/components/scheduled-transactions/ScheduledTransactionForm').then(m => m.ScheduledTransactionForm), { ssr: false });
 const PayeeForm = dynamic(() => import('@/components/payees/PayeeForm').then(m => m.PayeeForm), { ssr: false });
 const CategoryForm = dynamic(() => import('@/components/categories/CategoryForm').then(m => m.CategoryForm), { ssr: false });
+const ReportBulkReview = dynamic(() => import('@/components/transactions/ReportBulkReview').then(m => m.ReportBulkReview), { ssr: false });
 const BulkUpdateModal = dynamic(() => import('@/components/transactions/BulkUpdateModal').then(m => m.BulkUpdateModal), { ssr: false });
+// Loaded the first time Quick Add opens, so the register keeps the bundle it had.
+const QuickAddDialog = dynamic(() => import('@/components/transactions/quick-add/QuickAddDialog').then(m => m.QuickAddDialog), { ssr: false, loading: QuickAddDialogPlaceholder });
 // Reserve the chart card's height while the chunk loads so the rest of the
 // page (filter row, table) doesn't jump down when the chart hydrates.
 const ChartLoadingPlaceholder = () => (
@@ -79,11 +84,22 @@ import { useAuthStore } from '@/store/authStore';
 import { useFormModal } from '@/hooks/useFormModal';
 import { useCommandPaletteStore, type NewTransactionPayee } from '@/store/commandPaletteStore';
 import { useMobileAddAction } from '@/store/mobileAddActionStore';
+import { useTourStore } from '@/store/tourStore';
+import { useViewDefault } from '@/hooks/useViewDefault';
+import { BUILT_IN_VIEW_DEFAULTS } from '@/lib/view-defaults';
+import type { TransactionFormDraft } from '@/components/transactions/transaction-form-draft';
 import { useRetainScrollPosition } from '@/hooks/useRetainScrollPosition';
 import { useSwipeToPaginate } from '@/hooks/useSwipeToPaginate';
 import { SWIPE_PAGINATE_ATTR } from '@/hooks/swipe-gesture';
 import { AccountFormModal } from '@/components/accounts/AccountFormModal';
 import { AccountInfoWidget } from '@/components/transactions/AccountInfoWidget';
+import { AccountInfoBar } from '@/components/transactions/AccountInfoBar';
+import { FloatingPageBar } from '@/components/layout/FloatingPageBar';
+import { FloatingAddButton } from '@/components/layout/FloatingAddButton';
+import { useHasMobileTabBar, useIsLgUp } from '@/hooks/useIsMobile';
+import { useScrolledPast } from '@/hooks/useScrolledPast';
+import { useAccountSwitcherItems } from '@/hooks/useAccountSwitcherItems';
+import type { CollapsedHeaderSwitcher } from '@/store/mobileChromeStore';
 import { PayeeInfoWidget } from '@/components/transactions/PayeeInfoWidget';
 import { CategoryInfoWidget } from '@/components/transactions/CategoryInfoWidget';
 import { WidgetFilterParams } from '@/components/transactions/widget-shared';
@@ -102,6 +118,7 @@ import { transactionModalProps } from '@/components/transactions/transaction-mod
 import { UnsavedChangesDialog } from '@/components/ui/UnsavedChangesDialog';
 import { PageLayout } from '@/components/layout/PageLayout';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { toastTransactionsDeleted } from '@/components/transactions/deleted-toast';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { CARD_CLASS } from '@/components/ui/Card';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
@@ -114,7 +131,9 @@ import { budgetsApi } from '@/lib/budgets';
 import { CategoryBudgetStatus } from '@/types/budget';
 import { preferredCurrency } from '@/lib/default-currency';
 import { ViewModeToggle } from '@/components/ui/ViewModeToggle';
-import { useViewMode } from '@/store/viewModeStore';
+import { useViewMode, type ViewMode } from '@/store/viewModeStore';
+import { useRegisterCalendarMonth } from '@/hooks/useRegisterCalendarMonth';
+import { firstRegisterRowInMonth } from '@/lib/register-month-landing';
 import { useFinancialToday } from '@/hooks/useFinancialToday';
 
 const logger = createLogger('Transactions');
@@ -142,6 +161,8 @@ export default function TransactionsPage() {
 function TransactionsContent() {
   const t = useTranslations('transactions');
   const tc = useTranslations('common');
+  const tr = useTranslations('reports');
+  const ta = useTranslations('accountDetail');
   const router = useRouter();
   const { formatDate } = useDateFormat();
   const weekStartsOn = (usePreferencesStore((s) => s.preferences?.weekStartsOn) ?? 1) as 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -187,6 +208,28 @@ function TransactionsContent() {
   // button keeps the remembered date it has always opened on.
   const [createOnDate, setCreateOnDate] = useState<string | undefined>(undefined);
   const [createForPayee, setCreateForPayee] = useState<NewTransactionPayee | null>(null);
+  // Quick Add: its own dialog, the line it opens with (the command palette's),
+  // a counter that gives each opening a fresh dialog, and the entry its Full
+  // Form hands to New Transaction (`seq` makes each hand-off a new form).
+  const quickAddModal = useFormModal<never>();
+  const [quickAddOpening, setQuickAddOpening] = useState({ seq: 0, text: '' });
+  const [formDraft, setFormDraft] = useState<{ seq: number; draft: TransactionFormDraft } | null>(null);
+  // Warm Quick Add's chunk once the page is idle, so an opening rarely waits on
+  // it: the dialog owns its Modal, and swapping in the real one after
+  // QuickAddDialogPlaceholder replays the Modal's entry animation.
+  useEffect(() => {
+    // A warm-up that fails (offline, or a chunk gone after a redeploy) is
+    // harmless: the dialog loads, or reports, when it is opened.
+    const warm = () => {
+      import('@/components/transactions/quick-add/QuickAddDialog').catch(() => undefined);
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warm, { timeout: 5000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(warm, 2000);
+    return () => window.clearTimeout(id);
+  }, []);
   // Separate modal instances for editing the account/category behind a
   // single-entity filter, reusing the same forms as their own pages.
   const accountModal = useFormModal<Account>();
@@ -204,14 +247,25 @@ function TransactionsContent() {
   const [chartCollapsed, setChartCollapsed] = useTransactionsPanelCollapsed('chart');
   const collapseChart = useCallback(() => setChartCollapsed(true), [setChartCollapsed]);
   const expandChart = useCallback(() => setChartCollapsed(false), [setChartCollapsed]);
+  const isLgUp = useIsLgUp();
+  // The Account Info bar's expand chevron. On a desktop the full widget only
+  // ever sits beside the chart, so a bar standing in for it while the chart is
+  // folded brings the chart back too; on a phone the two fold independently.
+  // Each write is made only when it changes something, so expanding never
+  // records a choice the user did not make.
+  const expandAccountInfo = useCallback(() => {
+    if (accountWidgetCollapsed) setAccountWidgetCollapsed(false);
+    if (isLgUp && chartCollapsed) setChartCollapsed(false);
+  }, [accountWidgetCollapsed, setAccountWidgetCollapsed, isLgUp, chartCollapsed, setChartCollapsed]);
   const [showBulkUpdate, setShowBulkUpdate] = useState(false);
+  const [reportReview, setReportReview] = useState<{ action: 'delete' | 'update'; data: BulkUpdateData; selectionKey: string } | null>(null);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   // Ref to track whether any modal is open (used by popstate handler to avoid conflicts)
   const modalOpenRef = useRef(false);
-  const anyModalOpen = showForm || showScheduleForm || showPayeeForm || showBulkUpdate || showBulkDeleteConfirm;
+  const anyModalOpen = showForm || showScheduleForm || showPayeeForm || showBulkUpdate || showBulkDeleteConfirm || !!reportReview;
   useLayoutEffect(() => {
     modalOpenRef.current = anyModalOpen;
   });
@@ -248,6 +302,7 @@ function TransactionsContent() {
   const calendarFilters = useMemo(
     () => ({
       accountIds: accountIdsForQuery,
+      reportSide: filters.reportSide,
       categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
       payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
       tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
@@ -269,6 +324,7 @@ function TransactionsContent() {
     }),
     [
       accountIdsForQuery,
+      filters.reportSide,
       filters.filterCategoryIds,
       filters.filterPayeeIds,
       filters.filterTagIds,
@@ -284,6 +340,17 @@ function TransactionsContent() {
     ],
   );
 
+  // The calendar's month and the register's page follow each other (issue
+  // #2475): the calendar opens on the earliest month the page's rows fall in,
+  // and a month the reader turned to sends the register, on the way back to
+  // the table, to the page holding that month's first row. Declared here and
+  // wired up below, once the register's loader exists.
+  const calendarMonth = useRegisterCalendarMonth(
+    transactions,
+    filters.filterStartDate,
+    filters.filterEndDate,
+    financialToday,
+  );
 
   const [pagination, setPagination] = useState<PaginationInfo | null>(null);
   const [startingBalance, setStartingBalance] = useState<number | undefined>();
@@ -365,7 +432,9 @@ function TransactionsContent() {
     setMonthlyTotals(snapshot.monthlyTotals);
     setIsLoading(false);
   });
-  useRetainScrollPosition(!isLoading, registerKey ?? undefined);
+  // A deep link names its own place: the linked row scrolls itself into view,
+  // so the kept place (or the top) must not be restored over it.
+  useRetainScrollPosition(!isLoading, registerKey ?? undefined, !!filters.highlightTransactionId);
 
   const handleSortChange = useCallback(
     (field: TransactionSortField) => {
@@ -491,7 +560,7 @@ function TransactionsContent() {
           setSort(effectiveSort);
         }
 
-        const hasCategoryOrPayeeFilter = filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0;
+        const hasCategoryOrPayeeFilter = !!filters.reportSide || filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0;
 
         const chartParams: { startDate?: string; endDate?: string; accountIds?: string; allTime?: boolean } = {};
         if (filters.filterStartDate) chartParams.startDate = filters.filterStartDate;
@@ -513,6 +582,7 @@ function TransactionsContent() {
         let chartFailed = false;
         const chartPromise = hasCategoryOrPayeeFilter
           ? transactionsApi.getMonthlyTotals({
+              reportSide: filters.reportSide,
               accountIds: accountIdsForQuery,
               startDate: filters.filterStartDate || undefined,
               endDate: filters.filterEndDate || undefined,
@@ -536,29 +606,15 @@ function TransactionsContent() {
         const requestedSearch = filters.filterSearch;
         const [transactionsResponse, chartResult] = await Promise.all([
           transactionsApi.getAll({
-            accountIds: accountIdsForQuery,
+            // The filters the export reads too: one derivation for both.
+            ...calendarFilters,
             startDate: filters.filterStartDate || undefined,
             endDate: filters.filterEndDate || undefined,
-            categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-            payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
-            tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
-            search: filters.filterSearch || undefined,
             page: safePage,
             limit: PAGE_SIZE,
             targetTransactionId: targetTransactionId || undefined,
             sortBy: effectiveSort.field,
             sortDirection: effectiveSort.direction,
-            amountFrom: parsedAmountFrom,
-            amountTo: parsedAmountTo,
-            statuses: filters.filterStatuses.length > 0 ? filters.filterStatuses : undefined,
-            originalCurrencyCodes: filters.filterOriginalCurrencyCodes.length > 0 ? filters.filterOriginalCurrencyCodes : undefined,
-            tagKey: filters.filterTagKey || undefined,
-            tagKeyOp: filters.filterTagKeyOp,
-            tagKeyValue: filters.filterTagKeyValue || undefined,
-            hasAttachments:
-              filters.filterHasAttachments === ''
-                ? undefined
-                : filters.filterHasAttachments === 'yes',
           }),
           chartPromise,
         ]);
@@ -661,6 +717,43 @@ function TransactionsContent() {
     return run();
   }, [accountIdsForQuery, calendarFilters, filters.filterAccountStatus, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterTagKey, filters.filterTagKeyOp, filters.filterTagKeyValue, filters.filterHasAttachments, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The switch back to the table from a calendar the reader turned: find the
+  // month's first row under the register's filters and range, and let the
+  // server resolve its page, exactly as a deep link to a row does. Only the
+  // date order can place a row (the server refuses the pair otherwise), so
+  // under any other order the register keeps its page rather than having its
+  // sort changed by a view switch. A newer switch, or a register that moved
+  // while the row was being found, supersedes the lookup.
+  const { leaveCalendar, landedOn } = calendarMonth;
+  const calendarLandingSeqRef = useRef(0);
+  const registerKeyRef = useRef(registerKey);
+  useLayoutEffect(() => {
+    registerKeyRef.current = registerKey;
+  });
+  const handleViewChange = useCallback(
+    (next: ViewMode) => {
+      const seq = ++calendarLandingSeqRef.current;
+      const month = view === 'calendar' && next !== 'calendar' ? leaveCalendar() : null;
+      setView(next);
+      if (month === null || registerSortRef.current.field !== 'date') return;
+      const keyAtSwitch = registerKeyRef.current;
+      firstRegisterRowInMonth(calendarFilters, month, filters.filterStartDate, filters.filterEndDate)
+        .then((transactionId) => {
+          if (transactionId === null) return;
+          if (seq !== calendarLandingSeqRef.current || registerKeyRef.current !== keyAtSwitch) return;
+          landedOn(month, transactionId);
+          targetTransactionIdRef.current = transactionId;
+          void loadTransactions(filters.currentPage);
+        })
+        .catch((error) => {
+          if (seq !== calendarLandingSeqRef.current) return;
+          showErrorToast(error, t('toasts.loadFailed'));
+          logger.error(error);
+        });
+    },
+    [view, leaveCalendar, landedOn, setView, calendarFilters, filters.filterStartDate, filters.filterEndDate, filters.currentPage, targetTransactionIdRef, loadTransactions, t],
+  );
+
   const loadData = useCallback(async (page: number = filters.currentPage) => {
     await loadTransactions(page);
   }, [filters.currentPage, loadTransactions]);
@@ -762,12 +855,50 @@ function TransactionsContent() {
   const handleCreateNew = () => {
     setCreateOnDate(undefined);
     setCreateForPayee(null);
+    setFormDraft(null);
     openCreate();
   };
 
-  useMobileAddAction(t('page.newButton'), handleCreateNew, {
-    tourAnchor: TOUR_ANCHORS.transactionsNewButton,
-  });
+  const openQuickAdd = (text = '') => {
+    setQuickAddOpening((prev) => ({ seq: prev.seq + 1, text }));
+    quickAddModal.openCreate();
+  };
+
+  // Full Form: Quick Add closes, then New Transaction opens with the entry,
+  // blocked or not. It opens once the closing dialog's history entry is gone,
+  // or that entry's pop would land on the form's.
+  const handleQuickAddFullForm = (draft: TransactionFormDraft) => {
+    quickAddModal.close();
+    setDuplicatingFrom(undefined);
+    setCreateOnDate(undefined);
+    setCreateForPayee(null);
+    setFormDraft((prev) => ({ seq: (prev?.seq ?? 0) + 1, draft }));
+    afterModalHistoryPop(() => openCreate());
+  };
+
+  // Below `xl` the tab bar's + opens Quick Add by default (the header button
+  // is not drawn there), and the full form is one tap further, behind Full
+  // Form; the reader can choose the form for the + instead (`mobileAddOpens`).
+  // A delegate has no Quick Add, and a running tour walks the New Transaction
+  // form from the +, so both keep it; a desktop's pinned + does too. The Quick
+  // Add tour is the exception: it walks Quick Add from the +, whatever the
+  // reader chose. The + carries the anchor of the header button it stands in for.
+  const hasMobileTabBar = useHasMobileTabBar();
+  const runningTour = useTourStore((s) => s.active?.tour ?? null);
+  const addOpens = useViewDefault('mobileAddOpens') ?? BUILT_IN_VIEW_DEFAULTS.mobileAddOpens;
+  const plusOpensQuickAdd =
+    hasMobileTabBar &&
+    !actingAsDelegate &&
+    (runningTour ? runningTour.plusOpensQuickAdd === true : addOpens === 'quickAdd');
+  useMobileAddAction(
+    t(plusOpensQuickAdd ? 'quickAdd.button' : 'page.newButton'),
+    plusOpensQuickAdd ? () => openQuickAdd() : handleCreateNew,
+    {
+      tourAnchor: plusOpensQuickAdd
+        ? TOUR_ANCHORS.quickAddButton
+        : TOUR_ANCHORS.transactionsNewButton,
+    },
+  );
 
   // The command palette's "New transaction", on arrival or while already here.
   const newTransactionRequest = useCommandPaletteStore((s) => s.newTransactionRequest);
@@ -777,14 +908,46 @@ function TransactionsContent() {
     /* eslint-disable react-hooks/set-state-in-effect -- consuming a one-shot request from another surface */
     setCreateOnDate(undefined);
     setCreateForPayee(newTransactionRequest.payee);
+    setFormDraft(null);
     /* eslint-enable react-hooks/set-state-in-effect */
     openCreate();
   }, [newTransactionRequest, openCreate]);
 
+  // The command palette's "Quick add" row: the line it read opens in Quick
+  // Add, which reads it again in this register's context. A delegate is never
+  // offered the row; a request that reaches one anyway is dropped.
+  const quickAddRequest = useCommandPaletteStore((s) => s.quickAddRequest);
+  const openQuickAddModal = quickAddModal.openCreate;
+  useEffect(() => {
+    if (!quickAddRequest) return;
+    useCommandPaletteStore.getState().clearQuickAddRequest();
+    if (actingAsDelegate) return;
+    /* eslint-disable react-hooks/set-state-in-effect -- consuming a one-shot request from another surface */
+    setQuickAddOpening((prev) => ({ seq: prev.seq + 1, text: quickAddRequest.text }));
+    /* eslint-enable react-hooks/set-state-in-effect */
+    openQuickAddModal();
+  }, [quickAddRequest, actingAsDelegate, openQuickAddModal]);
+
   const handleCreateOnDay = (date: string) => {
     setCreateOnDate(date);
     setCreateForPayee(null);
+    setFormDraft(null);
     openCreate();
+  };
+
+  // A bar lists just the contributing split lines. Forms need the whole split.
+  const transactionForForm = async (row: Transaction): Promise<Transaction | null> => {
+    if (!row.isSplit && !row.isTransfer) return row;
+    try {
+      return await transactionsApi.getById(row.id);
+    } catch (error) {
+      logger.error('Failed to load transaction details:', error);
+      if (filters.reportSide && row.isSplit) {
+        showErrorToast(error, t('toasts.loadFormDataFailed'));
+        return null;
+      }
+      return row;
+    }
   };
 
   const handleEdit = async (transaction: Transaction) => {
@@ -793,52 +956,61 @@ function TransactionsContent() {
       router.push(`/investments?edit=${transaction.linkedInvestmentTransactionId}`);
       return;
     }
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        // The register row's warranty count is a list-only field; the form's
-        // Warranties line reads it to decide whether to fetch the list.
-        openEdit({ ...fullTransaction, warrantyCount: transaction.warrantyCount });
-      } catch (error) {
-        logger.error('Failed to load transaction details:', error);
-        openEdit(transaction);
-      }
-    } else {
-      openEdit(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (full) openEdit({ ...full, warrantyCount: transaction.warrantyCount });
   };
 
   const handleDuplicate = async (transaction: Transaction) => {
     if (transaction.linkedInvestmentTransactionId) return;
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        setDuplicatingFrom(fullTransaction);
-      } catch (error) {
-        logger.error('Failed to load transaction details for duplication:', error);
-        setDuplicatingFrom(transaction);
-      }
-    } else {
-      setDuplicatingFrom(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (!full) return;
+    setDuplicatingFrom(full);
+    setFormDraft(null);
     openCreate();
   };
 
   const handleScheduleRecurring = async (transaction: Transaction) => {
     if (transaction.linkedInvestmentTransactionId) return;
-    if (transaction.isTransfer || transaction.isSplit) {
-      try {
-        const fullTransaction = await transactionsApi.getById(transaction.id);
-        setSchedulingFrom(fullTransaction);
-      } catch (error) {
-        logger.error('Failed to load transaction details for scheduling:', error);
-        setSchedulingFrom(transaction);
-      }
-    } else {
-      setSchedulingFrom(transaction);
-    }
+    const full = await transactionForForm(transaction);
+    if (!full) return;
+    setSchedulingFrom(full);
     setShowScheduleForm(true);
   };
+
+  // "Confirm amount" on a provisional leg. No amount moves, but the row's
+  // badge goes and every balance surface's provisional count changes, so the
+  // page reloads through the path the register's delete takes (`loadAllData`:
+  // the accounts the account widget reads, the rows, and the reload key the
+  // widgets refetch on). One request per row at a time: a second click before
+  // the first answers would be refused as "not provisional" and toast an
+  // error over the success.
+  const confirmingAmountIds = useRef<Set<string>>(new Set());
+  const handleConfirmAmount = useCallback(async (transaction: Transaction) => {
+    if (confirmingAmountIds.current.has(transaction.id)) return;
+    confirmingAmountIds.current.add(transaction.id);
+    try {
+      try {
+        await transactionsApi.confirmAmount(transaction.id);
+      } catch (error) {
+        showErrorToast(error, t('provisional.confirmFailed'));
+        // The likeliest refusal is "not provisional": the leg was confirmed
+        // elsewhere (another tab, an import, an undo or redo). Reload so the
+        // row shows the server's state rather than offering the same refused
+        // action again.
+        await loadAllData();
+        return;
+      }
+      toast.success(t('provisional.confirmed'));
+      // The row is confirmed now, whatever the reload does: a reload that
+      // fails must not leave the badge and an action the server would refuse.
+      setTransactions((prev) =>
+        prev.map((tx) => (tx.id === transaction.id ? { ...tx, amountIsProvisional: false } : tx)),
+      );
+      await loadAllData();
+    } finally {
+      confirmingAmountIds.current.delete(transaction.id);
+    }
+  }, [loadAllData, t]);
 
   // Add warranty, or a linked warranty, from inside the edit window leaves the
   // page, so it goes through the window's own close: a dirty form asks first
@@ -898,6 +1070,7 @@ function TransactionsContent() {
   const handleClose = () => {
     pendingFormNavigation.current = null;
     setDuplicatingFrom(undefined);
+    setFormDraft(null);
     close();
   };
 
@@ -905,6 +1078,7 @@ function TransactionsContent() {
 
   const handleFormSuccess = () => {
     setDuplicatingFrom(undefined);
+    setFormDraft(null);
     close();
     setFormKey(prev => prev + 1);
     loadData();
@@ -1161,6 +1335,29 @@ function TransactionsContent() {
     [handleArrayFilterChange, setFilterAccountIds],
   );
 
+  // Below `xl`, once the page title scrolls behind the app header, the header
+  // reads "Transactions - <account>" and offers the widget's own switcher, so
+  // the account can be changed without scrolling back up.
+  const headerSwitcherItems = useAccountSwitcherItems(
+    filters.filteredAccounts,
+    singleFilteredAccount?.id,
+  );
+  const collapsedSwitcher = useMemo<CollapsedHeaderSwitcher | undefined>(
+    () =>
+      singleFilteredAccount
+        ? {
+            currentId: singleFilteredAccount.id,
+            items: headerSwitcherItems,
+            onSelect: handleWidgetAccountSwitch,
+            triggerLabel: ta('header.switchAccount'),
+            filterPlaceholder: ta('header.switchPlaceholder'),
+            noMatchesLabel: ta('header.switchNoMatches'),
+            tall: true,
+          }
+        : undefined,
+    [singleFilteredAccount, headerSwitcherItems, handleWidgetAccountSwitch, ta],
+  );
+
   // The accounts list is fetched once per page load, so account.currentBalance
   // goes stale as transactions are added or edited. The daily-balance series is
   // refetched alongside the transactions, so the widget's balance is derived
@@ -1239,20 +1436,53 @@ function TransactionsContent() {
     return institutions.find((i) => i.id === widgetAccount.institutionId);
   }, [widgetAccount, institutions]);
 
+  // On a desktop, as soon as the account's name (in its widget, or in the
+  // bar the widget folds into) has scrolled behind the header, a copy of the
+  // bar floats at the top of the page, and slides away again when the name
+  // scrolls back. Below `xl` the app header's collapsed title carries the
+  // account instead.
+  // Read from this render's filter, which is what `retainedWidget` is synced
+  // to above, never from `retainedWidget` itself: on the render that switches
+  // accounts it still holds the previous one until that sync re-renders, and
+  // the `false` read there reset the watcher, so the floating bar vanished
+  // after a switch made from it (#2277).
+  const accountBandActive =
+    singleFilteredAccount !== undefined && !singleFilteredPayee && !singleFilteredCategory;
+  const [accountNameRef, accountNameScrolledAway] = useScrolledPast<HTMLHeadingElement>(
+    !hasMobileTabBar && accountBandActive,
+  );
+  // Which copy of the name is on screen: the full widget's, unless the widget
+  // is folded (or, on a desktop, folded away with the chart), then the bar's.
+  const accountWidgetShown =
+    accountBandActive && !accountWidgetCollapsed && !(chartCollapsed && isLgUp);
+  // The floating bar's chevron opens the widget and takes the reader back up
+  // to it: opening a widget that is off screen would otherwise show nothing.
+  const expandFromFloatingBar = useCallback(() => {
+    expandAccountInfo();
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [expandAccountInfo]);
+
   // The selection resets on the criteria the *user* chose, not on
   // `bulkUpdateFilters`: that object falls back to every visible account when
   // no account filter is set, so it changes the moment the accounts request
   // lands, and clearing there dropped a selection the user had already made.
   // Derived from `bulkUpdateFilters` -- with only the derived account scope
   // swapped for the user's own choice -- so the two lists cannot drift apart.
+  const reportCategoryScope = useMemo(() => {
+    const { reportSide, statuses, originalCurrencyCodes, hasAttachments, tagKey, tagKeyOp, tagKeyValue } = calendarFilters;
+    return reportSide ? { reportSide, statuses, originalCurrencyCodes, hasAttachments, tagKey, tagKeyOp, tagKeyValue } : undefined;
+  }, [calendarFilters]);
+
   const selectionUserFilterKey = useMemo(
     () =>
       JSON.stringify({
         ...bulkUpdateFilters,
         accountIds: filters.filterAccountIds,
         accountStatus: filters.filterAccountStatus,
+        reportCategoryScope,
       }),
-    [bulkUpdateFilters, filters.filterAccountIds, filters.filterAccountStatus],
+    [bulkUpdateFilters, filters.filterAccountIds, filters.filterAccountStatus, reportCategoryScope],
   );
 
   const selection = useTransactionSelection(
@@ -1262,18 +1492,12 @@ function TransactionsContent() {
     selectionUserFilterKey,
   );
 
-  const handleBulkUpdate = useCallback(async (updateFields: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => {
-    const payload = selection.buildSelectionPayload();
-    // The active category filter rides along in BOTH selection modes: split
-    // lines are only recategorized when they match it, and a hand-picked
-    // selection (mode "ids") must honor the filter the user was looking
-    // through just like select-all-matching does.
-    const categoryFilterIds =
-      bulkUpdateFilters.categoryIds && bulkUpdateFilters.categoryIds.length > 0
-        ? { categoryFilterIds: bulkUpdateFilters.categoryIds }
-        : {};
-    const result = await transactionsApi.bulkUpdate({ ...payload, ...categoryFilterIds, ...updateFields } as BulkUpdateData);
+  const selectionKey = JSON.stringify([selectionUserFilterKey, selection.buildSelectionPayload()]);
+  // Drop the old confirmation as soon as its register selection changes.
+  if (reportReview && reportReview.selectionKey !== selectionKey) setReportReview(null);
 
+  const executeBulkUpdate = async (data: BulkUpdateData) => {
+    const result = await transactionsApi.bulkUpdate(data);
     const parts = [t('bulk.toasts.updated', { count: result.updated })];
     if (result.skipped > 0) parts.push(t('bulk.toasts.skipped', { count: result.skipped }));
     const splitLinesUpdated = result.splitLinesUpdated ?? 0;
@@ -1295,44 +1519,66 @@ function TransactionsContent() {
     selection.clearSelection();
     loadAllData();
     return result;
-  }, [selection, loadAllData, t, bulkUpdateFilters.categoryIds]);
+  };
 
-  const handleBulkDelete = useCallback(async () => {
+  const handleBulkUpdate = async (updateFields: Partial<Pick<BulkUpdateData, 'payeeId' | 'payeeName' | 'categoryId' | 'description' | 'status' | 'tagIds'>>) => {
     const payload = selection.buildSelectionPayload();
-    const result = await transactionsApi.bulkDelete(payload as BulkDeleteData);
+    // The active category filter rides along in BOTH selection modes: split
+    // lines are only recategorized when they match it, and a hand-picked
+    // selection (mode "ids") must honor the filter the user was looking
+    // through just like select-all-matching does.
+    const categoryFilterIds =
+      bulkUpdateFilters.categoryIds && bulkUpdateFilters.categoryIds.length > 0
+        ? { categoryFilterIds: bulkUpdateFilters.categoryIds }
+        : {};
+    const scope = reportCategoryScope
+      ? { reportCategoryScope, filters: bulkUpdateFilters }
+      : categoryFilterIds;
+    const data = { ...payload, ...scope, ...updateFields };
+    if (reportCategoryScope && Object.keys(updateFields).some(key => key !== 'categoryId')) {
+      setShowBulkUpdate(false);
+      setReportReview({ action: 'update', data, selectionKey });
+      return;
+    }
+    return executeBulkUpdate(data);
+  };
+
+  const openBulkDelete = () => {
+    if (reportCategoryScope) {
+      const data = { ...selection.buildSelectionPayload(), filters: bulkUpdateFilters, reportCategoryScope };
+      setReportReview({ action: 'delete', data, selectionKey });
+    } else {
+      setShowBulkDeleteConfirm(true);
+    }
+  };
+
+  const executeBulkDelete = async (payload: BulkDeleteData) => {
+    const result = await transactionsApi.bulkDelete(payload);
 
     if (result.deleted > 0) {
-      toast.success(t('toasts.deleted', { count: result.deleted }));
+      // The record is the owner's: the route refuses an acting delegate.
+      toastTransactionsDeleted(
+        t('toasts.deleted', { count: result.deleted }),
+        actingAsDelegate ? null : t('deleted.viewLink'),
+      );
     }
 
     setShowBulkDeleteConfirm(false);
     setBulkSelectMode(false);
     selection.clearSelection();
     loadAllData();
-  }, [selection, loadAllData, t]);
+  };
 
   const handleExport = useCallback(async () => {
     setIsExporting(true);
     try {
-      const parsedAmountFrom = filters.filterAmountFrom ? parseFloat(filters.filterAmountFrom) : undefined;
-      const parsedAmountTo = filters.filterAmountTo ? parseFloat(filters.filterAmountTo) : undefined;
-
+      // The filters the register's own request reads (`calendarFilters`, every
+      // filter but the date range), so the file holds the rows the register
+      // shows and a filter added there cannot be dropped here.
       const queryParams = {
-        accountIds: accountIdsForQuery,
+        ...calendarFilters,
         startDate: filters.filterStartDate || undefined,
         endDate: filters.filterEndDate || undefined,
-        categoryIds: filters.filterCategoryIds.length > 0 ? filters.filterCategoryIds : undefined,
-        payeeIds: filters.filterPayeeIds.length > 0 ? filters.filterPayeeIds : undefined,
-        tagIds: filters.filterTagIds.length > 0 ? filters.filterTagIds : undefined,
-        search: filters.filterSearch || undefined,
-        amountFrom: parsedAmountFrom,
-        amountTo: parsedAmountTo,
-        statuses: filters.filterStatuses.length > 0 ? filters.filterStatuses : undefined,
-        originalCurrencyCodes: filters.filterOriginalCurrencyCodes.length > 0 ? filters.filterOriginalCurrencyCodes : undefined,
-        hasAttachments:
-          filters.filterHasAttachments === ''
-            ? undefined
-            : filters.filterHasAttachments === 'yes',
       };
 
       // One request for every filtered row: walking the paged list from here
@@ -1413,7 +1659,7 @@ function TransactionsContent() {
     } finally {
       setIsExporting(false);
     }
-  }, [accountIdsForQuery, filters.filterCategoryIds, filters.filterPayeeIds, filters.filterTagIds, filters.filterStartDate, filters.filterEndDate, filters.filterSearch, filters.filterAmountFrom, filters.filterAmountTo, filters.filterStatuses, filters.filterOriginalCurrencyCodes, filters.filterHasAttachments, t]);
+  }, [calendarFilters, filters.filterStartDate, filters.filterEndDate, t]);
 
   return (
     <PageLayout>
@@ -1422,19 +1668,81 @@ function TransactionsContent() {
           title={t('page.title')}
           subtitle={t('page.subtitle')}
           help='transactions'
+          // Narrowed to one account, the account's own bar pins instead.
+          floatingBar={!accountBandActive}
+          collapsedContext={singleFilteredAccount?.name}
+          collapsedSwitcher={collapsedSwitcher}
+          // Quick Add sits beside New Transaction in the slot drawn only from
+          // `xl` up: below it the tab bar's + already opens Quick Add, and a
+          // phone keeps no full-width row for either. Not offered to an
+          // acting delegate.
           primaryAction={
-            <Button
-              {...tourAnchor(TOUR_ANCHORS.transactionsNewButton)}
-              onClick={handleCreateNew}
-            >
-              {t('page.newButton')}
-            </Button>
+            <>
+              {!actingAsDelegate && (
+                <Button
+                  variant="outline"
+                  {...tourAnchor(TOUR_ANCHORS.quickAddButton)}
+                  onClick={() => openQuickAdd()}
+                >
+                  {t('quickAdd.button')}
+                </Button>
+              )}
+              <Button
+                {...tourAnchor(TOUR_ANCHORS.transactionsNewButton)}
+                onClick={handleCreateNew}
+              >
+                {t('page.newButton')}
+              </Button>
+            </>
           }
         />
         {(() => {
-          if (chartCollapsed) return <CollapsedChartStrip onExpand={expandChart} />;
+          // The account's widget and the slim bar it folds into. The bar
+          // replaces the widget wherever the widget is folded, and on a
+          // desktop also wherever the chart is, since the widget's height is
+          // the chart's.
+          const accountWidget =
+            retainedWidget?.kind === 'account' ? (
+              <AccountInfoWidget
+                account={retainedWidget.account}
+                currentBalance={retainedWidget.currentBalance}
+                institution={widgetInstitution}
+                scheduledTransactions={scheduledTransactions}
+                refreshKey={reloadKey}
+                // The caret offers exactly what the Accounts filter
+                // offers (its status-narrowed list) and changes the
+                // filter the way the filter's own control does, so the
+                // Show Accounts toggle and every other filter survive
+                // the switch.
+                switchableAccounts={filters.filteredAccounts}
+                onSwitchAccount={handleWidgetAccountSwitch}
+                nameRef={accountWidgetShown ? accountNameRef : undefined}
+                onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                onCollapse={() => setAccountWidgetCollapsed(true)}
+              />
+            ) : null;
+          const accountBar =
+            retainedWidget?.kind === 'account' && retainedWidget.account === singleFilteredAccount ? (
+              <AccountInfoBar
+                account={retainedWidget.account}
+                currentBalance={retainedWidget.currentBalance}
+                institution={widgetInstitution}
+                switchableAccounts={filters.filteredAccounts}
+                onSwitchAccount={handleWidgetAccountSwitch}
+                nameRef={accountWidgetShown ? undefined : accountNameRef}
+                onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                onExpand={expandAccountInfo}
+              />
+            ) : null;
+
+          const strip = <CollapsedChartStrip onExpand={expandChart} />;
+          // Payee and category widgets fold with the chart. The account's
+          // stays on screen (in full on a phone while it is open, as its bar
+          // on a desktop), so a folded chart still draws the band below with
+          // the strip in the chart's place.
+          if (chartCollapsed && retainedWidget?.kind !== 'account') return strip;
           const chartKind =
-            filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0
+            filters.reportSide || filters.filterCategoryIds.length > 0 || filters.filterPayeeIds.length > 0 || filters.filterTagIds.length > 0 || filters.filterSearch.length > 0
               ? 'monthlyTotals'
               : accountBalances.length > 1
                 ? 'accountBalances'
@@ -1525,19 +1833,25 @@ function TransactionsContent() {
                 : kind === 'category'
                   ? setCategoryWidgetCollapsed
                   : setAccountWidgetCollapsed;
+            // The account's folded widget is its bar, which carries its own
+            // expand chevron; the payee and category widgets leave this link.
             const showLabel =
-              kind === 'payee'
-                ? t('payeeWidget.show')
-                : kind === 'category'
-                  ? t('categoryWidget.show')
-                  : t('accountWidget.show');
+              kind === 'payee' ? t('payeeWidget.show') : t('categoryWidget.show');
             // The widget animates between expanded and collapsed rather than
             // mounting/unmounting, so both the chevron toggle and widening the
             // filter past one entity slide it out of view: its column
             // collapses width (desktop) or height (mobile) and fades, while
             // the chart flexes to fill the reclaimed space.
-            const widgetVisible = activeMatches && !collapsed;
+            // On a desktop the full account widget only sits beside the chart,
+            // so a folded chart folds it into its bar as well. The widget
+            // stays mounted either way, in the same place in the tree, so no
+            // fold remounts it and refetches what it shows.
+            const chartHidesWidget = chartCollapsed && isLgUp;
+            const widgetVisible = activeMatches && !collapsed && !chartHidesWidget;
+            const showAccountBar =
+              kind === 'account' && activeMatches && (collapsed || chartHidesWidget);
             return (
+              <>
               <div className="flex flex-col lg:flex-row lg:items-stretch">
                 <div
                   aria-hidden={!widgetVisible}
@@ -1573,26 +1887,12 @@ function TransactionsContent() {
                       onPayeeClick={filters.handlePayeeFilterClick}
                     />
                   ) : (
-                    <AccountInfoWidget
-                      account={retainedWidget.account}
-                      currentBalance={retainedWidget.currentBalance}
-                      institution={widgetInstitution}
-                      scheduledTransactions={scheduledTransactions}
-                      refreshKey={reloadKey}
-                      // The caret offers exactly what the Accounts filter
-                      // offers (its status-narrowed list) and changes the
-                      // filter the way the filter's own control does, so the
-                      // Show Accounts toggle and every other filter survive
-                      // the switch.
-                      switchableAccounts={filters.filteredAccounts}
-                      onSwitchAccount={handleWidgetAccountSwitch}
-                      onEdit={() => accountModal.openEdit(retainedWidget.account)}
-                      onCollapse={() => setAccountWidgetCollapsed(true)}
-                    />
+                    accountWidget
                   )}
                 </div>
                 <div className="lg:flex-1 min-w-0">
-                  {collapsed && activeMatches && (
+                  {showAccountBar && accountBar}
+                  {collapsed && activeMatches && kind !== 'account' && (
                     <button
                       type="button"
                       onClick={() => setCollapsed(false)}
@@ -1602,9 +1902,25 @@ function TransactionsContent() {
                       {showLabel}
                     </button>
                   )}
-                  {chart}
+                  {chartCollapsed ? strip : chart}
                 </div>
               </div>
+              {retainedWidget.kind === 'account' && activeMatches && !hasMobileTabBar && (
+                <FloatingPageBar visible={accountNameScrolledAway} testId="account-info-floating">
+                  <AccountInfoBar
+                    floating
+                    account={retainedWidget.account}
+                    currentBalance={retainedWidget.currentBalance}
+                    institution={widgetInstitution}
+                    switchableAccounts={filters.filteredAccounts}
+                    onSwitchAccount={handleWidgetAccountSwitch}
+                    onEdit={() => accountModal.openEdit(retainedWidget.account)}
+                    onExpand={expandFromFloatingBar}
+                    trailing={<FloatingAddButton />}
+                  />
+                </FloatingPageBar>
+              )}
+              </>
             );
           }
           return chart;
@@ -1629,11 +1945,12 @@ function TransactionsContent() {
         {/* Form Modal */}
         <Modal isOpen={showForm} onClose={handleClose} {...modalProps} {...transactionModalProps} title={editingTransaction ? t('page.editModal.editTitle') : duplicatingFrom ? t('page.editModal.duplicateTitle') : t('page.editModal.newTitle')}>
           <TransactionForm
-            key={`${editingTransaction?.id || 'new'}-${duplicatingFrom?.id || ''}-${filters.filterAccountIds.join(',')}-${createOnDate || ''}-${createForPayee?.id || ''}-${formKey}`}
+            key={`${editingTransaction?.id || 'new'}-${duplicatingFrom?.id || ''}-${filters.filterAccountIds.join(',')}-${createOnDate || ''}-${createForPayee?.id || ''}-${formDraft?.seq ?? ''}-${formKey}`}
             transaction={editingTransaction}
             duplicateFrom={duplicatingFrom}
             defaultDate={createOnDate}
             defaultPayee={createForPayee ?? undefined}
+            draft={editingTransaction || duplicatingFrom ? undefined : formDraft?.draft}
             defaultAccountId={filters.filterAccountIds.length === 1 ? filters.filterAccountIds[0] : undefined}
             defaultCategoryId={(() => {
               if (filters.filterAccountIds.length !== 1) return undefined;
@@ -1648,13 +1965,29 @@ function TransactionsContent() {
             onAddWarranty={actingAsDelegate ? undefined : handleAddWarrantyFromForm}
             onAddWarrantyAfterCreate={actingAsDelegate ? undefined : handleAddWarrantyAfterCreate}
             onOpenWarranty={handleOpenWarrantyFromForm}
+            onWarrantyLinked={() => void loadData()}
           />
         </Modal>
         <UnsavedChangesDialog
           {...unsavedChangesDialog}
-          onDiscard={() => { setDuplicatingFrom(undefined); unsavedChangesDialog.onDiscard(); releaseFormNavigation(); }}
+          onDiscard={() => { setDuplicatingFrom(undefined); setFormDraft(null); unsavedChangesDialog.onDiscard(); releaseFormNavigation(); }}
           onCancel={() => { pendingFormNavigation.current = null; unsavedChangesDialog.onCancel(); }}
         />
+
+        {/* Quick Add: mounted while open, so each opening starts from its own line */}
+        {quickAddModal.showForm && (
+          <QuickAddDialog
+            key={quickAddOpening.seq}
+            formModal={quickAddModal}
+            initialText={quickAddOpening.text}
+            contextAccountId={filters.filterAccountIds.length === 1 ? filters.filterAccountIds[0] : undefined}
+            accounts={accounts}
+            payees={payees}
+            categories={categories}
+            onSaved={() => loadData()}
+            onFullForm={handleQuickAddFullForm}
+          />
+        )}
 
         {/* Schedule as Recurring Modal */}
         {showScheduleForm && (
@@ -1680,6 +2013,14 @@ function TransactionsContent() {
           </Modal>
         )}
 
+        {filters.reportSide && (
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span>{tr('page.names.income-vs-expenses')} · {tr(filters.reportSide === 'income' ? 'incomeVsExpenses.colIncome' : 'incomeVsExpenses.colExpenses')}</span>
+            <button type="button" className="underline" onClick={() => { filters.setCurrentPage(1); filters.setReportSide(undefined); }}>
+              {tc('multiSelect.clear')}
+            </button>
+          </div>
+        )}
         <TransactionFilterPanel
           filterAccountIds={filters.filterAccountIds}
           filterCategoryIds={filters.filterCategoryIds}
@@ -1783,7 +2124,7 @@ function TransactionsContent() {
             onSelectAllMatching={selection.selectAllMatchingTransactions}
             onClearSelection={() => { selection.clearSelection(); setBulkSelectMode(false); }}
             onBulkUpdate={() => setShowBulkUpdate(true)}
-            onBulkDelete={() => setShowBulkDeleteConfirm(true)}
+            onBulkDelete={openBulkDelete}
           />
         )}
 
@@ -1795,11 +2136,24 @@ function TransactionsContent() {
           selectionCount={selection.selectionCount}
         />
 
+        {reportReview && reportReview.selectionKey === selectionKey && (
+          <ReportBulkReview
+            action={reportReview.action}
+            initialData={reportReview.data}
+            onClose={() => setReportReview(null)}
+            onConfirm={async data => {
+              if (reportReview.action === 'delete') await executeBulkDelete(data);
+              else await executeBulkUpdate(data);
+              setReportReview(null);
+            }}
+          />
+        )}
+
         {/* Bulk Delete Confirmation */}
         <ConfirmDialog
           isOpen={showBulkDeleteConfirm}
           onCancel={() => setShowBulkDeleteConfirm(false)}
-          onConfirm={handleBulkDelete}
+          onConfirm={() => executeBulkDelete(selection.buildSelectionPayload())}
           title={t('page.bulkDelete.title')}
           message={t('page.bulkDelete.message', { count: selection.selectionCount })}
           confirmLabel={tc('delete')}
@@ -1816,18 +2170,24 @@ function TransactionsContent() {
             scopeAccountIds={accountIdsForQuery ?? []}
             weekStartsOn={weekStartsOn}
             today={financialToday}
+            month={calendarMonth.month}
+            onMonthChange={calendarMonth.setMonth}
             categoryColorMap={filters.categoryColorMap}
             categoryIconMap={filters.categoryIconMap}
             categoryLabelMap={filters.categoryLabelMap}
             onEditTransaction={handleEdit}
             onCreateOnDay={handleCreateOnDay}
             refreshKey={reloadKey}
-            viewToggle={<ViewModeToggle value={view} onChange={setView} />}
+            viewToggle={<ViewModeToggle value={view} onChange={handleViewChange} />}
           />
         ) : (
           <>
         {/* Transactions List */}
-        <div className={`${CARD_CLASS} overflow-hidden`}>
+        {/* `ui-register-card`: Pebble clips this card rather than hiding its
+            overflow (ui-styles-register.css), because `hidden` makes it a
+            scroll container and the Pebble inspector is `sticky` against the
+            window. Standard and Folio keep `hidden`. */}
+        <div className={`${CARD_CLASS} overflow-hidden ui-register-card`}>
           <div ref={swipeRef} {...(paginates ? { [SWIPE_PAGINATE_ATTR]: 'true' } : {})}>
           {isLoading && transactions.length === 0 ? (
             <LoadingSpinner text={t('page.loading')} />
@@ -1838,6 +2198,7 @@ function TransactionsContent() {
               onEdit={handleEdit}
               onDuplicate={handleDuplicate}
               onScheduleRecurring={handleScheduleRecurring}
+              onConfirmAmount={handleConfirmAmount}
               onRefresh={loadAllData}
               onTransactionUpdate={handleTransactionUpdate}
               onPayeeClick={handlePayeeView}
@@ -1849,7 +2210,7 @@ function TransactionsContent() {
               onPayeeFilterClick={filters.handlePayeeFilterClick}
               onExport={handleExport}
               isExporting={isExporting}
-              viewToggle={<ViewModeToggle value={view} onChange={setView} />}
+              viewToggle={<ViewModeToggle value={view} onChange={handleViewChange} />}
               isSingleAccountView={filters.filterAccountIds.length === 1}
               selectionMode={bulkSelectMode}
               selectedIds={selection.selectedIds}

@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { AccountsService } from "../../accounts/accounts.service";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
 import { resolveUserContext, hasScope } from "../mcp-context";
-import { formatDateYMD, todayYMD } from "../../common/date-utils";
+import { todayYMD } from "../../common/date-utils";
 
 @Injectable()
 export class McpFinancialSummaryResource {
@@ -49,11 +49,8 @@ export class McpFinancialSummaryResource {
         }
 
         try {
-          const now = new Date();
-          const startOfMonth = formatDateYMD(
-            new Date(now.getFullYear(), now.getMonth(), 1),
-          );
           const endDate = todayYMD();
+          const startOfMonth = `${endDate.slice(0, 8)}01`;
 
           const [accountSummary, monthSummary, monthTotals] = await Promise.all(
             [
@@ -61,7 +58,8 @@ export class McpFinancialSummaryResource {
               // Exclude investment-linked cash transactions so the MCP
               // financial snapshot's income/expense totals reflect real
               // spending -- not BUY/SELL/DIVIDEND cash movements that
-              // live in the linked cash account.
+              // live in the linked cash account. Both monthly queries also
+              // exclude unpaid appraisals from the cash figures.
               this.analyticsService.getSummary(
                 user.userId,
                 undefined,
@@ -73,6 +71,10 @@ export class McpFinancialSummaryResource {
                 undefined,
                 undefined,
                 true,
+                undefined,
+                undefined,
+                undefined,
+                { excludeAssetValueChanges: true },
               ),
               // `getSummary` adds each currency's numbers as they stand; these
               // are the same rows converted into the default currency at their
@@ -81,6 +83,7 @@ export class McpFinancialSummaryResource {
                 startDate: startOfMonth,
                 endDate,
                 excludeTransfers: false,
+                excludeAssetValueChanges: true,
               }),
             ],
           );

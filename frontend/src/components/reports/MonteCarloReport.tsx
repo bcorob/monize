@@ -24,7 +24,7 @@ import {
 } from '@/lib/monte-carlo';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
-import { getCurrencySymbol } from '@/lib/format';
+import { getCurrencySymbol, roundToCurrencyPlaces } from '@/lib/format';
 import { showErrorToast } from '@/lib/errors';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -57,11 +57,15 @@ import { useMonteCarloScenarios, MAX_COMPARE_SCENARIOS } from './useMonteCarloSc
 import { useTranslations } from 'next-intl';
 import { CHART_GRID_PROPS } from '@/lib/chart-style';
 import { ChartActiveDot } from '@/components/ui/ChartActiveDot';
+import { useForeignCurrencyLabel } from '@/hooks/useMainAccountName';
+import { CARD_CLASS } from '@/components/ui/Card';
 
 const logger = createLogger('MonteCarloReport');
 
 export function MonteCarloReport() {
   const t = useTranslations('reports');
+  const tSecurity = useTranslations('securityDetail');
+  const foreignCurrencyLabel = useForeignCurrencyLabel();
   const { formatCurrency, formatCurrencyLabel, formatNumber, formatPercent, defaultCurrency } = useNumberFormat();
   const { formatDate } = useDateFormat();
   // One bundle for the pure helpers below (the summary table, the holdings
@@ -214,11 +218,17 @@ export function MonteCarloReport() {
 
   const accountOptions = useMemo(
     () =>
-      accounts.map((a) => ({
-        value: a.id,
-        label: `${a.name} (${a.currencyCode})`,
-      })),
-    [accounts],
+      accounts
+        .filter((a) => !a.isClosed || form.accountIds.includes(a.id))
+        .map((a) => ({
+          value: a.id,
+          label: a.isClosed
+            ? tSecurity('accounts.closedSuffix', {
+                name: foreignCurrencyLabel(a.name, a.currencyCode),
+              })
+            : foreignCurrencyLabel(a.name, a.currencyCode),
+        })),
+    [accounts, form.accountIds, foreignCurrencyLabel, tSecurity],
   );
 
   const chartData = useMemo(() => {
@@ -322,13 +332,16 @@ export function MonteCarloReport() {
       {
         title: t('monteCarlo.csvTitle'),
         headers: header,
+        // Numbers at the currency's places, as the table shows them; `toFixed(2)`
+        // wrote text, two places for a JPY projection and 1.00 for a 1.005 the
+        // screen reads as 1.01.
         rows: tableRows.map((row) => [
           row.year,
-          row.p10.toFixed(2),
-          row.p25.toFixed(2),
-          row.p50.toFixed(2),
-          row.p75.toFixed(2),
-          row.p90.toFixed(2),
+          roundToCurrencyPlaces(row.p10, defaultCurrency),
+          roundToCurrencyPlaces(row.p25, defaultCurrency),
+          roundToCurrencyPlaces(row.p50, defaultCurrency),
+          roundToCurrencyPlaces(row.p75, defaultCurrency),
+          roundToCurrencyPlaces(row.p90, defaultCurrency),
           row.events.map(eventLabel).join('; '),
         ]),
       },
@@ -352,7 +365,7 @@ export function MonteCarloReport() {
       `monte-carlo-${(form.name || 'scenario').toLowerCase().replace(/\s+/g, '-')}`,
       sections,
     );
-  }, [result, tableRows, form.name, numberFormatters, t]);
+  }, [result, tableRows, form.name, numberFormatters, defaultCurrency, t]);
 
   const handleExportPdf = useCallback(async () => {
     if (!result) return;
@@ -471,7 +484,7 @@ export function MonteCarloReport() {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6">
       {/* Left: scenarios */}
-      <aside className="bg-white dark:bg-gray-800 rounded-lg shadow p-4 h-fit">
+      <aside className={`${CARD_CLASS} p-4 h-fit`}>
         <div className="flex items-center justify-between mb-3 gap-2">
           <h3 className="font-semibold text-gray-900 dark:text-gray-100">{t('monteCarlo.scenarios')}</h3>
           <div className="flex items-center gap-1">
@@ -631,7 +644,7 @@ export function MonteCarloReport() {
 
       {/* Right: form + results */}
       <section className="space-y-6">
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow">
+        <div className={CARD_CLASS}>
           <div className="flex items-center justify-between gap-3 p-4 border-b border-gray-200 dark:border-gray-700">
             <div className="min-w-0 flex-1">
               {inputsCollapsed ? (
@@ -696,6 +709,7 @@ export function MonteCarloReport() {
               />
             </div>
             <MultiSelect
+              menuFitsOptions
               label={t('monteCarlo.investmentAccounts')}
               options={accountOptions}
               value={form.accountIds}
@@ -1160,7 +1174,7 @@ export function MonteCarloReport() {
               />
             </div>
 
-            <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
+            <div className={`${CARD_CLASS} p-4`}>
               <div className="flex flex-wrap items-center gap-2 mb-3">
                 <h3 className="font-semibold text-gray-900 dark:text-gray-100">
                   {t('monteCarlo.projectedPortfolioValue')}{' '}
@@ -1372,7 +1386,7 @@ export function MonteCarloReport() {
             </div>
 
             {result.performanceSummary && (
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-4">
+              <div className={`${CARD_CLASS} p-4`}>
                 <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">
                   {t('monteCarlo.performanceSummaryTitle')}
                 </h3>

@@ -8,6 +8,9 @@ import { SplitKind } from "../../../transactions/entities/split-kind.enum";
 import { InvestmentAction } from "../../../securities/entities/investment-transaction.entity";
 import { FrequencyType } from "../../../scheduled-transactions/dto/create-scheduled-transaction.dto";
 import { MnyWarning } from "./mny-warnings";
+import type { MnyRenameKind } from "./mny-import-options";
+import type { CustomRecurrence } from "../../../common/custom-recurrence";
+import type { SecurityType } from "../../../securities/security-enums";
 
 /**
  * The intermediate representation the mappers produce and the writer consumes
@@ -47,6 +50,11 @@ export interface MappedAccount {
   readonly accountType: AccountType;
   readonly accountSubType: AccountSubType | null;
   readonly currencyCode: string;
+  /**
+   * Institution name written to the account. Absent means the writer's previous
+   * behaviour (`null`).
+   */
+  readonly institutionName?: string | null;
   readonly openingBalance: number;
   readonly creditLimit: number | null;
   /**
@@ -110,9 +118,31 @@ export interface MappedCategories {
   readonly warnings: readonly MnyWarning[];
 }
 
+/** A payee's contact details, already validated against the payee DTO bounds (KMyMoney import). */
+export interface MappedPayeeContact {
+  /** Sanitized, at most 500 characters. */
+  readonly notes: string | null;
+  /** Passes `isEmail`, at most 255 characters. */
+  readonly email: string | null;
+  /** `normalizePhoneNumber`'s stored form. */
+  readonly phone: string | null;
+  /** Street, city, state and postcode joined with ", ", sanitized, at most 500. */
+  readonly address: string | null;
+}
+
 export interface MappedPayee {
   readonly handle: number;
   readonly name: string;
+  /**
+   * Monize alias globs, translated and collision-checked within the file.
+   * Only the KMyMoney importer sets the three optional fields below; a Money
+   * payee never carries them. Absent: none.
+   */
+  readonly aliases?: readonly string[];
+  /** Handle in `MappedCategories.byHandle` of the default category. Absent or null: none. */
+  readonly defaultCategoryHandle?: number | null;
+  /** Absent: none. */
+  readonly contact?: MappedPayeeContact;
 }
 
 // ---------------------------------------------------------------------------
@@ -164,7 +194,11 @@ export interface MappedSplit {
    */
   readonly id: string;
   readonly kind: SplitKind;
-  /** Money `hcat` for a category split; null for a transfer or investment split. */
+  /**
+   * Money `hcat` for a category split; for a transfer split, the category of
+   * the row it links (one category per transfer, INV-CATEGORY-002); null for
+   * an investment split.
+   */
   readonly categoryHandle: number | null;
   /** Account key for a transfer split -- the loan or destination account. */
   readonly transferAccountKey: string | null;
@@ -194,6 +228,17 @@ export interface MappedTransaction {
   readonly transactionDate: string;
   readonly amount: number;
   readonly currencyCode: string;
+  /**
+   * Rate stored on the row: 1 for a row in its own account's currency, the
+   * implied rate on a receiving cross-currency leg, `null` when the source
+   * holds no rate and none can be derived (stored as no rate, never as 1).
+   */
+  readonly exchangeRate: number | null;
+  /**
+   * Date the row was reconciled. Absent means the writer's previous behaviour
+   * (`null`).
+   */
+  readonly reconciledDate?: string | null;
   readonly status: TransactionStatus;
   readonly payeeHandle: number | null;
   readonly categoryHandle: number | null;
@@ -346,6 +391,11 @@ export interface MappedSecurity {
   readonly moneySymbol: string;
   readonly name: string;
   readonly currencyCode: string;
+  /**
+   * Security type written to the row. Absent means the writer's previous
+   * behaviour (`null`).
+   */
+  readonly securityType?: SecurityType | null;
   /**
    * True for a generated placeholder symbol, which no quote provider can
    * resolve. Matches the QIF importer's convention for auto-created securities.
@@ -549,6 +599,11 @@ export interface MappedBill {
   readonly amount: number;
   readonly currencyCode: string;
   readonly frequency: FrequencyType;
+  /**
+   * Custom recurrence written to the schedule. Absent means the writer's
+   * previous behaviour (`null`).
+   */
+  readonly customRecurrence?: CustomRecurrence | null;
   /** True when Monize cannot express the exact Money recurrence interval. */
   readonly approximate: boolean;
   readonly nextDueDate: string;
@@ -607,6 +662,23 @@ export interface MappedLoanTerms {
   readonly paymentStartDate: string | null;
   /** Split-booked payments seen; 0 when the terms came only from a bill. */
   readonly paymentsObserved: number;
+  /**
+   * The loan's stated rates, ascending by date, the first one the
+   * origination rate. Only a KMyMoney file states them (its `ir-YYYY-MM-DD`
+   * KVPs, spec kmymoney-import 5.11); absent or empty writes no rate.
+   */
+  readonly rates?: readonly MappedLoanRate[];
+  /** The amount originally borrowed, positive; absent or null writes none. */
+  readonly originalPrincipal?: number | null;
+  /** The whole life of the loan in months; absent or null writes none. */
+  readonly amortizationMonths?: number | null;
+}
+
+/** One stated annual rate (percent) and the date it is effective from. */
+export interface MappedLoanRate {
+  /** YYYY-MM-DD. */
+  readonly effectiveDate: string;
+  readonly annualRate: number;
 }
 
 export interface MappedLoans {
@@ -620,6 +692,7 @@ export interface MnyHoldingCheck {
   readonly securityHandle: number;
   readonly symbol: string;
   /**
+   * The file's own share count: Money's open lots, or KMyMoney's replay.
    * Shares open lots say the account holds (`LOT` rows with no `htrnSell`), or
    * the replay quantity for a security the file keeps no lot for at all -- CDs,
    * savings bonds and money-market funds, which Money records in `TRN_INV` but
@@ -631,4 +704,32 @@ export interface MnyHoldingCheck {
   /** `replayQuantity - lotQuantity`. */
   readonly delta: number;
   readonly matches: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Names too long for their column
+// ---------------------------------------------------------------------------
+
+/**
+ * One file element whose name is longer than the Monize column it is written
+ * to (issue #2313). The wizard offers a field to rename it; `options.renames`
+ * carries the name the import uses, the shortened one unless the user chose.
+ */
+export interface MnyNameFix {
+  readonly kind: MnyRenameKind;
+  /** The element's ordinal within its section; the `MnyRename.handle`. */
+  readonly handle: number;
+  /** The name as the file has it, cut at `KMY_NAME_FIX_ORIGINAL_CHARS`. */
+  readonly original: string;
+  /** The whole name's length, in characters. */
+  readonly originalLength: number;
+  /** The most characters the name may have. */
+  readonly maxLength: number;
+}
+
+export interface MnyNameFixes {
+  /** At most `KMY_MAX_NAME_FIXES`, in file order by kind. */
+  readonly entries: readonly MnyNameFix[];
+  /** Too-long names beyond the cap: shortened, never listed. */
+  readonly omitted: number;
 }

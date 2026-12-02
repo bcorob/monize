@@ -10,7 +10,7 @@ import { exportCsvSections } from '@/lib/csv-export';
 import type { ConvertedTotal } from '@/lib/currency-total';
 import { useNumberFormat } from '@/hooks/useNumberFormat';
 import { useDateFormat } from '@/hooks/useDateFormat';
-import { useDateRange } from '@/hooks/useDateRange';
+import { useReportPeriod } from '@/hooks/useReportPeriod';
 import { useReportData } from '@/hooks/useReportData';
 import { useExchangeRates } from '@/hooks/useExchangeRates';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -29,6 +29,7 @@ import { ReportToolbarActions } from '@/components/reports/ReportToolbarActions'
 import { ReportAccountMultiSelect } from '@/components/reports/ReportAccountMultiSelect';
 import { ReportError } from '@/components/reports/ReportError';
 import { IncompleteDataDetails } from '@/components/reports/IncompleteDataDetails';
+import { ProvisionalDataNotice } from '@/components/reports/ProvisionalDataNotice';
 import {
   CashFlowSankeyDiagram,
   sankeyNodeHref,
@@ -102,8 +103,8 @@ export function CashFlowSankeyReport() {
   // the picker then shows as the accounts the response says it used.
   const [storedAccountIds, setAccountIds] = useLocalStorage<string[] | null>(SANKEY_STORAGE_KEYS.accounts, null);
   const accountIds = asAccountIds(storedAccountIds);
-  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid } =
-    useDateRange({ defaultRange: 'mtd', storageKey: SANKEY_STORAGE_KEYS.range });
+  const { dateRange, setDateRange, startDate, setStartDate, endDate, setEndDate, resolvedRange, isValid, periodNav } =
+    useReportPeriod({ defaultRange: 'mtd', storageKey: SANKEY_STORAGE_KEYS.range });
   const { start: rangeStart, end: rangeEnd } = resolvedRange;
   const requestedIds = accountIds ?? NO_IDS;
   const scopeKey = requestedIds.join(',');
@@ -271,6 +272,7 @@ export function CashFlowSankeyReport() {
             ranges={['mtd', '1m', '3m', '6m', 'ytd', '1y']}
             value={dateRange}
             onChange={setDateRange}
+            periodNav={periodNav}
             showCustom
             customStartDate={startDate}
             onCustomStartDateChange={setStartDate}
@@ -315,6 +317,9 @@ export function CashFlowSankeyReport() {
           ))}
         </div>
       )}
+      {/* The transfer flows can hold an imported estimate of a cross-currency
+          leg; the figures include it and the note says so. */}
+      {data && <ProvisionalDataNotice count={data.provisionalCount} />}
 
       {incomplete && (
         <div className="space-y-2">
@@ -427,6 +432,15 @@ export function CashFlowSankeyReport() {
               </tbody>
             </table>
           </div>
+        )}
+        {/* Beside the nodes, in both views: a side is rounded once and shared
+            out between its nodes so the diagram closes, which can leave a
+            category a cent off its own rounding in Spending by Category
+            (docs/specs/report-rounding-and-aggregation.md rule 6). */}
+        {data && !error && !isLoading && (
+          <p className="mt-4 text-xs text-gray-500 dark:text-gray-400" data-testid="sankey-rounding-note">
+            {t('sankey.roundingNote')}
+          </p>
         )}
       </div>
     </div>

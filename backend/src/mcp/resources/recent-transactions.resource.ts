@@ -4,7 +4,23 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { TransactionsService } from "../../transactions/transactions.service";
 import { TransactionAnalyticsService } from "../../transactions/transaction-analytics.service";
 import { resolveUserContext, hasScope } from "../mcp-context";
-import { formatDateYMD, todayYMD } from "../../common/date-utils";
+import { addDaysYMD, todayYMD } from "../../common/date-utils";
+
+/**
+ * What a row is, beside its category's name: a transfer leg (a whole leg or a
+ * split's transfer line) says so, and its category's type is named, so a
+ * Transfer category is read as a transfer between own accounts, never as
+ * spending or income (docs/specs/transfer-categories.md section 9).
+ */
+function flowLabel(
+  category: { categoryType?: string } | null | undefined,
+  isTransfer: boolean,
+): { categoryType?: string; isTransfer?: true } {
+  return {
+    ...(category?.categoryType ? { categoryType: category.categoryType } : {}),
+    ...(isTransfer ? { isTransfer: true as const } : {}),
+  };
+}
 
 @Injectable()
 export class McpRecentTransactionsResource {
@@ -49,9 +65,7 @@ export class McpRecentTransactionsResource {
 
         try {
           const endDate = todayYMD();
-          const startDate = new Date();
-          startDate.setDate(startDate.getDate() - 30);
-          const startDateStr = formatDateYMD(startDate);
+          const startDateStr = addDaysYMD(endDate, -30);
 
           const [result, summary, totals] = await Promise.all([
             this.transactionsService.findAll(
@@ -112,6 +126,7 @@ export class McpRecentTransactionsResource {
                               date: t.transactionDate,
                               payeeName: t.payeeName,
                               categoryName: s.category?.name,
+                              ...flowLabel(s.category, !!s.transferAccountId),
                               amount: Number(s.amount),
                               accountName: t.account?.name,
                               isSplit: true,
@@ -121,6 +136,7 @@ export class McpRecentTransactionsResource {
                                 date: t.transactionDate,
                                 payeeName: t.payeeName,
                                 categoryName: t.category?.name,
+                                ...flowLabel(t.category, !!t.isTransfer),
                                 amount: Number(t.amount),
                                 accountName: t.account?.name,
                               },

@@ -16,7 +16,8 @@
     "switchCategory": "切換到其他分類",
     "switchPlaceholder": "篩選分類...",
     "switchNoMatches": "沒有符合的分類",
-    "since": "自 {date} 起的分類"
+    "since": "自 {date} 起的分類",
+    "transferPill": "轉帳"
   },
   "summary": {
     "spentThisYear": "今年支出",
@@ -29,7 +30,10 @@
     "sinceYear": "自 {year} 年起",
     "lastTransaction": "最近交易",
     "convertedNote": "已換算為 {currency}",
-    "partialRatesNote": "部分月份沒有匯率"
+    "partialRatesNote": "部分月份沒有匯率",
+    "outgoingThisYear": "今年轉出",
+    "incomingThisYear": "今年轉入",
+    "netThisYear": "今年淨額"
   },
   "topPayees": {
     "title": "主要收款人",
@@ -56,6 +60,8 @@
     "title": "即將到來的排程交易",
     "subtitle": "該分類中的帳單與存款",
     "empty": "該分類中沒有排程交易",
+    "loadFailed": "無法載入排程帳單。",
+    "categoriesLoadFailed": "無法載入分類清單，因此找不到其子分類的排程帳單。",
     "noPayee": "無收款人"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{date} 的 {amount}",
     "defaultFor": "作為以下收款人的預設分類",
     "defaultForMore": "還有 {count} 個",
-    "description": "說明"
+    "description": "說明",
+    "transfer": "轉帳"
   },
   "tabs": {
     "ariaLabel": "分類各區塊",
@@ -93,6 +100,7 @@
     "openInRegister": "在交易列表中開啟"
   },
   "subcategoriesTab": {
+    "loadFailed": "無法載入分類清單，因此無法顯示子分類。",
     "empty": "該分類沒有子分類",
     "name": "名稱",
     "total": "合計",

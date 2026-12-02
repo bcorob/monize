@@ -16,7 +16,8 @@
     "switchCategory": "Passa a un’altra categoria",
     "switchPlaceholder": "Filtra le categorie...",
     "switchNoMatches": "Nessuna categoria corrisponde",
-    "since": "Categoria dal {date}"
+    "since": "Categoria dal {date}",
+    "transferPill": "Trasferimento"
   },
   "summary": {
     "spentThisYear": "Speso quest’anno",
@@ -29,7 +30,10 @@
     "sinceYear": "Dal {year}",
     "lastTransaction": "Ultima transazione",
     "convertedNote": "Convertito in {currency}",
-    "partialRatesNote": "Alcuni mesi non hanno un tasso di cambio"
+    "partialRatesNote": "Alcuni mesi non hanno un tasso di cambio",
+    "outgoingThisYear": "In uscita quest'anno",
+    "incomingThisYear": "In entrata quest'anno",
+    "netThisYear": "Netto quest'anno"
   },
   "topPayees": {
     "title": "Beneficiari principali",
@@ -56,6 +60,8 @@
     "title": "Prossime pianificate",
     "subtitle": "Fatture e versamenti in questa categoria",
     "empty": "Nessuna pianificazione in questa categoria",
+    "loadFailed": "Impossibile caricare le fatture pianificate.",
+    "categoriesLoadFailed": "Impossibile caricare l'elenco delle categorie, quindi le fatture pianificate delle sue sottocategorie non si trovano.",
     "noPayee": "Nessun beneficiario"
   },
   "tagPanel": {
@@ -77,7 +83,8 @@
     "largestValue": "{amount} il {date}",
     "defaultFor": "Categoria predefinita per",
     "defaultForMore": "+{count} altri",
-    "description": "Descrizione"
+    "description": "Descrizione",
+    "transfer": "Trasferimento"
   },
   "tabs": {
     "ariaLabel": "Sezioni della categoria",
@@ -93,6 +100,7 @@
     "openInRegister": "Apri nel registro"
   },
   "subcategoriesTab": {
+    "loadFailed": "Impossibile caricare l'elenco delle categorie, quindi le sottocategorie non possono essere mostrate.",
     "empty": "Questa categoria non ha sottocategorie",
     "name": "Nome",
     "total": "Totale",

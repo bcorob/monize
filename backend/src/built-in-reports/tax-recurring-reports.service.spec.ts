@@ -1,4 +1,5 @@
 import { DataSource } from "typeorm";
+import { roundMoney } from "../common/round.util";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { TaxRecurringReportsService } from "./tax-recurring-reports.service";
@@ -14,6 +15,7 @@ import {
   DataSourceMock,
   ManagerMock,
 } from "../test-helpers/scoped-db-testing";
+import { reportPlacesMock } from "../test-helpers/report-rate-testing";
 
 jest.mock("../common/db/scoped-db", () =>
   jest.requireActual("../test-helpers/scoped-db-testing").scopedDbMockModule(),
@@ -39,7 +41,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#5733FF",
-    isIncome: true,
+    categoryType: "income",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-01"),
@@ -55,7 +57,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#FF5733",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-02"),
@@ -71,7 +73,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#33FF57",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-03"),
@@ -87,7 +89,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#3357FF",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-04"),
@@ -103,7 +105,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#FF3357",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-05"),
@@ -119,7 +121,7 @@ describe("TaxRecurringReportsService", () => {
     description: null,
     icon: null,
     color: "#57FF33",
-    isIncome: false,
+    categoryType: "expense",
     autoSign: null,
     isSystem: false,
     createdAt: new Date("2025-01-06"),
@@ -136,6 +138,7 @@ describe("TaxRecurringReportsService", () => {
 
     currencyService = {
       getDefaultCurrency: jest.fn().mockResolvedValue("USD"),
+      getReportPlaces: reportPlacesMock(),
       // The converter a report builds, per row; a test swaps its body.
       convertRow: jest.fn().mockImplementation((amount: number) => amount),
       buildConverter: jest.fn(),
@@ -327,6 +330,29 @@ describe("TaxRecurringReportsService", () => {
       expect(result.totals.income).toBe(0);
     });
 
+    it("uses the net direction when a stored category has no type", async () => {
+      categoriesRepository.find.mockResolvedValue([
+        { ...mockMedicalCategory, categoryType: null },
+      ]);
+      scopedManager.query.mockResolvedValue([
+        {
+          category_id: mockMedicalCategory.id,
+          currency_code: "USD",
+          amount: "-100",
+        },
+        {
+          category_id: mockMedicalCategory.id,
+          currency_code: "USD",
+          amount: "150",
+        },
+      ]);
+      expect(await service.getTaxSummary(mockUserId, 2026)).toMatchObject({
+        incomeBySource: [{ name: mockMedicalCategory.name, total: 50 }],
+        allExpenses: [],
+        deductibleExpenses: [],
+      });
+    });
+
     it("nets many 0.1 and 0.2 rows against 0.3 rows to exactly zero", async () => {
       const rows: Array<Record<string, string>> = [];
       for (let i = 0; i < 500; i++) {
@@ -341,7 +367,10 @@ describe("TaxRecurringReportsService", () => {
 
       const result = await service.getTaxSummary(mockUserId, 2025);
 
-      expect(result.allExpenses).toEqual([]);
+      expect(result.allExpenses).toEqual([
+        { name: "Medical Expenses", total: 0 },
+      ]);
+      expect(result.deductibleExpenses).toEqual(result.allExpenses);
       expect(result.incomeBySource).toEqual([]);
       expect(result.totals.expenses).toBe(0);
       expect(result.totals.income).toBe(0);
@@ -438,9 +467,10 @@ describe("TaxRecurringReportsService", () => {
 
       const result = await service.getTaxSummary(mockUserId, 2025);
 
-      expect(result.incomeBySource[0].total).toBe(3333.333);
-      expect(result.totals.income).toBe(3333.333);
-      expect(result.deductibleExpenses[0].total).toBe(111.115);
+      // USD's two places, half away from zero (issue #2410).
+      expect(result.incomeBySource[0].total).toBe(3333.33);
+      expect(result.totals.income).toBe(3333.33);
+      expect(result.deductibleExpenses[0].total).toBe(111.12);
     });
 
     it("passes correct year date range to the query", async () => {
@@ -742,8 +772,9 @@ describe("TaxRecurringReportsService", () => {
       expect(result.data).toHaveLength(1);
       expect(result.data[0].payeeName).toBe("Spotify");
       expect(result.data[0].occurrences).toBe(6);
-      // 30 USD + 27.27 EUR * 1.1 = 30 + 29.997 = 59.997 (4dp storage precision)
-      expect(result.data[0].totalAmount).toBe(59.997);
+      // 30 USD + 27.27 EUR * 1.1 = 30 + 29.997 = 59.997, rounded once at
+      // USD's two places
+      expect(result.data[0].totalAmount).toBe(60);
     });
 
     it("uses the most recent last_transaction_date when merging", async () => {
@@ -846,8 +877,8 @@ describe("TaxRecurringReportsService", () => {
 
       const result = await service.getRecurringExpenses(mockUserId);
 
-      expect(result.data[0].totalAmount).toBe(33.333);
-      expect(result.data[0].averageAmount).toBe(11.111);
+      expect(result.data[0].totalAmount).toBe(33.33);
+      expect(result.data[0].averageAmount).toBe(11.11);
     });
 
     it("keeps categoryName null when category_name is null", async () => {
@@ -956,7 +987,9 @@ describe("TaxRecurringReportsService", () => {
         expect(history).toContain("h.status != 'VOID'");
         expect(history).toContain("h.parent_transaction_id IS NULL");
         // Investment cash is not spending history either (INV-REPORT-001).
-        expect(history).toContain(`${reportableTransactionAmountSql("h")} < 0`);
+        expect(history).toContain(
+          `${reportableTransactionAmountSql("h", "history_split", { excludeAssetValueChanges: true })} < 0`,
+        );
         expect(history).toContain(
           investmentExclusionSql({ accountAlias: "ha", transactionAlias: "h" }),
         );
@@ -1628,13 +1661,125 @@ describe("TaxRecurringReportsService", () => {
       );
 
       expect(result.billPayments[0].totalPaid).toBe(100);
-      expect(result.billPayments[0].averagePayment).toBe(33.3333);
+      expect(result.billPayments[0].averagePayment).toBe(33.33);
     });
   });
 
   // ---------------------------------------------------------------------------
   // A missing exchange rate is unknown, never 1:1 (INV-FX-001)
   // ---------------------------------------------------------------------------
+  describe("rounded once, after the parts are folded (issues #2384, #2410)", () => {
+    // 1.93 EUR at 1.2474 is 2.407482 USD: 2.41 alone, and 4.814964 for two,
+    // which reads 4.81. Adding the two-place readings (issue #2410) gives
+    // 4.82, and so does adding the four-place ones, 2.4075 each, read at two
+    // (issue #2384).
+    beforeEach(() => {
+      currencyService.convertRow.mockImplementation(
+        (amount: number, row: RawRateBasis) =>
+          row.currency_code === "EUR" ? amount * 1.2474 : amount,
+      );
+    });
+
+    it("totals two income sources and two deductible categories at 4.81", async () => {
+      const bonus: Category = {
+        ...mockSalaryCategory,
+        id: "cat-bonus",
+        name: "Bonus",
+      };
+      const dental: Category = {
+        ...mockMedicalCategory,
+        id: "cat-dental",
+        name: "Medical Dental",
+      };
+      categoriesRepository.find.mockResolvedValue([
+        mockSalaryCategory,
+        bonus,
+        mockMedicalCategory,
+        dental,
+      ]);
+      scopedManager.query.mockResolvedValue([
+        ...["cat-salary", "cat-bonus"].map((categoryId) => ({
+          category_id: categoryId,
+          currency_code: "EUR",
+          tx_date: "2025-03-01",
+          amount: "1.93",
+        })),
+        ...["cat-medical", "cat-dental"].map((categoryId) => ({
+          category_id: categoryId,
+          currency_code: "EUR",
+          tx_date: "2025-03-01",
+          amount: "-1.93",
+        })),
+      ]);
+
+      const result = await service.getTaxSummary(mockUserId, 2025);
+
+      expect(result.incomeBySource.map((i) => i.total)).toEqual([2.41, 2.41]);
+      expect(result.totals.income).toBe(4.81);
+      expect(result.totals.expenses).toBe(4.81);
+      expect(result.totals.deductible).toBe(4.81);
+    });
+
+    it("totals two recurring payees at 4.81 and estimates a month from the unrounded total", async () => {
+      scopedManager.query.mockResolvedValue(
+        ["streaming", "music"].map((name) => ({
+          payee_id: null,
+          payee_name_normalized: name,
+          payee_name: name,
+          category_name: null,
+          currency_code: "EUR",
+          tx_date: "2025-06-01",
+          occurrences: 3,
+          total_amount: "1.93",
+          last_transaction_date: new Date("2025-06-01"),
+          history_start: "2025-04-01",
+        })),
+      );
+
+      const result = await service.getRecurringExpenses(mockUserId, 3);
+
+      expect(result.data.map((d) => d.totalAmount)).toEqual([2.41, 2.41]);
+      expect(result.summary.totalRecurring).toBe(4.81);
+      expect(result.summary.monthlyEstimate).toBe(
+        roundMoney(4.814964 / result.summary.monthCount, 2),
+      );
+    });
+
+    it("totals a bill's two payments at 4.81", async () => {
+      scopedManager.query
+        .mockResolvedValueOnce([
+          {
+            id: "st-1",
+            name: "Rent",
+            amount: "-2.41",
+            payee_name: "Landlord",
+          },
+        ])
+        .mockResolvedValueOnce(
+          ["2025-01-15", "2025-02-15"].map((date, i) => ({
+            id: `tx-${i}`,
+            transaction_date: new Date(date),
+            currency_code: "EUR",
+            tx_date: date,
+            own_rate: null,
+            amount: "1.93",
+            payee_name_normalized: "landlord",
+          })),
+        );
+
+      const result = await service.getBillPaymentHistory(
+        mockUserId,
+        "2025-01-01",
+        "2025-12-31",
+      );
+
+      expect(result.billPayments[0].totalPaid).toBe(4.81);
+      expect(result.billPayments[0].averagePayment).toBe(2.41);
+      expect(result.summary.totalPaid).toBe(4.81);
+      expect(result.monthlyTotals.map((m) => m.total)).toEqual([2.41, 2.41]);
+    });
+  });
+
   describe("a currency that has no rate", () => {
     beforeEach(() => {
       currencyService.convertRow.mockImplementation(
